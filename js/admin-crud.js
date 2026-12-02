@@ -621,10 +621,17 @@ async function handleTambahAdminSubmit(e) {
 
   const email = emailInput ? emailInput.value.trim().toLowerCase() : '';
   const pass = passInput ? passInput.value.trim() : '';
-  const role = roleSelect ? roleSelect.value.trim() : '';
+  const role = roleSelect ? roleSelect.value.trim().toUpperCase() : '';
+
+  const allowedRoles = ['PERAKAM', 'ADMIN', 'TPPD', 'KETUA SEKTOR', 'KETUA UNIT'];
+  const managerRoles = ['TPPD', 'KETUA SEKTOR', 'KETUA UNIT'];
 
   if (!email || !pass || !role) {
     return window.showMessage("Sila lengkapkan semua medan mandatori.", "error");
+  }
+
+  if (!allowedRoles.includes(role)) {
+    return window.showMessage("Peranan sistem yang dipilih tidak sah.", "error");
   }
 
   if (btn) {
@@ -643,11 +650,45 @@ async function handleTambahAdminSubmit(e) {
     const client = window._supabase;
     if (!client) throw new Error("Supabase tidak tersedia.");
 
-    await client.from('memo_admin').insert([{
+    if (managerRoles.includes(role)) {
+      const dataPegawai = typeof adminPegawaiData !== 'undefined' && Array.isArray(adminPegawaiData) ? adminPegawaiData : [];
+      let matchedPegawai = dataPegawai.find(p => p && p.emel_rasmi && p.emel_rasmi.trim().toLowerCase() === email);
+
+      if (!matchedPegawai) {
+        const { data: pegawaiRow, error: pegawaiErr } = await client
+          .from('memo_pegawai')
+          .select('id, sektor, unit')
+          .ilike('emel_rasmi', email)
+          .maybeSingle();
+
+        if (pegawaiErr) {
+          throw new Error("Gagal menyemak profil pegawai: " + pegawaiErr.message);
+        }
+        matchedPegawai = pegawaiRow;
+      }
+
+      if (!matchedPegawai) {
+        throw new Error(`Emel ${email} tiada dalam pangkalan data pegawai (Urus Pegawai). Sila daftarkan profil pegawai terlebih dahulu sebelum menetapkan peranan ${role}.`);
+      }
+    }
+
+    const { error: insertError } = await client.from('memo_admin').insert([{
       email: email,
       password: pass,
       role: role
     }]);
+
+    if (insertError) {
+      const errCode = String(insertError.code || '');
+      const errMsg = String(insertError.message || '');
+      if (errCode === '23505' || errMsg.toLowerCase().includes('memo_admin_email_key') || errMsg.toLowerCase().includes('duplicate')) {
+        throw new Error(`Alamat emel ${email} telah pun didaftarkan dalam sistem.`);
+      }
+      if (errCode === '42501') {
+        throw new Error("Akses ditolak oleh polisi keselamatan pangkalan data (RLS).");
+      }
+      throw insertError;
+    }
 
     if (window.CacheService) await window.CacheService.clearStore('memo_admin');
     if (typeof loadAdminSistem === 'function') loadAdminSistem();
