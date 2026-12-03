@@ -837,6 +837,9 @@ async function handleFormSubmit(e) {
     if (notify.status === 'success' && notify.calendarEventId) {
       const finalEventId = isManagerDeferred ? 'PENDING_' + notify.calendarEventId : notify.calendarEventId;
       await client.from('memo_rekod').update({ calendar_event_id: finalEventId }).eq('id', rec[0].id);
+      if (window.CacheService) {
+        await window.CacheService.clearStore('memo_rekod');
+      }
     }
 
     if (isManagerDeferred) {

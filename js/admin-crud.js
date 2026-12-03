@@ -650,6 +650,13 @@ async function handleTambahAdminSubmit(e) {
     const client = window._supabase;
     if (!client) throw new Error("Supabase tidak tersedia.");
 
+    if (typeof window.verifySuperAdminServer === 'function') {
+      const isVerified = await window.verifySuperAdminServer({ requireAuthSession: true });
+      if (!isVerified) {
+        throw new Error("Akses ditolak: Sesi pentadbir tidak disahkan di pelayan.");
+      }
+    }
+
     if (managerRoles.includes(role)) {
       const dataPegawai = typeof adminPegawaiData !== 'undefined' && Array.isArray(adminPegawaiData) ? adminPegawaiData : [];
       let matchedPegawai = dataPegawai.find(p => p && p.emel_rasmi && p.emel_rasmi.trim().toLowerCase() === email);
@@ -672,11 +679,11 @@ async function handleTambahAdminSubmit(e) {
       }
     }
 
-    const { error: insertError } = await client.from('memo_admin').insert([{
-      email: email,
-      password: pass,
-      role: role
-    }]);
+    const { error: insertError } = await client.rpc('admin_create_user', {
+      p_email: email,
+      p_password: pass,
+      p_role: role
+    });
 
     if (insertError) {
       const errCode = String(insertError.code || '');
@@ -727,13 +734,24 @@ window.deleteAdmin = function(id) {
         const client = window._supabase;
         if (!client) throw new Error("Supabase tidak tersedia.");
 
-        await client.from('memo_admin').delete().eq('id', id);
+        if (typeof window.verifySuperAdminServer === 'function') {
+          const isVerified = await window.verifySuperAdminServer({ requireAuthSession: true });
+          if (!isVerified) {
+            throw new Error("Akses ditolak: Sesi pentadbir tidak disahkan di pelayan.");
+          }
+        }
+
+        const { error: deleteError } = await client.rpc('admin_delete_user', {
+          p_id: id
+        });
+        if (deleteError) throw deleteError;
+
         if (window.CacheService) await window.CacheService.clearStore('memo_admin');
         if (typeof loadAdminSistem === 'function') loadAdminSistem();
 
         window.showMessage("Akses profil telah berjaya dibatalkan.", "success");
       } catch (err) {
-        window.showMessage("Gagal membatalkan akses profil.", "error");
+        window.showMessage("Gagal membatalkan akses profil: " + (err.message || "Ralat tidak diketahui."), "error");
       }
     }
   });

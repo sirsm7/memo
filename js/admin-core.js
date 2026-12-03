@@ -74,7 +74,22 @@ function clearAdminMemoryState() {
   toggleModal('modalTambahAdmin', false);
 }
 
+function cleanupLegacyLocalStorageAuth() {
+  try {
+    if (typeof window.localStorage === 'undefined') return;
+    const keysToRemove = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k && (k.startsWith('sb-') || k.includes('supabase.auth') || k === 'memo_admin_session')) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach(k => window.localStorage.removeItem(k));
+  } catch (e) {}
+}
+
 async function initAdminLifecycle() {
+  cleanupLegacyLocalStorageAuth();
   setupAdminEventListeners();
 
   try {
@@ -211,7 +226,85 @@ function setupAdminEventListeners() {
   });
 }
 
-function checkAdminSession() {
+async function verifySuperAdminServer(options = {}) {
+  if (window.DB_CONNECTED !== true) {
+    return false;
+  }
+
+  try {
+    const readyPromise = window.ENV_READY || window.appConfigReady;
+    if (readyPromise && typeof readyPromise.then === 'function') {
+      await readyPromise;
+    }
+
+    const client = window._supabase;
+    if (!client || typeof client.rpc !== 'function') {
+      return false;
+    }
+
+    const requireAuthSession = Boolean(options && options.requireAuthSession);
+    let authSession = null;
+
+    if (client.auth && typeof client.auth.getSession === 'function') {
+      const { data: sessionData, error: sessionErr } = await client.auth.getSession();
+      if (!sessionErr && sessionData && sessionData.session && sessionData.session.user) {
+        authSession = sessionData.session;
+      }
+    }
+
+    if (authSession) {
+      const { data: isSuper, error: rpcErr } = await client.rpc('verify_super_admin_server');
+      if (rpcErr || isSuper !== true) {
+        if (client.auth && typeof client.auth.signOut === 'function') {
+          await client.auth.signOut().catch(() => {});
+        }
+        sessionStorage.removeItem('memo_admin_session');
+        currentAdmin = null;
+        window.currentAdmin = null;
+        showAdminUI(false);
+        return false;
+      }
+      return true;
+    }
+
+    if (requireAuthSession) {
+      return false;
+    }
+
+    const sessionStr = sessionStorage.getItem('memo_admin_session');
+    if (!sessionStr) {
+      return false;
+    }
+
+    const parsed = JSON.parse(sessionStr);
+    if (!parsed || !parsed.email || !parsed.role || parsed.isSupabaseAuthSession) {
+      sessionStorage.removeItem('memo_admin_session');
+      currentAdmin = null;
+      window.currentAdmin = null;
+      showAdminUI(false);
+      return false;
+    }
+
+    const { data: isValidStaff, error: staffErr } = await client.rpc('verify_staff_session', {
+      p_email: parsed.email,
+      p_role: parsed.role
+    });
+
+    if (staffErr || isValidStaff !== true) {
+      sessionStorage.removeItem('memo_admin_session');
+      currentAdmin = null;
+      window.currentAdmin = null;
+      showAdminUI(false);
+      return false;
+    }
+
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+async function checkAdminSession() {
   if (window.DB_CONNECTED !== true) {
     showAdminUI(false);
     return;
@@ -220,7 +313,18 @@ function checkAdminSession() {
   const session = sessionStorage.getItem('memo_admin_session');
   if (session) {
     try {
-      currentAdmin = JSON.parse(session);
+      const parsedSession = JSON.parse(session);
+      const isServerVerified = await verifySuperAdminServer({
+        requireAuthSession: Boolean(parsedSession && parsedSession.isSupabaseAuthSession)
+      });
+      if (!isServerVerified) {
+        sessionStorage.removeItem('memo_admin_session');
+        currentAdmin = null;
+        window.currentAdmin = null;
+        showAdminUI(false);
+        return;
+      }
+      currentAdmin = parsedSession;
       window.currentAdmin = currentAdmin;
       showAdminUI(true);
       loadAdminData();
@@ -323,21 +427,16 @@ async function handleLogin(e) {
 
       if (!authError && authData && authData.user) {
         isSupabaseAuthSession = true;
-        const { data: dbAdmin } = await client
-          .from('memo_admin')
-          .select('id, email, role, created_at')
-          .ilike('email', email)
-          .maybeSingle();
+        const { data: dbAdminRows, error: profileErr } = await client.rpc('get_authenticated_admin_profile');
+        const dbAdmin = !profileErr && Array.isArray(dbAdminRows) ? dbAdminRows[0] : dbAdminRows;
 
-        if (dbAdmin) {
+        if (dbAdmin && dbAdmin.email) {
           adminRecord = dbAdmin;
         } else {
-          const metaRole = (authData.user.app_metadata && authData.user.app_metadata.role) || 'SUPER ADMIN';
-          adminRecord = {
-            id: 0,
-            email: authData.user.email || email,
-            role: metaRole
-          };
+          if (client.auth && typeof client.auth.signOut === 'function') {
+            await client.auth.signOut().catch(() => {});
+          }
+          throw new Error("Akaun pengguna ini tidak disenaraikan dalam kawalan akses pentadbir sistem.");
         }
       }
     }
@@ -439,6 +538,7 @@ async function handleLogout() {
   } catch (err) {}
 
   sessionStorage.removeItem('memo_admin_session');
+  cleanupLegacyLocalStorageAuth();
   currentAdmin = null;
   window.currentAdmin = null;
   showAdminUI(false);
@@ -533,14 +633,48 @@ function loadAdminPegawai() {
   });
 }
 
-function loadAdminSistem() {
-  if (window.DB_CONNECTED !== true || !window.CacheService) return;
+async function loadAdminSistem() {
+  if (window.DB_CONNECTED !== true) return;
 
-  window.CacheService.fetchSWR('memo_admin', 'id', true, (data) => {
-    if (window.DB_CONNECTED !== true || !data) return;
-    adminSistemData = data;
+  try {
+    if (window.CacheService && typeof window.CacheService.getAll === 'function') {
+      const cachedList = await window.CacheService.getAll('memo_admin', 'id', true);
+      if (Array.isArray(cachedList) && cachedList.length > 0 && window.DB_CONNECTED === true) {
+        adminSistemData = cachedList.map(item => ({
+          id: item.id,
+          email: item.email,
+          role: item.role,
+          created_at: item.created_at
+        }));
+        renderAdminSistemTable(adminSistemData);
+      }
+    }
+
+    const client = window._supabase;
+    if (!client || typeof client.rpc !== 'function') return;
+
+    const { data, error } = await client.rpc('get_admin_list');
+    if (error) {
+      throw error;
+    }
+
+    const cleanList = (Array.isArray(data) ? data : []).map(item => ({
+      id: item.id,
+      email: item.email,
+      role: item.role,
+      created_at: item.created_at
+    }));
+
+    adminSistemData = cleanList;
+    if (window.CacheService && typeof window.CacheService.setAll === 'function') {
+      await window.CacheService.setAll('memo_admin', cleanList).catch(() => {});
+    }
     renderAdminSistemTable(adminSistemData);
-  });
+  } catch (err) {
+    if (typeof window.showMessage === 'function') {
+      window.showMessage("Gagal memuatkan senarai pentadbir sistem: " + (err.message || "Akses ditolak."), "error");
+    }
+  }
 }
 
 function renderAdminMemoTable(data) {
@@ -1147,12 +1281,14 @@ window.handleAdminRealtimeUpdate = function(tableName, payload) {
     filterAdminTable('pegawai', document.getElementById('adminSearchPegawai')?.value || '');
   } else if (tableName === 'memo_admin') {
     if (payload.eventType === 'INSERT' && payload.new) {
-      if (!adminSistemData.some(a => a.id === payload.new.id)) {
-        adminSistemData.push(payload.new);
+      const cleanNew = { id: payload.new.id, email: payload.new.email, role: payload.new.role, created_at: payload.new.created_at };
+      if (!adminSistemData.some(a => a.id === cleanNew.id)) {
+        adminSistemData.push(cleanNew);
       }
     } else if (payload.eventType === 'UPDATE' && payload.new) {
+      const cleanUpdated = { id: payload.new.id, email: payload.new.email, role: payload.new.role, created_at: payload.new.created_at };
       const idx = adminSistemData.findIndex(a => a.id === payload.new.id);
-      if (idx !== -1) adminSistemData[idx] = payload.new;
+      if (idx !== -1) adminSistemData[idx] = cleanUpdated;
     } else if (payload.eventType === 'DELETE') {
       const targetId = payload.old ? payload.old.id : payload.id;
       if (targetId) adminSistemData = adminSistemData.filter(a => a.id !== targetId);
@@ -1179,3 +1315,5 @@ window.loadAdminMemo = loadAdminMemo;
 window.loadAdminPegawai = loadAdminPegawai;
 window.loadAdminSistem = loadAdminSistem;
 window.checkAdminSession = checkAdminSession;
+window.verifySuperAdminServer = verifySuperAdminServer;
+window.getAuthenticatedAdmin = verifySuperAdminServer;

@@ -57,10 +57,16 @@
     return String(schema).trim() || 'memo_ag';
   }
 
-  function verifySystemAdminAccess() {
+  async function verifySystemAdminAccess() {
     const activeAdmin = window.currentAdmin || null;
     if (!activeAdmin || !activeAdmin.isSystemAdmin) {
       throw new Error('Akses Ditolak: Operasi sandaran dan pemulihan data hanya dibenarkan untuk Pentadbir Sistem.');
+    }
+    if (typeof window.verifySuperAdminServer === 'function') {
+      const isServerVerified = await window.verifySuperAdminServer({ requireAuthSession: true });
+      if (!isServerVerified) {
+        throw new Error('Akses Ditolak: Sesi SUPER ADMIN tidak disahkan pada pelayan. Sila log keluar dan log masuk semula.');
+      }
     }
     return activeAdmin;
   }
@@ -184,7 +190,7 @@
     }
 
     try {
-      verifySystemAdminAccess();
+      await verifySystemAdminAccess();
     } catch (authErr) {
       if (typeof window.showMessage === 'function') {
         window.showMessage(authErr.message, 'error');
@@ -220,16 +226,32 @@
           'Sila tunggu sehingga semua jadual selesai dimuat turun.'
         );
 
-        let query = client
-          .from(tableName)
-          .select('*')
-          .order(primaryKey, { ascending: true });
+        let data;
+        let error;
 
-        if (typeof query.abortSignal === 'function') {
-          query = query.abortSignal(signal);
+        if (tableName === 'memo_admin') {
+          let rpcQuery = client.rpc('export_memo_admin_rows');
+          if (typeof rpcQuery.abortSignal === 'function') {
+            rpcQuery = rpcQuery.abortSignal(signal);
+          }
+          const rpcRes = await rpcQuery;
+          data = rpcRes.data;
+          error = rpcRes.error;
+        } else {
+          let query = client
+            .from(tableName)
+            .select('*')
+            .order(primaryKey, { ascending: true });
+
+          if (typeof query.abortSignal === 'function') {
+            query = query.abortSignal(signal);
+          }
+
+          const tableRes = await query;
+          data = tableRes.data;
+          error = tableRes.error;
         }
 
-        const { data, error } = await query;
         if (error) {
           throw new Error(`Gagal membaca jadual ${tableName}: ${error.message}`);
         }
@@ -482,7 +504,7 @@
     }
 
     try {
-      verifySystemAdminAccess();
+      await verifySystemAdminAccess();
     } catch (authErr) {
       if (typeof window.showMessage === 'function') {
         window.showMessage(authErr.message, 'error');
