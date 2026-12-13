@@ -1799,9 +1799,6 @@
       customDictWords.add(cleanWord);
       notifyDictionaryUpdated();
       window.refreshSpellcheckAdmin(true);
-      if (typeof window.showMessage === 'function') {
-        window.showMessage(`Perkataan "${cleanWord}" telah disimpan ke Kamus Khas Berpusat.`, 'success');
-      }
     } catch (err) {
       if (typeof window.showMessage === 'function') {
         window.showMessage('Gagal menyimpan ke kamus berpusat: ' + (err.message || 'Ralat pangkalan data.'), 'error');
