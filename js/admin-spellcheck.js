@@ -275,7 +275,21 @@
     }
   }
 
+  function isWordAlreadyInAnyDictionary(word) {
+    const clean = String(word || '').trim().toUpperCase();
+    if (!clean) return true;
+    if (customDictWords.has(clean)) return true;
+    return isKnownWord(clean, customDictWords);
+  }
+
   async function persistCustomWordToSupabase(cleanWord) {
+    const normalized = String(cleanWord || '').trim().toUpperCase();
+    if (!normalized) {
+      return { inserted: false, alreadyExisted: true };
+    }
+    if (customDictWords.has(normalized)) {
+      return { inserted: false, alreadyExisted: true };
+    }
     const readyPromise = window.ENV_READY || window.appConfigReady;
     if (readyPromise && typeof readyPromise.then === 'function') {
       await readyPromise;
@@ -286,11 +300,21 @@
     }
     const creds = getAdminSessionCredentials();
     const { error } = await client.rpc('add_kamus_ejaan', {
-      p_perkataan: cleanWord,
+      p_perkataan: normalized,
       p_email: creds.email,
       p_role: creds.role
     });
-    if (error) throw error;
+    if (error) {
+      const errCode = String(error.code || '');
+      const errMsg = String(error.message || '').toLowerCase();
+      if (errCode === '23505' || errMsg.includes('duplicate') || errMsg.includes('unique')) {
+        customDictWords.add(normalized);
+        return { inserted: false, alreadyExisted: true };
+      }
+      throw error;
+    }
+    customDictWords.add(normalized);
+    return { inserted: true, alreadyExisted: false };
   }
 
   async function removeCustomWordFromSupabase(cleanWord) {
@@ -2545,6 +2569,27 @@
     }
   }
 
+  function showSpellcheckInfoToast(message) {
+    if (typeof window.Swal !== 'undefined') {
+      window.Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'info',
+        title: message,
+        showConfirmButton: false,
+        timer: 2200,
+        timerProgressBar: true,
+        customClass: {
+          popup: 'rounded-xl shadow-lg border border-indigo-200 text-xs font-bold'
+        }
+      });
+      return;
+    }
+    if (typeof window.showMessage === 'function') {
+      window.showMessage(message, 'info');
+    }
+  }
+
   function applyDictionaryWordAddedLocally(cleanWord) {
     const customDict = getCustomDictionary();
     const nextIssuesCache = [];
@@ -2596,11 +2641,26 @@
     showDictionaryProcessingToast(cleanWord);
 
     try {
-      await persistCustomWordToSupabase(cleanWord);
-      customDictWords.add(cleanWord);
+      if (!customDictLoaded) {
+        await loadCustomDictionaryFromSupabase(false);
+      }
+
+      if (isWordAlreadyInAnyDictionary(cleanWord)) {
+        closeDictionaryProcessingToast();
+        applyDictionaryWordAddedLocally(cleanWord);
+        showSpellcheckInfoToast(`"${cleanWord}" sudah wujud dalam kamus.`);
+        return;
+      }
+
+      const saveRes = await persistCustomWordToSupabase(cleanWord);
       notifyDictionaryUpdated();
       closeDictionaryProcessingToast();
       applyDictionaryWordAddedLocally(cleanWord);
+      if (saveRes && saveRes.alreadyExisted) {
+        showSpellcheckInfoToast(`"${cleanWord}" sudah wujud dalam kamus.`);
+      } else {
+        showSpellcheckSuccessToast(`"${cleanWord}" disimpan ke Kamus Khas.`);
+      }
     } catch (err) {
       closeDictionaryProcessingToast();
       setIgnoreButtonsState(cleanWord, false);
@@ -2640,11 +2700,11 @@
       .split(/\s+/)
       .map(t => t.replace(/^[.,;:!?()"']+|[.,;:!?()"']+$/g, ''))
       .filter(t => t.length >= 2);
-    const wordsToPersist = parsedTokens.length > 0 ? parsedTokens : [cleanCorrected];
+    const uniqueTokens = Array.from(new Set(parsedTokens.length > 0 ? parsedTokens : [cleanCorrected]));
 
-    if (wordsToPersist.some(w => pendingDictWords.has(w))) return;
+    if (uniqueTokens.some(w => pendingDictWords.has(w))) return;
 
-    wordsToPersist.forEach(w => pendingDictWords.add(w));
+    uniqueTokens.forEach(w => pendingDictWords.add(w));
     if (inputEl) inputEl.disabled = true;
     if (btnConfirm) {
       btnConfirm.disabled = true;
@@ -2653,25 +2713,38 @@
     showDictionaryProcessingToast(cleanCorrected);
 
     try {
-      for (let i = 0; i < wordsToPersist.length; i++) {
-        const wordItem = wordsToPersist[i];
-        if (!customDictWords.has(wordItem)) {
-          await persistCustomWordToSupabase(wordItem);
-          customDictWords.add(wordItem);
+      if (!customDictLoaded) {
+        await loadCustomDictionaryFromSupabase(false);
+      }
+
+      const newWordsToPersist = uniqueTokens.filter(w => !isWordAlreadyInAnyDictionary(w));
+      let newlyInsertedCount = 0;
+
+      for (let i = 0; i < newWordsToPersist.length; i++) {
+        const wordItem = newWordsToPersist[i];
+        const saveRes = await persistCustomWordToSupabase(wordItem);
+        if (saveRes && saveRes.inserted) {
+          newlyInsertedCount++;
         }
       }
 
-      notifyDictionaryUpdated();
+      if (newlyInsertedCount > 0) {
+        notifyDictionaryUpdated();
+      }
       closeDictionaryProcessingToast();
 
       activeInlineDictKey = null;
       inlineDictDraftValues.delete(inlineKey);
 
       if (cleanCorrected === issue.word) {
-        applyDictionaryWordAddedLocally(cleanCorrected);
-        showSpellcheckSuccessToast(`"${cleanCorrected}" disimpan ke Kamus Khas.`);
+        uniqueTokens.forEach(w => applyDictionaryWordAddedLocally(w));
+        if (newlyInsertedCount > 0) {
+          showSpellcheckSuccessToast(`"${cleanCorrected}" disimpan ke Kamus Khas.`);
+        } else {
+          showSpellcheckInfoToast(`"${cleanCorrected}" sudah wujud dalam kamus.`);
+        }
       } else {
-        wordsToPersist.forEach(w => applyDictionaryWordAddedLocally(w));
+        uniqueTokens.forEach(w => applyDictionaryWordAddedLocally(w));
 
         const updatedTitle = (
           item.currentTitle.slice(0, issue.start) +
@@ -2679,10 +2752,14 @@
           item.currentTitle.slice(issue.end)
         ).replace(/\s+/g, ' ').trim().toUpperCase();
 
+        const successMsg = newlyInsertedCount > 0
+          ? `"${cleanCorrected}" disimpan ke Kamus & tajuk #${memoId} dikemaskini.`
+          : `"${cleanCorrected}" sudah wujud dalam kamus. Tajuk #${memoId} dikemaskini.`;
+
         await persistCorrectedMemoTitle(
           memoId,
           updatedTitle,
-          `"${cleanCorrected}" disimpan ke Kamus & tajuk #${memoId} dikemaskini.`
+          successMsg
         );
       }
     } catch (err) {
@@ -2696,7 +2773,7 @@
         window.showMessage('Gagal menyimpan ke kamus berpusat: ' + (err.message || 'Ralat pangkalan data.'), 'error');
       }
     } finally {
-      wordsToPersist.forEach(w => pendingDictWords.delete(w));
+      uniqueTokens.forEach(w => pendingDictWords.delete(w));
     }
   };
 
@@ -2704,8 +2781,6 @@
     if (!customDictLoaded) {
       await loadCustomDictionaryFromSupabase(true);
     }
-    const customDict = getCustomDictionary();
-    const words = Array.from(customDict).sort();
 
     if (typeof window.Swal === 'undefined') return;
 
@@ -2733,6 +2808,22 @@
     addRow.appendChild(addInput);
     addRow.appendChild(addBtn);
     container.appendChild(addRow);
+
+    const modalNotice = document.createElement('div');
+    modalNotice.className = 'hidden text-[11px] font-bold px-3 py-2 rounded-lg border';
+    container.appendChild(modalNotice);
+
+    const setModalNotice = (text, tone = 'info') => {
+      if (!text) {
+        modalNotice.classList.add('hidden');
+        modalNotice.textContent = '';
+        return;
+      }
+      modalNotice.textContent = text;
+      modalNotice.className = tone === 'success'
+        ? 'text-[11px] font-bold px-3 py-2 rounded-lg border bg-emerald-50 border-emerald-200 text-emerald-700'
+        : 'text-[11px] font-bold px-3 py-2 rounded-lg border bg-indigo-50 border-indigo-200 text-indigo-700';
+    };
 
     const listBox = document.createElement('div');
     listBox.className = 'flex flex-wrap gap-2 max-h-56 overflow-y-auto p-3 bg-slate-50 rounded-xl border border-slate-200';
@@ -2777,17 +2868,42 @@
       });
     };
 
+    addInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        addBtn.click();
+      }
+    });
+
     addBtn.addEventListener('click', async () => {
-      const newWord = String(addInput.value || '').trim().toUpperCase();
+      const newWord = String(addInput.value || '').replace(/\s+/g, ' ').trim().toUpperCase();
       if (newWord.length < 2) return;
+      setModalNotice('');
+      if (customDictWords.has(newWord)) {
+        setModalNotice(`"${newWord}" sudah wujud dalam Kamus Khas.`, 'info');
+        addInput.focus();
+        addInput.select();
+        return;
+      }
+      if (isKnownWord(newWord, customDictWords)) {
+        setModalNotice(`"${newWord}" sudah wujud dalam kamus utama BM/EN (tidak perlu ditambah).`, 'info');
+        addInput.focus();
+        addInput.select();
+        return;
+      }
       addBtn.disabled = true;
       try {
-        await persistCustomWordToSupabase(newWord);
-        customDictWords.add(newWord);
+        const saveRes = await persistCustomWordToSupabase(newWord);
         addInput.value = '';
-        notifyDictionaryUpdated();
-        renderChips();
-        applyDictionaryWordAddedLocally(newWord);
+        if (saveRes && saveRes.alreadyExisted) {
+          setModalNotice(`"${newWord}" sudah wujud dalam Kamus Khas.`, 'info');
+        } else {
+          notifyDictionaryUpdated();
+          renderChips();
+          applyDictionaryWordAddedLocally(newWord);
+          setModalNotice(`"${newWord}" berjaya ditambah ke Kamus Khas.`, 'success');
+        }
       } catch (err) {
         if (typeof window.showMessage === 'function') {
           window.showMessage('Gagal menambah istilah: ' + (err.message || 'Ralat pangkalan data.'), 'error');
