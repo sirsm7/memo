@@ -14,7 +14,6 @@
   const processedSpellMemoTitles = new Map();
   const pendingDictWords = new Set();
   const savingSpellMemoIds = new Set();
-  const autoSaveDebounceTimers = new Map();
   let hasCompletedInitialSpellScan = false;
   const customDictWords = new Set();
   let customDictVersion = 0;
@@ -2151,30 +2150,12 @@
     el.style.height = Math.max(56, el.scrollHeight) + 'px';
   }
 
-  function clearAutoSaveTimer(memoId) {
-    if (autoSaveDebounceTimers.has(memoId)) {
-      clearTimeout(autoSaveDebounceTimers.get(memoId));
-      autoSaveDebounceTimers.delete(memoId);
-    }
-  }
-
-  function clearAllAutoSaveTimers() {
-    autoSaveDebounceTimers.forEach(timerId => {
-      clearTimeout(timerId);
-    });
-    autoSaveDebounceTimers.clear();
-  }
-
   function renderSpellcheckTable(preserveScroll = false) {
     const tbody = document.getElementById('spellcheckTableBody');
     if (!tbody) return;
 
     const tableWrap = tbody.closest('.overflow-x-auto');
     const prevScrollTop = preserveScroll && tableWrap ? tableWrap.scrollTop : 0;
-    const activeEl = document.activeElement;
-    const focusedId = activeEl && activeEl.id && activeEl.id.startsWith('spellEditInput_') ? activeEl.id : null;
-    const selStart = focusedId ? activeEl.selectionStart : null;
-    const selEnd = focusedId ? activeEl.selectionEnd : null;
     tbody.textContent = '';
 
     if (spellcheckFilteredIssues.length === 0) {
@@ -2256,33 +2237,6 @@
         const upperVal = this.value.toUpperCase();
         spellcheckDraftEdits.set(m.id, upperVal);
         autoResizeTextarea(this);
-        clearAutoSaveTimer(m.id);
-
-        const timerId = setTimeout(() => {
-          autoSaveDebounceTimers.delete(m.id);
-          if (savingSpellMemoIds.has(m.id)) return;
-
-          const normalizedText = String(this.value || '').replace(/\s+/g, ' ').trim().toUpperCase();
-          if (!normalizedText) return;
-
-          const targetItem = spellcheckIssuesCache.find(x => x.memo.id === m.id);
-          if (!targetItem) return;
-
-          const customDict = getCustomDictionary();
-          const liveIssues = analyzeTitleSpelling(normalizedText, customDict);
-          targetItem.currentTitle = normalizedText;
-          targetItem.issues = liveIssues;
-          targetItem.hasHighConfidence = liveIssues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
-
-          updateSummaryStats();
-          renderSpellcheckTable(true);
-
-          if (liveIssues.length === 0 && normalizedText !== targetItem.originalTitle) {
-            window.saveSingleSpellFix(m.id, { isAutoSave: true });
-          }
-        }, 700);
-
-        autoSaveDebounceTimers.set(m.id, timerId);
       });
 
       editWrap.appendChild(inputEdit);
@@ -2393,17 +2347,6 @@
     if (preserveScroll && tableWrap) {
       tableWrap.scrollTop = prevScrollTop;
     }
-    if (focusedId) {
-      const restoredEl = document.getElementById(focusedId);
-      if (restoredEl) {
-        restoredEl.focus();
-        if (typeof selStart === 'number' && typeof selEnd === 'number') {
-          try {
-            restoredEl.setSelectionRange(selStart, selEnd);
-          } catch (e) {}
-        }
-      }
-    }
     renderSpellcheckPagination(totalRecords);
   }
 
@@ -2490,7 +2433,6 @@
       item.issues = analyzeTitleSpelling(updatedText, customDict);
       item.hasHighConfidence = item.issues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
       if (item.issues.length === 0) {
-        clearAutoSaveTimer(memoId);
         if (updatedText !== item.originalTitle) {
           shouldAutoSave = true;
         } else {
@@ -2589,7 +2531,6 @@
         item.hasHighConfidence = updatedIssues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
         nextIssuesCache.push(item);
       } else {
-        clearAutoSaveTimer(item.memo.id);
         if (item.currentTitle !== item.originalTitle) {
           item.issues = [];
           item.hasHighConfidence = false;
@@ -2769,7 +2710,6 @@
       return;
     }
 
-    clearAutoSaveTimer(memoId);
     savingSpellMemoIds.add(memoId);
 
     const btn = document.getElementById(`btnSaveSpell_${memoId}`);
@@ -2888,7 +2828,6 @@
 
       for (let i = 0; i < candidates.length; i++) {
         const item = candidates[i];
-        clearAutoSaveTimer(item.memo.id);
         let text = item.currentTitle;
         const sortedIssues = [...item.issues].sort((a, b) => b.start - a.start);
 
@@ -3024,14 +2963,12 @@
       }
     } else {
       activeSpellScanToken += 1;
-      clearAllAutoSaveTimers();
       cleanupCustomDictionaryRealtime(true);
     }
   });
 
   window.addEventListener('pagehide', () => {
     activeSpellScanToken += 1;
-    clearAllAutoSaveTimers();
     cleanupCustomDictionaryRealtime(true);
   });
 
