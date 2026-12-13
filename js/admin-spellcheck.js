@@ -13,6 +13,8 @@
   const spellcheckDraftEdits = new Map();
   const processedSpellMemoTitles = new Map();
   const pendingDictWords = new Set();
+  const savingSpellMemoIds = new Set();
+  const autoSaveDebounceTimers = new Map();
   let hasCompletedInitialSpellScan = false;
   const customDictWords = new Set();
   let customDictVersion = 0;
@@ -2149,12 +2151,30 @@
     el.style.height = Math.max(56, el.scrollHeight) + 'px';
   }
 
+  function clearAutoSaveTimer(memoId) {
+    if (autoSaveDebounceTimers.has(memoId)) {
+      clearTimeout(autoSaveDebounceTimers.get(memoId));
+      autoSaveDebounceTimers.delete(memoId);
+    }
+  }
+
+  function clearAllAutoSaveTimers() {
+    autoSaveDebounceTimers.forEach(timerId => {
+      clearTimeout(timerId);
+    });
+    autoSaveDebounceTimers.clear();
+  }
+
   function renderSpellcheckTable(preserveScroll = false) {
     const tbody = document.getElementById('spellcheckTableBody');
     if (!tbody) return;
 
     const tableWrap = tbody.closest('.overflow-x-auto');
     const prevScrollTop = preserveScroll && tableWrap ? tableWrap.scrollTop : 0;
+    const activeEl = document.activeElement;
+    const focusedId = activeEl && activeEl.id && activeEl.id.startsWith('spellEditInput_') ? activeEl.id : null;
+    const selStart = focusedId ? activeEl.selectionStart : null;
+    const selEnd = focusedId ? activeEl.selectionEnd : null;
     tbody.textContent = '';
 
     if (spellcheckFilteredIssues.length === 0) {
@@ -2236,6 +2256,33 @@
         const upperVal = this.value.toUpperCase();
         spellcheckDraftEdits.set(m.id, upperVal);
         autoResizeTextarea(this);
+        clearAutoSaveTimer(m.id);
+
+        const timerId = setTimeout(() => {
+          autoSaveDebounceTimers.delete(m.id);
+          if (savingSpellMemoIds.has(m.id)) return;
+
+          const normalizedText = String(this.value || '').replace(/\s+/g, ' ').trim().toUpperCase();
+          if (!normalizedText) return;
+
+          const targetItem = spellcheckIssuesCache.find(x => x.memo.id === m.id);
+          if (!targetItem) return;
+
+          const customDict = getCustomDictionary();
+          const liveIssues = analyzeTitleSpelling(normalizedText, customDict);
+          targetItem.currentTitle = normalizedText;
+          targetItem.issues = liveIssues;
+          targetItem.hasHighConfidence = liveIssues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
+
+          updateSummaryStats();
+          renderSpellcheckTable(true);
+
+          if (liveIssues.length === 0 && normalizedText !== targetItem.originalTitle) {
+            window.saveSingleSpellFix(m.id, { isAutoSave: true });
+          }
+        }, 700);
+
+        autoSaveDebounceTimers.set(m.id, timerId);
       });
 
       editWrap.appendChild(inputEdit);
@@ -2250,6 +2297,13 @@
 
       const tdSug = document.createElement('td');
       tdSug.className = 'p-3 border-b align-top space-y-2.5';
+
+      if (item.issues.length === 0) {
+        const cleanBadge = document.createElement('div');
+        cleanBadge.className = 'p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-700 text-center';
+        cleanBadge.textContent = 'Ejaan bersih — sedang menyimpan...';
+        tdSug.appendChild(cleanBadge);
+      }
 
       item.issues.forEach(issue => {
         const block = document.createElement('div');
@@ -2318,11 +2372,13 @@
       const tdAct = document.createElement('td');
       tdAct.className = 'p-3 border-b text-center align-top space-y-2';
 
+      const isSavingRow = savingSpellMemoIds.has(m.id);
       const btnSave = document.createElement('button');
       btnSave.type = 'button';
       btnSave.id = `btnSaveSpell_${m.id}`;
-      btnSave.className = 'w-full min-h-[36px] px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-lg shadow-sm transition-colors flex items-center justify-center';
-      btnSave.textContent = 'Simpan';
+      btnSave.disabled = isSavingRow;
+      btnSave.className = 'w-full min-h-[36px] px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-lg shadow-sm transition-colors flex items-center justify-center disabled:opacity-60 disabled:cursor-not-allowed';
+      btnSave.textContent = isSavingRow ? 'Menyimpan...' : 'Simpan';
       btnSave.addEventListener('click', () => {
         window.saveSingleSpellFix(m.id);
       });
@@ -2336,6 +2392,17 @@
     tbody.appendChild(fragment);
     if (preserveScroll && tableWrap) {
       tableWrap.scrollTop = prevScrollTop;
+    }
+    if (focusedId) {
+      const restoredEl = document.getElementById(focusedId);
+      if (restoredEl) {
+        restoredEl.focus();
+        if (typeof selStart === 'number' && typeof selEnd === 'number') {
+          try {
+            restoredEl.setSelectionRange(selStart, selEnd);
+          } catch (e) {}
+        }
+      }
     }
     renderSpellcheckPagination(totalRecords);
   }
@@ -2416,15 +2483,29 @@
     }
 
     const item = spellcheckIssuesCache.find(x => x.memo.id === memoId);
+    let shouldAutoSave = false;
     if (item) {
       const customDict = getCustomDictionary();
       item.currentTitle = updatedText;
       item.issues = analyzeTitleSpelling(updatedText, customDict);
       item.hasHighConfidence = item.issues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
+      if (item.issues.length === 0) {
+        clearAutoSaveTimer(memoId);
+        if (updatedText !== item.originalTitle) {
+          shouldAutoSave = true;
+        } else {
+          spellcheckIssuesCache = spellcheckIssuesCache.filter(x => x.memo.id !== memoId);
+          updateSpellcheckTabBadge(spellcheckIssuesCache.length);
+        }
+      }
     }
 
     updateSummaryStats();
     renderSpellcheckTable(true);
+
+    if (shouldAutoSave) {
+      window.saveSingleSpellFix(memoId, { isAutoSave: true });
+    }
   };
 
   function setIgnoreButtonsState(cleanWord, isLoading) {
@@ -2471,6 +2552,7 @@
   function applyDictionaryWordAddedLocally(cleanWord) {
     const customDict = getCustomDictionary();
     const nextIssuesCache = [];
+    const autoSaveIds = [];
 
     for (let i = 0; i < spellcheckIssuesCache.length; i++) {
       const item = spellcheckIssuesCache[i];
@@ -2485,6 +2567,14 @@
         item.issues = updatedIssues;
         item.hasHighConfidence = updatedIssues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
         nextIssuesCache.push(item);
+      } else {
+        clearAutoSaveTimer(item.memo.id);
+        if (item.currentTitle !== item.originalTitle) {
+          item.issues = [];
+          item.hasHighConfidence = false;
+          nextIssuesCache.push(item);
+          autoSaveIds.push(item.memo.id);
+        }
       }
     }
 
@@ -2496,6 +2586,10 @@
       updateSummaryStats();
       applySpellcheckFilterAndRender(true);
     }
+
+    autoSaveIds.forEach(memoId => {
+      window.saveSingleSpellFix(memoId, { isAutoSave: true });
+    });
   }
 
   window.ignoreSpellWord = async function(word) {
@@ -2632,7 +2726,11 @@
     });
   }
 
-  window.saveSingleSpellFix = async function(memoId) {
+  window.saveSingleSpellFix = async function(memoId, options = {}) {
+    if (savingSpellMemoIds.has(memoId)) {
+      return;
+    }
+
     if (window.DB_CONNECTED !== true) {
       if (typeof window.showMessage === 'function') {
         window.showMessage('Tiada sambungan langsung ke pangkalan data.', 'error');
@@ -2649,6 +2747,9 @@
       }
       return;
     }
+
+    clearAutoSaveTimer(memoId);
+    savingSpellMemoIds.add(memoId);
 
     const btn = document.getElementById(`btnSaveSpell_${memoId}`);
     if (btn) {
@@ -2701,14 +2802,21 @@
         loadDashboardData();
       }
 
+      const isAutoSave = Boolean(options && options.isAutoSave);
       if (typeof window.showMessage === 'function') {
-        window.showMessage(`Tajuk surat #${memoId} berjaya dikemaskini.`, 'success');
+        window.showMessage(
+          isAutoSave
+            ? `Tajuk surat #${memoId} berjaya disimpan secara automatik.`
+            : `Tajuk surat #${memoId} berjaya dikemaskini.`,
+          'success'
+        );
       }
     } catch (err) {
       if (typeof window.showMessage === 'function') {
         window.showMessage('Gagal menyimpan pembetulan ejaan: ' + err.message, 'error');
       }
     } finally {
+      savingSpellMemoIds.delete(memoId);
       if (btn) {
         btn.disabled = false;
         btn.textContent = 'Simpan';
@@ -2762,6 +2870,7 @@
 
       for (let i = 0; i < candidates.length; i++) {
         const item = candidates[i];
+        clearAutoSaveTimer(item.memo.id);
         let text = item.currentTitle;
         const sortedIssues = [...item.issues].sort((a, b) => b.start - a.start);
 
@@ -2897,12 +3006,14 @@
       }
     } else {
       activeSpellScanToken += 1;
+      clearAllAutoSaveTimers();
       cleanupCustomDictionaryRealtime(true);
     }
   });
 
   window.addEventListener('pagehide', () => {
     activeSpellScanToken += 1;
+    clearAllAutoSaveTimers();
     cleanupCustomDictionaryRealtime(true);
   });
 
