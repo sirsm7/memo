@@ -18,6 +18,7 @@
   const inlineDictDraftValues = new Map();
   let hasCompletedInitialSpellScan = false;
   const customDictWords = new Set();
+  let customDictRows = [];
   let customDictVersion = 0;
   let customDictLoaded = false;
   let customDictChannel = null;
@@ -112,20 +113,32 @@
 
         const { data, error } = await window._supabase
           .from('memo_kamus_ejaan')
-          .select('perkataan')
-          .order('perkataan', { ascending: true });
+          .select('id, perkataan, ditambah_oleh, created_at')
+          .order('id', { ascending: true });
 
         if (error) throw error;
 
         customDictWords.clear();
+        customDictRows = [];
         if (Array.isArray(data)) {
           data.forEach(row => {
-            const clean = String(row && row.perkataan ? row.perkataan : '').trim().toUpperCase();
-            if (clean) customDictWords.add(clean);
+            const rawPerkataan = String(row && row.perkataan ? row.perkataan : '');
+            const clean = rawPerkataan.replace(/\s+/g, ' ').trim().toUpperCase();
+            if (clean) {
+              customDictWords.add(clean);
+              customDictRows.push({
+                id: row.id,
+                rawPerkataan: rawPerkataan,
+                perkataan: clean,
+                ditambah_oleh: String(row && row.ditambah_oleh ? row.ditambah_oleh : 'SISTEM').trim(),
+                created_at: row && row.created_at ? row.created_at : null
+              });
+            }
           });
         }
         customDictLoaded = true;
         notifyDictionaryUpdated();
+        window.dispatchEvent(new CustomEvent('customDictionaryRowsChanged'));
 
         if (isSystemAdminActive() || isSpellcheckSectionVisible()) {
           window.refreshSpellcheckAdmin(true);
@@ -220,19 +233,23 @@
           (payload) => {
             if (!payload || !payload.eventType) return;
             if ((payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') && payload.new && payload.new.perkataan) {
-              const addedWord = String(payload.new.perkataan).trim().toUpperCase();
+              const addedWord = String(payload.new.perkataan).replace(/\s+/g, ' ').trim().toUpperCase();
               const alreadyExists = customDictWords.has(addedWord);
               customDictWords.add(addedWord);
               customDictLoaded = true;
+              loadCustomDictionaryFromSupabase(true);
               if (!alreadyExists) {
                 notifyDictionaryUpdated();
                 applyDictionaryWordAddedLocally(addedWord);
               }
             } else if (payload.eventType === 'DELETE' && payload.old && payload.old.perkataan) {
-              const removedWord = String(payload.old.perkataan).trim().toUpperCase();
+              const removedWord = String(payload.old.perkataan).replace(/\s+/g, ' ').trim().toUpperCase();
+              const deletedId = payload.old.id;
+              if (deletedId !== undefined && deletedId !== null) {
+                customDictRows = customDictRows.filter(r => String(r.id) !== String(deletedId));
+              }
               const existed = customDictWords.has(removedWord);
-              customDictWords.delete(removedWord);
-              customDictLoaded = true;
+              loadCustomDictionaryFromSupabase(true);
               if (existed) {
                 notifyDictionaryUpdated();
                 if (isSystemAdminActive() || isSpellcheckSectionVisible()) {
@@ -333,6 +350,129 @@
       p_role: creds.role
     });
     if (error) throw error;
+  }
+
+  async function removeCustomWordRowByIdFromSupabase(rowId, rawWord) {
+    const readyPromise = window.ENV_READY || window.appConfigReady;
+    if (readyPromise && typeof readyPromise.then === 'function') {
+      await readyPromise;
+    }
+    const client = window._supabase;
+    if (window.DB_CONNECTED !== true || !client || typeof client.rpc !== 'function') {
+      throw new Error('Sambungan pangkalan data belum sedia.');
+    }
+    const creds = getAdminSessionCredentials();
+    const numericId = Number(rowId);
+    if (Number.isFinite(numericId) && numericId > 0) {
+      const { error } = await client.rpc('delete_kamus_ejaan_by_id', {
+        p_id: numericId,
+        p_email: creds.email,
+        p_role: creds.role
+      });
+      if (!error) return;
+      const errCode = String(error.code || '');
+      const errMsg = String(error.message || '').toLowerCase();
+      if (errCode !== 'PGRST202' && !errMsg.includes('delete_kamus_ejaan_by_id')) {
+        throw error;
+      }
+    }
+    await removeCustomWordFromSupabase(String(rawWord || '').trim());
+  }
+
+  async function cleanupDuplicateCustomWordsFromSupabase(duplicateEntries) {
+    if (!Array.isArray(duplicateEntries) || duplicateEntries.length === 0) {
+      return 0;
+    }
+    const readyPromise = window.ENV_READY || window.appConfigReady;
+    if (readyPromise && typeof readyPromise.then === 'function') {
+      await readyPromise;
+    }
+    const client = window._supabase;
+    if (window.DB_CONNECTED !== true || !client || typeof client.rpc !== 'function') {
+      throw new Error('Sambungan pangkalan data belum sedia.');
+    }
+    const creds = getAdminSessionCredentials();
+    const targetIds = duplicateEntries
+      .map(item => Number(item.id))
+      .filter(idVal => Number.isFinite(idVal) && idVal > 0);
+
+    const { data, error } = await client.rpc('cleanup_kamus_ejaan_duplicates', {
+      p_ids: targetIds.length > 0 ? targetIds : null,
+      p_email: creds.email,
+      p_role: creds.role
+    });
+
+    if (!error) {
+      return typeof data === 'number' ? data : targetIds.length;
+    }
+
+    const errCode = String(error.code || '');
+    const errMsg = String(error.message || '').toLowerCase();
+    if (errCode !== 'PGRST202' && !errMsg.includes('cleanup_kamus_ejaan_duplicates')) {
+      throw error;
+    }
+
+    let deletedCount = 0;
+    for (let i = 0; i < duplicateEntries.length; i++) {
+      await removeCustomWordRowByIdFromSupabase(duplicateEntries[i].id, duplicateEntries[i].rawPerkataan);
+      deletedCount++;
+    }
+    return deletedCount;
+  }
+
+  function isBuiltInDictionaryWord(rawWord) {
+    const upper = String(rawWord || '').replace(/\s+/g, ' ').trim().toUpperCase();
+    if (!upper) return false;
+    if (upper.length <= 1) return true;
+    if (/\d/.test(upper)) return true;
+    if (isRomanNumeral(upper)) return true;
+    if (WHITELIST_TERMS.has(upper)) return true;
+    if (PERSON_RELATION_MARKERS.has(upper) || PERSON_SINGLE_TITLES.has(upper)) return true;
+    const officerTokens = getOfficerNameTokens();
+    if (officerTokens && officerTokens.has(upper)) return true;
+    if (MALAYSIAN_GIVEN_NAMES.has(upper)) return true;
+    if (COMMON_TYPO_MAP[upper]) return false;
+    if (isAcronymToken(upper, null)) return true;
+    if (isValidMalayWord(upper)) return true;
+    if (isValidEnglishWord(upper)) return true;
+    return false;
+  }
+
+  function analyzeCustomDictionaryEntries() {
+    const seenNormalized = new Set();
+    return customDictRows.map(row => {
+      const normalized = row.perkataan;
+      const isRepeatedInTable = seenNormalized.has(normalized);
+      if (!isRepeatedInTable) {
+        seenNormalized.add(normalized);
+      }
+      const isBuiltInDup = !isRepeatedInTable && isBuiltInDictionaryWord(normalized);
+      const isDuplicate = isRepeatedInTable || isBuiltInDup;
+      let duplicateLabel = 'UNIK';
+      if (isRepeatedInTable) {
+        duplicateLabel = 'DUPLICATE (BERGANDA)';
+      } else if (isBuiltInDup) {
+        duplicateLabel = 'DUPLICATE (KAMUS UTAMA)';
+      }
+      return {
+        id: row.id,
+        rawPerkataan: row.rawPerkataan,
+        perkataan: normalized,
+        ditambah_oleh: row.ditambah_oleh,
+        created_at: row.created_at,
+        isRepeatedInTable: isRepeatedInTable,
+        isBuiltInDup: isBuiltInDup,
+        isDuplicate: isDuplicate,
+        duplicateLabel: duplicateLabel
+      };
+    });
+  }
+
+  function formatDictDateTime(isoStr) {
+    if (!isoStr) return '-';
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return '-';
+    return d.toLocaleDateString('ms-MY', { day: '2-digit', month: '2-digit', year: 'numeric' });
   }
 
   const BM_ROOT_WORDS = [
@@ -2778,34 +2918,50 @@
   };
 
   async function openCustomDictionaryModal() {
-    if (!customDictLoaded) {
-      await loadCustomDictionaryFromSupabase(true);
-    }
+    await loadCustomDictionaryFromSupabase(true);
 
     if (typeof window.Swal === 'undefined') return;
+
+    let filterMode = 'ALL';
+    let isBulkCleaning = false;
 
     const container = document.createElement('div');
     container.className = 'text-left space-y-3';
 
     const desc = document.createElement('p');
     desc.className = 'text-xs text-slate-600';
-    desc.textContent = 'Senarai istilah atau akronim khas yang dikongsi merentas semua pelayar dan pengguna (PERAKAM & ADMIN):';
+    desc.textContent = 'Taip istilah di bawah untuk menyemak hasil carian / duplicate secara langsung sebelum menambah, atau urus dan buang rekod duplicate terus daripada jadual:';
     container.appendChild(desc);
 
     const addRow = document.createElement('div');
     addRow.className = 'flex items-center gap-2';
 
+    const inputWrap = document.createElement('div');
+    inputWrap.className = 'relative flex-1';
+
     const addInput = document.createElement('input');
     addInput.type = 'text';
-    addInput.placeholder = 'Taip istilah / akronim baharu...';
-    addInput.className = 'flex-1 px-3 py-2 border border-slate-300 rounded-lg text-xs font-bold uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500';
+    addInput.placeholder = 'Taip untuk cari / semak duplicate atau tambah istilah...';
+    addInput.className = 'w-full pl-9 pr-8 py-2 border border-slate-300 rounded-lg text-xs font-bold uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white';
+
+    const searchSvg = createSpellSvg('M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z', 'w-4 h-4 text-slate-400 absolute left-3 top-2.5');
+
+    const clearInputBtn = document.createElement('button');
+    clearInputBtn.type = 'button';
+    clearInputBtn.className = 'hidden absolute right-2.5 top-2 text-slate-400 hover:text-slate-700 font-extrabold text-sm';
+    clearInputBtn.textContent = '×';
+    clearInputBtn.title = 'Kosongkan carian';
+
+    inputWrap.appendChild(searchSvg);
+    inputWrap.appendChild(addInput);
+    inputWrap.appendChild(clearInputBtn);
 
     const addBtn = document.createElement('button');
     addBtn.type = 'button';
-    addBtn.className = 'px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors';
+    addBtn.className = 'px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed';
     addBtn.textContent = 'Tambah';
 
-    addRow.appendChild(addInput);
+    addRow.appendChild(inputWrap);
     addRow.appendChild(addBtn);
     container.appendChild(addRow);
 
@@ -2820,53 +2976,308 @@
         return;
       }
       modalNotice.textContent = text;
-      modalNotice.className = tone === 'success'
-        ? 'text-[11px] font-bold px-3 py-2 rounded-lg border bg-emerald-50 border-emerald-200 text-emerald-700'
-        : 'text-[11px] font-bold px-3 py-2 rounded-lg border bg-indigo-50 border-indigo-200 text-indigo-700';
+      if (tone === 'success') {
+        modalNotice.className = 'text-[11px] font-bold px-3 py-2 rounded-lg border bg-emerald-50 border-emerald-200 text-emerald-700';
+      } else if (tone === 'danger') {
+        modalNotice.className = 'text-[11px] font-bold px-3 py-2 rounded-lg border bg-red-50 border-red-200 text-red-700';
+      } else if (tone === 'warning') {
+        modalNotice.className = 'text-[11px] font-bold px-3 py-2 rounded-lg border bg-amber-50 border-amber-200 text-amber-800';
+      } else {
+        modalNotice.className = 'text-[11px] font-bold px-3 py-2 rounded-lg border bg-indigo-50 border-indigo-200 text-indigo-700';
+      }
     };
 
-    const listBox = document.createElement('div');
-    listBox.className = 'flex flex-wrap gap-2 max-h-56 overflow-y-auto p-3 bg-slate-50 rounded-xl border border-slate-200';
+    const toolbar = document.createElement('div');
+    toolbar.className = 'flex flex-wrap items-center justify-between gap-2 bg-slate-100 px-3 py-2 rounded-xl border border-slate-200';
 
-    const renderChips = () => {
-      listBox.textContent = '';
-      const currentWords = Array.from(customDictWords).sort();
-      if (currentWords.length === 0) {
-        const empty = document.createElement('span');
-        empty.className = 'text-xs italic text-slate-400';
-        empty.textContent = 'Tiada istilah khas disimpan lagi.';
-        listBox.appendChild(empty);
+    const filterGroup = document.createElement('div');
+    filterGroup.className = 'flex items-center gap-1.5';
+
+    const btnFilterAll = document.createElement('button');
+    btnFilterAll.type = 'button';
+    btnFilterAll.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors';
+
+    const btnFilterDup = document.createElement('button');
+    btnFilterDup.type = 'button';
+    btnFilterDup.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors';
+
+    filterGroup.appendChild(btnFilterAll);
+    filterGroup.appendChild(btnFilterDup);
+
+    const btnPurgeDuplicates = document.createElement('button');
+    btnPurgeDuplicates.type = 'button';
+    btnPurgeDuplicates.className = 'px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold shadow-sm transition-colors flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed';
+
+    toolbar.appendChild(filterGroup);
+    toolbar.appendChild(btnPurgeDuplicates);
+    container.appendChild(toolbar);
+
+    const tableWrap = document.createElement('div');
+    tableWrap.className = 'max-h-72 overflow-y-auto overflow-x-auto rounded-xl border border-slate-200 bg-white';
+
+    const table = document.createElement('table');
+    table.className = 'w-full text-left border-collapse min-w-[540px]';
+
+    const thead = document.createElement('thead');
+    thead.className = 'sticky top-0 bg-slate-100 z-10 text-slate-600 text-[10px] uppercase tracking-wider font-bold border-b border-slate-200';
+    const headRow = document.createElement('tr');
+    [
+      { text: 'ID', cls: 'p-2.5 w-14' },
+      { text: 'Perkataan / Istilah', cls: 'p-2.5' },
+      { text: 'Status', cls: 'p-2.5 w-44' },
+      { text: 'Direkod Oleh', cls: 'p-2.5 w-36' },
+      { text: 'Tindakan', cls: 'p-2.5 text-center w-24' }
+    ].forEach(col => {
+      const th = document.createElement('th');
+      th.className = col.cls;
+      th.textContent = col.text;
+      headRow.appendChild(th);
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    tbody.className = 'text-xs divide-y divide-slate-100';
+    table.appendChild(tbody);
+    tableWrap.appendChild(table);
+    container.appendChild(tableWrap);
+
+    const buildHighlightedMatchText = (wordText, queryText) => {
+      const span = document.createElement('span');
+      if (!queryText) {
+        span.textContent = wordText;
+        return span;
+      }
+      const idx = wordText.indexOf(queryText);
+      if (idx === -1) {
+        span.textContent = wordText;
+        return span;
+      }
+      if (idx > 0) {
+        span.appendChild(document.createTextNode(wordText.slice(0, idx)));
+      }
+      const mark = document.createElement('mark');
+      mark.className = 'bg-amber-200 text-slate-900 px-0.5 rounded font-extrabold';
+      mark.textContent = wordText.slice(idx, idx + queryText.length);
+      span.appendChild(mark);
+      if (idx + queryText.length < wordText.length) {
+        span.appendChild(document.createTextNode(wordText.slice(idx + queryText.length)));
+      }
+      return span;
+    };
+
+    const evaluateLiveQueryBanner = (queryTerm, analyzedList) => {
+      if (!queryTerm) {
+        addBtn.disabled = true;
+        setModalNotice('');
         return;
       }
-      currentWords.forEach(w => {
-        const chip = document.createElement('span');
-        chip.className = 'inline-flex items-center bg-indigo-50 text-indigo-700 text-xs font-bold px-2.5 py-1 rounded-full border border-indigo-200';
-        chip.textContent = w;
 
+      const exactMatches = analyzedList.filter(item => item.perkataan === queryTerm);
+      const partialMatches = analyzedList.filter(item => item.perkataan.includes(queryTerm));
+
+      if (exactMatches.length > 0) {
+        addBtn.disabled = true;
+        const idsText = exactMatches.map(m => `#${m.id}`).join(', ');
+        setModalNotice(
+          `DUPLICATE DITEMUI: "${queryTerm}" sudah wujud dalam Kamus Khas (${exactMatches.length} rekod: ${idsText}).`,
+          'danger'
+        );
+        return;
+      }
+
+      if (queryTerm.length >= 2 && isBuiltInDictionaryWord(queryTerm)) {
+        addBtn.disabled = true;
+        setModalNotice(
+          `DUPLICATE KAMUS UTAMA: "${queryTerm}" sudah wujud dalam kamus standard BM/EN (tidak perlu ditambah).`,
+          'warning'
+        );
+        return;
+      }
+
+      addBtn.disabled = queryTerm.length < 2;
+      if (partialMatches.length > 0) {
+        setModalNotice(
+          `Hasil carian: ${partialMatches.length} istilah hampir serupa ditemui dalam jadual Kamus Khas di bawah.`,
+          'info'
+        );
+      } else if (queryTerm.length >= 2) {
+        setModalNotice(
+          `Tiada duplicate ditemui bagi "${queryTerm}". Sedia untuk ditambah ke Kamus Khas.`,
+          'success'
+        );
+      } else {
+        setModalNotice('');
+      }
+    };
+
+    const renderDictionaryTable = () => {
+      const queryTerm = String(addInput.value || '').replace(/\s+/g, ' ').trim().toUpperCase();
+      clearInputBtn.classList.toggle('hidden', queryTerm.length === 0);
+
+      const analyzedList = analyzeCustomDictionaryEntries();
+      const duplicateEntries = analyzedList.filter(item => item.isDuplicate);
+
+      btnFilterAll.textContent = `Semua (${analyzedList.length})`;
+      btnFilterAll.className = filterMode === 'ALL'
+        ? 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-600 text-white shadow-sm'
+        : 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white text-slate-600 border border-slate-300 hover:bg-slate-50';
+
+      btnFilterDup.textContent = `Duplicate (${duplicateEntries.length})`;
+      btnFilterDup.className = filterMode === 'DUP'
+        ? 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-red-600 text-white shadow-sm'
+        : 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white text-slate-700 border border-slate-300 hover:bg-slate-50';
+
+      btnPurgeDuplicates.disabled = isBulkCleaning || duplicateEntries.length === 0;
+      btnPurgeDuplicates.textContent = isBulkCleaning
+        ? 'Membuang Duplicate...'
+        : `Buang Duplicate (${duplicateEntries.length})`;
+
+      evaluateLiveQueryBanner(queryTerm, analyzedList);
+
+      let rowsToDisplay = analyzedList;
+      if (filterMode === 'DUP') {
+        rowsToDisplay = rowsToDisplay.filter(item => item.isDuplicate);
+      }
+      if (queryTerm) {
+        rowsToDisplay = rowsToDisplay.filter(item =>
+          item.perkataan.includes(queryTerm) ||
+          item.ditambah_oleh.toUpperCase().includes(queryTerm)
+        );
+      }
+
+      tbody.textContent = '';
+      if (rowsToDisplay.length === 0) {
+        const emptyTr = document.createElement('tr');
+        const emptyTd = document.createElement('td');
+        emptyTd.colSpan = 5;
+        emptyTd.className = 'p-6 text-center text-xs italic text-slate-400';
+        emptyTd.textContent = queryTerm
+          ? `Tiada rekod padanan bagi "${queryTerm}" dalam paparan ini.`
+          : (filterMode === 'DUP' ? 'Tiada rekod duplicate dalam Kamus Khas.' : 'Tiada istilah khas disimpan lagi.');
+        emptyTr.appendChild(emptyTd);
+        tbody.appendChild(emptyTr);
+        return;
+      }
+
+      const fragment = document.createDocumentFragment();
+      rowsToDisplay.forEach(entry => {
+        const tr = document.createElement('tr');
+        tr.className = entry.isDuplicate
+          ? 'bg-red-50/50 hover:bg-red-50 transition-colors'
+          : 'hover:bg-slate-50 transition-colors';
+
+        const tdId = document.createElement('td');
+        tdId.className = 'p-2.5 font-mono text-[11px] text-slate-400';
+        tdId.textContent = `#${entry.id}`;
+        tr.appendChild(tdId);
+
+        const tdWord = document.createElement('td');
+        tdWord.className = 'p-2.5 font-extrabold text-slate-800';
+        tdWord.appendChild(buildHighlightedMatchText(entry.perkataan, queryTerm));
+        tr.appendChild(tdWord);
+
+        const tdStatus = document.createElement('td');
+        tdStatus.className = 'p-2.5';
+        const badge = document.createElement('span');
+        if (entry.isRepeatedInTable) {
+          badge.className = 'inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-red-100 text-red-700 border border-red-200';
+        } else if (entry.isBuiltInDup) {
+          badge.className = 'inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-200';
+        } else {
+          badge.className = 'inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200';
+        }
+        badge.textContent = entry.duplicateLabel;
+        tdStatus.appendChild(badge);
+        tr.appendChild(tdStatus);
+
+        const tdMeta = document.createElement('td');
+        tdMeta.className = 'p-2.5 text-[10px] text-slate-500';
+        const byDiv = document.createElement('div');
+        byDiv.className = 'font-semibold text-slate-600 truncate max-w-[130px]';
+        byDiv.title = entry.ditambah_oleh;
+        byDiv.textContent = entry.ditambah_oleh;
+        const dateDiv = document.createElement('div');
+        dateDiv.textContent = formatDictDateTime(entry.created_at);
+        tdMeta.appendChild(byDiv);
+        tdMeta.appendChild(dateDiv);
+        tr.appendChild(tdMeta);
+
+        const tdAction = document.createElement('td');
+        tdAction.className = 'p-2.5 text-center';
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
-        delBtn.className = 'ml-2 text-indigo-400 hover:text-red-600 font-extrabold';
-        delBtn.textContent = '×';
+        delBtn.className = entry.isDuplicate
+          ? 'px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold shadow-sm transition-colors'
+          : 'px-2.5 py-1 rounded-md bg-slate-100 hover:bg-red-100 text-slate-600 hover:text-red-700 text-[10px] font-bold transition-colors';
+        delBtn.textContent = entry.isDuplicate ? 'Buang' : 'Padam';
         delBtn.addEventListener('click', async () => {
           delBtn.disabled = true;
+          delBtn.textContent = '...';
           try {
-            await removeCustomWordFromSupabase(w);
-            customDictWords.delete(w);
-            notifyDictionaryUpdated();
-            renderChips();
-            window.refreshSpellcheckAdmin(true, true);
+            await removeCustomWordRowByIdFromSupabase(entry.id, entry.rawPerkataan);
+            await loadCustomDictionaryFromSupabase(true);
+            renderDictionaryTable();
+            if (isSystemAdminActive() || isSpellcheckSectionVisible()) {
+              window.refreshSpellcheckAdmin(true, true);
+            }
           } catch (err) {
             delBtn.disabled = false;
+            delBtn.textContent = entry.isDuplicate ? 'Buang' : 'Padam';
             if (typeof window.showMessage === 'function') {
               window.showMessage('Gagal memadam istilah: ' + (err.message || 'Ralat pangkalan data.'), 'error');
             }
           }
         });
+        tdAction.appendChild(delBtn);
+        tr.appendChild(tdAction);
 
-        chip.appendChild(delBtn);
-        listBox.appendChild(chip);
+        fragment.appendChild(tr);
       });
+      tbody.appendChild(fragment);
     };
+
+    btnFilterAll.addEventListener('click', () => {
+      filterMode = 'ALL';
+      renderDictionaryTable();
+    });
+
+    btnFilterDup.addEventListener('click', () => {
+      filterMode = 'DUP';
+      renderDictionaryTable();
+    });
+
+    btnPurgeDuplicates.addEventListener('click', async () => {
+      const duplicateEntries = analyzeCustomDictionaryEntries().filter(item => item.isDuplicate);
+      if (duplicateEntries.length === 0 || isBulkCleaning) return;
+      isBulkCleaning = true;
+      renderDictionaryTable();
+      try {
+        const removedCount = await cleanupDuplicateCustomWordsFromSupabase(duplicateEntries);
+        await loadCustomDictionaryFromSupabase(true);
+        filterMode = 'ALL';
+        setModalNotice(`Berjaya membuang ${removedCount} rekod duplicate daripada jadual Kamus Khas.`, 'success');
+        if (isSystemAdminActive() || isSpellcheckSectionVisible()) {
+          window.refreshSpellcheckAdmin(true, true);
+        }
+      } catch (err) {
+        setModalNotice('Gagal membuang rekod duplicate: ' + (err.message || 'Ralat pangkalan data.'), 'danger');
+      } finally {
+        isBulkCleaning = false;
+        renderDictionaryTable();
+      }
+    });
+
+    clearInputBtn.addEventListener('click', () => {
+      addInput.value = '';
+      renderDictionaryTable();
+      addInput.focus();
+    });
+
+    addInput.addEventListener('input', () => {
+      addInput.value = addInput.value.toUpperCase();
+      renderDictionaryTable();
+    });
 
     addInput.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') {
@@ -2881,13 +3292,13 @@
       if (newWord.length < 2) return;
       setModalNotice('');
       if (customDictWords.has(newWord)) {
-        setModalNotice(`"${newWord}" sudah wujud dalam Kamus Khas.`, 'info');
+        setModalNotice(`DUPLICATE DITEMUI: "${newWord}" sudah wujud dalam Kamus Khas.`, 'danger');
         addInput.focus();
         addInput.select();
         return;
       }
-      if (isKnownWord(newWord, customDictWords)) {
-        setModalNotice(`"${newWord}" sudah wujud dalam kamus utama BM/EN (tidak perlu ditambah).`, 'info');
+      if (isBuiltInDictionaryWord(newWord)) {
+        setModalNotice(`DUPLICATE KAMUS UTAMA: "${newWord}" sudah wujud dalam kamus standard BM/EN (tidak perlu ditambah).`, 'warning');
         addInput.focus();
         addInput.select();
         return;
@@ -2896,31 +3307,39 @@
       try {
         const saveRes = await persistCustomWordToSupabase(newWord);
         addInput.value = '';
+        await loadCustomDictionaryFromSupabase(true);
         if (saveRes && saveRes.alreadyExisted) {
-          setModalNotice(`"${newWord}" sudah wujud dalam Kamus Khas.`, 'info');
+          setModalNotice(`DUPLICATE DITEMUI: "${newWord}" sudah wujud dalam Kamus Khas.`, 'danger');
         } else {
-          notifyDictionaryUpdated();
-          renderChips();
           applyDictionaryWordAddedLocally(newWord);
           setModalNotice(`"${newWord}" berjaya ditambah ke Kamus Khas.`, 'success');
         }
+        renderDictionaryTable();
       } catch (err) {
         if (typeof window.showMessage === 'function') {
           window.showMessage('Gagal menambah istilah: ' + (err.message || 'Ralat pangkalan data.'), 'error');
         }
       } finally {
-        addBtn.disabled = false;
+        renderDictionaryTable();
       }
     });
 
-    renderChips();
-    container.appendChild(listBox);
+    const onExternalRowsChanged = () => {
+      renderDictionaryTable();
+    };
+    window.addEventListener('customDictionaryRowsChanged', onExternalRowsChanged);
+
+    renderDictionaryTable();
 
     window.Swal.fire({
       title: 'Kamus Khas Berpusat (Supabase)',
       html: container,
+      width: '48rem',
       confirmButtonColor: '#4f46e5',
       confirmButtonText: 'Tutup',
+      didClose: () => {
+        window.removeEventListener('customDictionaryRowsChanged', onExternalRowsChanged);
+      },
       customClass: { popup: 'rounded-2xl', confirmButton: 'text-sm font-bold' }
     });
   }
