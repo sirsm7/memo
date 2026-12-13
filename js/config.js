@@ -12,6 +12,7 @@ window.DB_CONNECTION_ERROR = '';
 
 let activeVerifyPromise = null;
 let hasEvaluatedDbState = false;
+let lastDbVerifiedAt = 0;
 const externalScriptPromises = new Map();
 
 window.loadExternalScript = function(src, globalCheckName) {
@@ -257,6 +258,20 @@ window.setDatabaseConnectionState = function(isConnected, reason = '') {
     ? ''
     : String(reason || 'Tiada sambungan langsung ke pangkalan data.').trim();
 
+  if (nextState) {
+    lastDbVerifiedAt = Date.now();
+  } else if (
+    previousState &&
+    lastDbVerifiedAt > 0 &&
+    (Date.now() - lastDbVerifiedAt) < 30000 &&
+    cleanReason.toLowerCase().includes('memuat turun rekod')
+  ) {
+    if (window._supabase && !activeVerifyPromise) {
+      window.verifyDatabaseConnection({ timeoutMs: 15000, retries: 2, silent: true });
+    }
+    return true;
+  }
+
   window.DB_CONNECTED = nextState;
   window.DB_CONNECTION_ERROR = cleanReason;
   hasEvaluatedDbState = true;
@@ -305,9 +320,9 @@ window.verifyDatabaseConnection = function(options = {}) {
     return activeVerifyPromise;
   }
 
-  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 10000;
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 15000;
   const silent = Boolean(options.silent);
-  const maxAttempts = Number(options.retries) >= 0 ? Number(options.retries) + 1 : 2;
+  const maxAttempts = Number(options.retries) >= 0 ? Number(options.retries) + 1 : 3;
 
   activeVerifyPromise = (async () => {
     try {
@@ -332,7 +347,7 @@ window.verifyDatabaseConnection = function(options = {}) {
             break;
           }
           if (attempt < maxAttempts) {
-            await new Promise(resolve => setTimeout(resolve, 600));
+            await new Promise(resolve => setTimeout(resolve, 750 * attempt));
           }
         }
       }
@@ -349,6 +364,7 @@ window.verifyDatabaseConnection = function(options = {}) {
         ? 'Sambungan ke pangkalan data tamat masa (timeout).'
         : (err && err.message ? err.message : 'Gagal menyambung ke pangkalan data.');
 
+      lastDbVerifiedAt = 0;
       window.setDatabaseConnectionState(false, errorMsg);
 
       if (!silent) {
@@ -398,7 +414,7 @@ async function initializeAppConfig() {
     const controller = new AbortController();
     const timerId = setTimeout(() => {
       controller.abort();
-    }, 8000);
+    }, 12000);
 
     let response;
     try {
@@ -487,7 +503,7 @@ async function initializeAppConfig() {
     window.APP_CONFIG = frozenConfig;
     window.__ENV = frozenConfig;
 
-    await window.verifyDatabaseConnection({ timeoutMs: 8000, silent: false });
+    await window.verifyDatabaseConnection({ timeoutMs: 15000, retries: 2, silent: false });
 
     window.dispatchEvent(new CustomEvent('appConfigLoaded', {
       detail: {
@@ -504,6 +520,7 @@ async function initializeAppConfig() {
       ? 'Sambungan ke pelayan konfigurasi tamat masa (timeout).'
       : (err && err.message ? err.message : 'Gagal menyambung ke pangkalan data.');
 
+    lastDbVerifiedAt = 0;
     window.setDatabaseConnectionState(false, reason);
     throw new Error(reason);
   }
@@ -539,12 +556,13 @@ if (document.readyState === 'loading') {
 }
 
 window.addEventListener('offline', () => {
+  lastDbVerifiedAt = 0;
   window.setDatabaseConnectionState(false, 'Peranti terputus daripada sambungan internet.');
 });
 
 window.addEventListener('online', () => {
   if (window._supabase) {
-    window.verifyDatabaseConnection({ timeoutMs: 10000, silent: true });
+    window.verifyDatabaseConnection({ timeoutMs: 15000, retries: 2, silent: true });
   } else {
     window.reloadAppConfig().catch(() => {});
   }
@@ -557,7 +575,7 @@ document.addEventListener('visibilitychange', () => {
   if (now - lastVisibilityVerifyAt < 15000) return;
   lastVisibilityVerifyAt = now;
   if (window._supabase) {
-    window.verifyDatabaseConnection({ timeoutMs: 10000, silent: true });
+    window.verifyDatabaseConnection({ timeoutMs: 15000, retries: 2, silent: true });
   }
 });
 

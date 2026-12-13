@@ -35,6 +35,7 @@ const CacheService = {
   db: null,
   isMemory: false,
   ttl: DEFAULT_TTL,
+  inFlightFetches: new Map(),
 
   init: function() {
     return new Promise((resolve) => {
@@ -347,43 +348,79 @@ const CacheService = {
       return;
     }
 
+    let hasCachedFallback = false;
     try {
       const cachedData = await this.getAll(tableName, orderCol, ascending);
       if (cachedData && cachedData.length > 0 && window.DB_CONNECTED === true) {
+        hasCachedFallback = true;
         callback(cachedData, true);
       }
     } catch (cacheErr) {}
 
-    const controller = new AbortController();
-    const timerId = setTimeout(() => {
-      controller.abort();
-    }, 10000);
-
-    try {
+    const fetchTableFromServer = async () => {
       const client = window._supabase;
       if (!client || typeof client.from !== 'function') {
         throw new Error('Klien Supabase belum sedia.');
       }
 
-      let query = client
-        .from(tableName)
-        .select('*')
-        .order(orderCol, { ascending: ascending });
+      const maxAttempts = 2;
+      const attemptTimeoutMs = 20000;
+      let lastError = null;
 
-      if (typeof query.abortSignal === 'function') {
-        query = query.abortSignal(controller.signal);
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const controller = new AbortController();
+        const timerId = setTimeout(() => {
+          controller.abort();
+        }, attemptTimeoutMs);
+
+        try {
+          let query = client
+            .from(tableName)
+            .select('*')
+            .order(orderCol, { ascending: ascending });
+
+          if (typeof query.abortSignal === 'function') {
+            query = query.abortSignal(controller.signal);
+          }
+
+          const { data, error } = await query;
+          if (error) throw error;
+
+          const freshData = data || [];
+          await this.setAll(tableName, freshData).catch(() => {});
+          return freshData;
+        } catch (attemptErr) {
+          lastError = attemptErr;
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            break;
+          }
+          if (attempt < maxAttempts) {
+            await new Promise(resolve => setTimeout(resolve, 800 * attempt));
+          }
+        } finally {
+          clearTimeout(timerId);
+        }
       }
 
-      const { data, error } = await query;
+      throw lastError || new Error('Gagal memuat turun rekod dari pangkalan data.');
+    };
 
-      if (error) throw error;
+    let networkPromise = this.inFlightFetches.get(tableName);
+    if (!networkPromise) {
+      networkPromise = fetchTableFromServer().finally(() => {
+        if (this.inFlightFetches.get(tableName) === networkPromise) {
+          this.inFlightFetches.delete(tableName);
+        }
+      });
+      this.inFlightFetches.set(tableName, networkPromise);
+    }
 
-      const freshData = data || [];
-
-      await this.setAll(tableName, freshData).catch(() => {});
+    try {
+      const freshData = await networkPromise;
+      const sortedFreshData = sortRecords(freshData, orderCol, ascending);
 
       if (window.DB_CONNECTED === true) {
-        callback(freshData, false);
+        callback(sortedFreshData, false);
       }
     } catch (networkErr) {
       const isAbort = networkErr && (networkErr.name === 'AbortError' || String(networkErr.message || '').toLowerCase().includes('abort'));
@@ -391,11 +428,11 @@ const CacheService = {
         ? 'Sambungan ke pangkalan data tamat masa semasa memuat turun rekod.'
         : (networkErr && networkErr.message ? networkErr.message : 'Gagal menyambung ke pangkalan data.');
 
-      if (typeof window.setDatabaseConnectionState === 'function') {
+      if (hasCachedFallback && typeof window.verifyDatabaseConnection === 'function') {
+        window.verifyDatabaseConnection({ timeoutMs: 15000, retries: 1, silent: true });
+      } else if (typeof window.setDatabaseConnectionState === 'function') {
         window.setDatabaseConnectionState(false, errorMsg);
       }
-    } finally {
-      clearTimeout(timerId);
     }
   }
 };

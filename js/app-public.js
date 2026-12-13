@@ -599,7 +599,7 @@ async function handleEarlyUpload(input) {
     }
 
     if (typeof window.verifyDatabaseConnection === 'function') {
-      const isDbAlive = await window.verifyDatabaseConnection({ timeoutMs: 10000, silent: true });
+      const isDbAlive = await window.verifyDatabaseConnection({ timeoutMs: 15000, retries: 2, silent: true });
       if (!isDbAlive) {
         throw new Error("Tiada sambungan langsung pada pangkalan data. Muat naik dibatalkan.");
       }
@@ -743,7 +743,7 @@ async function handleFormSubmit(e) {
     }
 
     if (typeof window.verifyDatabaseConnection === 'function') {
-      const isDbAlive = await window.verifyDatabaseConnection({ timeoutMs: 10000, silent: true });
+      const isDbAlive = await window.verifyDatabaseConnection({ timeoutMs: 15000, retries: 2, silent: true });
       if (!isDbAlive) {
         throw new Error("Sambungan langsung ke pangkalan data terputus. Rekod tidak dapat disimpan.");
       }
