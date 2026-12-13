@@ -12,9 +12,18 @@
   let spellcheckFilteredIssues = [];
   const spellcheckDraftEdits = new Map();
   const customDictWords = new Set();
+  let customDictVersion = 0;
   let customDictLoaded = false;
   let customDictChannel = null;
   let customDictLoadPromise = null;
+  let isSubscribingCustomDict = false;
+  let customDictChannelSeq = 0;
+  let customDictReconnectTimer = null;
+  let customDictReconnectAttempts = 0;
+  const MAX_DICT_RECONNECT_ATTEMPTS = 2;
+  let activeSpellScanToken = 0;
+  const titleAnalysisCache = new Map();
+  const MAX_TITLE_CACHE_SIZE = 1500;
 
   try {
     if (typeof window.localStorage !== 'undefined') {
@@ -30,9 +39,40 @@
   }
 
   function notifyDictionaryUpdated() {
+    customDictVersion += 1;
+    titleAnalysisCache.clear();
     window.dispatchEvent(new CustomEvent('spellcheckDictionaryUpdated', {
       detail: { count: customDictWords.size }
     }));
+  }
+
+  function getActiveStaffSession() {
+    if (window.currentAdmin && window.currentAdmin.email) {
+      return window.currentAdmin;
+    }
+    try {
+      const raw = sessionStorage.getItem('memo_admin_session');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.email) {
+          return parsed;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function isSystemAdminActive() {
+    const session = getActiveStaffSession();
+    if (!session) return false;
+    if (session.isSystemAdmin === true) return true;
+    const role = String(session.role || '').trim().toUpperCase();
+    return role === 'ADMIN' || role === 'SUPER ADMIN';
+  }
+
+  function isSpellcheckSectionVisible() {
+    const section = document.getElementById('adminSectionEjaan');
+    return Boolean(section && !section.classList.contains('hidden'));
   }
 
   function getAdminSessionCredentials() {
@@ -81,7 +121,7 @@
         customDictLoaded = true;
         notifyDictionaryUpdated();
 
-        if (document.getElementById('adminSectionEjaan')?.dataset.shellBuilt === 'true') {
+        if (isSystemAdminActive() || isSpellcheckSectionVisible()) {
           window.refreshSpellcheckAdmin(true);
         }
         return customDictWords;
@@ -95,24 +135,75 @@
     return customDictLoadPromise;
   }
 
-  async function subscribeCustomDictionaryRealtime() {
+  async function cleanupCustomDictionaryRealtime(resetBackoff = true) {
+    if (resetBackoff) {
+      if (customDictReconnectTimer) {
+        clearTimeout(customDictReconnectTimer);
+        customDictReconnectTimer = null;
+      }
+      customDictReconnectAttempts = 0;
+    }
+    const client = window._supabase;
+    const channelToRemove = customDictChannel;
+    customDictChannel = null;
+    if (channelToRemove && client && typeof client.removeChannel === 'function') {
+      try {
+        await client.removeChannel(channelToRemove);
+      } catch (err) {}
+    }
+  }
+
+  function scheduleCustomDictReconnect() {
+    if (window.DB_CONNECTED !== true || !getActiveStaffSession() || document.visibilityState === 'hidden') {
+      return;
+    }
+    if (customDictReconnectAttempts >= MAX_DICT_RECONNECT_ATTEMPTS || customDictReconnectTimer) {
+      return;
+    }
+    customDictReconnectAttempts += 1;
+    const delayMs = 4000 * customDictReconnectAttempts;
+    customDictReconnectTimer = setTimeout(() => {
+      customDictReconnectTimer = null;
+      if (window.DB_CONNECTED === true && getActiveStaffSession()) {
+        subscribeCustomDictionaryRealtime(true);
+      }
+    }, delayMs);
+  }
+
+  async function subscribeCustomDictionaryRealtime(forceResubscribe = false) {
+    if (isSubscribingCustomDict) {
+      return customDictChannel;
+    }
+
+    isSubscribingCustomDict = true;
     try {
       const readyPromise = window.ENV_READY || window.appConfigReady;
       if (readyPromise && typeof readyPromise.then === 'function') {
         await readyPromise;
       }
       const client = window._supabase;
-      if (window.DB_CONNECTED !== true || !client || typeof client.channel !== 'function') {
-        return;
+      if (window.DB_CONNECTED !== true || !getActiveStaffSession() || !client || typeof client.channel !== 'function') {
+        await cleanupCustomDictionaryRealtime(true);
+        return null;
       }
 
-      if (customDictChannel && typeof client.removeChannel === 'function') {
-        await client.removeChannel(customDictChannel).catch(() => {});
-        customDictChannel = null;
+      if (customDictChannel) {
+        const currentState = customDictChannel.state;
+        if (!forceResubscribe && (currentState === 'joined' || currentState === 'joining')) {
+          return customDictChannel;
+        }
+        await cleanupCustomDictionaryRealtime(false);
       }
 
-      customDictChannel = client
-        .channel('memo-kamus-ejaan-realtime')
+      if (window.DB_CONNECTED !== true || !getActiveStaffSession()) {
+        return null;
+      }
+
+      customDictChannelSeq += 1;
+      const channelName = `memo-kamus-ejaan-realtime-${customDictChannelSeq}`;
+
+      const channel = client
+        .channel(channelName)
         .on(
           'postgres_changes',
           {
@@ -129,13 +220,42 @@
             }
             customDictLoaded = true;
             notifyDictionaryUpdated();
-            if (document.getElementById('adminSectionEjaan')?.dataset.shellBuilt === 'true') {
+            if (isSystemAdminActive() || isSpellcheckSectionVisible()) {
               window.refreshSpellcheckAdmin(true);
             }
           }
-        )
-        .subscribe();
-    } catch (err) {}
+        );
+
+      customDictChannel = channel;
+
+      channel.subscribe((status) => {
+        if (customDictChannel !== channel) {
+          if (status === 'SUBSCRIBED' && client && typeof client.removeChannel === 'function') {
+            client.removeChannel(channel).catch(() => {});
+          }
+          return;
+        }
+
+        if (status === 'SUBSCRIBED') {
+          customDictReconnectAttempts = 0;
+          if (customDictReconnectTimer) {
+            clearTimeout(customDictReconnectTimer);
+            customDictReconnectTimer = null;
+          }
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          cleanupCustomDictionaryRealtime(false);
+          scheduleCustomDictReconnect();
+        } else if (status === 'CLOSED') {
+          cleanupCustomDictionaryRealtime(false);
+        }
+      });
+
+      return channel;
+    } catch (err) {
+      return null;
+    } finally {
+      isSubscribingCustomDict = false;
+    }
   }
 
   async function persistCustomWordToSupabase(cleanWord) {
@@ -1513,6 +1633,21 @@
     const raw = String(titleText || '');
     if (!raw.trim()) return [];
 
+    const activeDict = customDict || getCustomDictionary();
+    const officerTokens = getOfficerNameTokens();
+    const useMemoCache = activeDict === customDictWords;
+    const cacheKey = useMemoCache
+      ? `${customDictVersion}|${officerTokens.size}|${options && options.preserveOriginalCase ? 1 : 0}|${raw}`
+      : '';
+
+    if (useMemoCache && titleAnalysisCache.has(cacheKey)) {
+      const cached = titleAnalysisCache.get(cacheKey);
+      return cached.map(item => ({
+        ...item,
+        suggestions: item.suggestions.map(s => ({ ...s }))
+      }));
+    }
+
     const preserveOriginalCase = Boolean(options && options.preserveOriginalCase);
     const rawWords = raw.match(/[A-Za-zÀ-ÖØ-öø-ÿ]{4,}/g) || [];
     const upperWordCount = rawWords.filter(w => w === w.toUpperCase()).length;
@@ -1521,8 +1656,6 @@
       preserveOriginalCase: preserveOriginalCase,
       isMostlyCapsLock: isMostlyCapsLock
     };
-    const activeDict = customDict || getCustomDictionary();
-    const officerTokens = getOfficerNameTokens();
 
     const tokenRegex = /[A-Za-zÀ-ÖØ-öø-ÿ0-9]+(?:[-./][A-Za-zÀ-ÖØ-öø-ÿ0-9]+)*\.?/g;
     const tokens = [];
@@ -1647,6 +1780,19 @@
       }
     }
 
+    if (useMemoCache) {
+      if (titleAnalysisCache.size >= MAX_TITLE_CACHE_SIZE) {
+        const oldestKey = titleAnalysisCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          titleAnalysisCache.delete(oldestKey);
+        }
+      }
+      titleAnalysisCache.set(cacheKey, issues.map(item => ({
+        ...item,
+        suggestions: item.suggestions.map(s => ({ ...s }))
+      })));
+    }
+
     return issues;
   }
 
@@ -1660,29 +1806,51 @@
     return [];
   }
 
-  function scanAllMemosForSpelling() {
+  function yieldMainThread() {
+    return new Promise(resolve => {
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => resolve(), { timeout: 250 });
+      } else {
+        setTimeout(resolve, 0);
+      }
+    });
+  }
+
+  async function scanAllMemosForSpellingAsync(scanToken) {
     const memos = getActiveMemoList();
     const customDict = getCustomDictionary();
     const results = [];
+    const chunkSize = 40;
 
     for (let i = 0; i < memos.length; i++) {
+      if (scanToken !== activeSpellScanToken || window.DB_CONNECTED !== true) {
+        return null;
+      }
+
       const m = memos[i];
-      if (!m || !m.tajuk_program) continue;
+      if (m && m.tajuk_program) {
+        const currentTitle = spellcheckDraftEdits.has(m.id)
+          ? spellcheckDraftEdits.get(m.id)
+          : String(m.tajuk_program || '').toUpperCase();
 
-      const currentTitle = spellcheckDraftEdits.has(m.id)
-        ? spellcheckDraftEdits.get(m.id)
-        : String(m.tajuk_program || '').toUpperCase();
+        const issues = analyzeTitleSpelling(currentTitle, customDict);
+        if (issues.length > 0) {
+          const hasHighConfidence = issues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
+          results.push({
+            memo: m,
+            currentTitle: currentTitle,
+            originalTitle: String(m.tajuk_program || '').toUpperCase(),
+            issues: issues,
+            hasHighConfidence: hasHighConfidence
+          });
+        }
+      }
 
-      const issues = analyzeTitleSpelling(currentTitle, customDict);
-      if (issues.length > 0) {
-        const hasHighConfidence = issues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
-        results.push({
-          memo: m,
-          currentTitle: currentTitle,
-          originalTitle: String(m.tajuk_program || '').toUpperCase(),
-          issues: issues,
-          hasHighConfidence: hasHighConfidence
-        });
+      if ((i + 1) % chunkSize === 0 && i + 1 < memos.length) {
+        await yieldMainThread();
+        if (scanToken !== activeSpellScanToken || window.DB_CONNECTED !== true) {
+          return null;
+        }
       }
     }
 
@@ -2533,22 +2701,38 @@
   };
 
   window.refreshSpellcheckAdmin = async function(skipRemoteFetch = false) {
-    buildSpellcheckShellIfNeeded();
+    if (!isSystemAdminActive() && !isSpellcheckSectionVisible()) {
+      return;
+    }
+    activeSpellScanToken += 1;
+    const currentToken = activeSpellScanToken;
     if (!skipRemoteFetch && !customDictLoaded) {
       await loadCustomDictionaryFromSupabase();
+      if (currentToken !== activeSpellScanToken) return;
     }
-    scanAllMemosForSpelling();
-    updateSummaryStats();
-    applySpellcheckFilterAndRender();
+    const results = await scanAllMemosForSpellingAsync(currentToken);
+    if (!results || currentToken !== activeSpellScanToken) {
+      return;
+    }
+    if (isSpellcheckSectionVisible()) {
+      buildSpellcheckShellIfNeeded();
+      updateSummaryStats();
+      applySpellcheckFilterAndRender();
+    }
   };
 
   window.initSpellcheckAdmin = async function() {
+    buildSpellcheckShellIfNeeded();
     await loadCustomDictionaryFromSupabase(true);
-    window.refreshSpellcheckAdmin(true);
+    subscribeCustomDictionaryRealtime(false);
+    await window.refreshSpellcheckAdmin(true);
   };
 
   window.SpellcheckEngine = {
     analyzeText: function(rawText, options = {}) {
+      if (!customDictLoaded && window.DB_CONNECTED === true && !customDictLoadPromise) {
+        loadCustomDictionaryFromSupabase(false);
+      }
       return analyzeTitleSpelling(rawText, customDictWords, options);
     },
     isAcronym: function(token, options = {}) {
@@ -2568,19 +2752,27 @@
   window.addEventListener('dbConnectionStateChanged', (event) => {
     const isConnected = Boolean(event && event.detail && event.detail.connected);
     if (isConnected) {
-      loadCustomDictionaryFromSupabase(true);
-      subscribeCustomDictionaryRealtime();
+      loadCustomDictionaryFromSupabase(false);
+      if (getActiveStaffSession()) {
+        subscribeCustomDictionaryRealtime(false);
+      }
+    } else {
+      activeSpellScanToken += 1;
+      cleanupCustomDictionaryRealtime(true);
     }
   });
 
+  window.addEventListener('pagehide', () => {
+    activeSpellScanToken += 1;
+    cleanupCustomDictionaryRealtime(true);
+  });
+
   document.addEventListener('DOMContentLoaded', () => {
-    buildSpellcheckShellIfNeeded();
-    loadCustomDictionaryFromSupabase(true);
-    subscribeCustomDictionaryRealtime();
-    setTimeout(() => {
-      if (getActiveMemoList().length > 0) {
-        window.refreshSpellcheckAdmin(true);
+    if (window.DB_CONNECTED === true) {
+      loadCustomDictionaryFromSupabase(false);
+      if (getActiveStaffSession()) {
+        subscribeCustomDictionaryRealtime(false);
       }
-    }, 800);
+    }
   });
 })();

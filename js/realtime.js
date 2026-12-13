@@ -8,6 +8,11 @@
   let isSubscribing = false;
   let syncDebounceTimer = null;
   let managerReloadTimer = null;
+  let reconnectTimer = null;
+  let reconnectAttempts = 0;
+  let channelSequence = 0;
+  let lastResumeAt = 0;
+  const MAX_RECONNECT_ATTEMPTS = 3;
 
   function getTargetSchema() {
     const schema = (window.__ENV && window.__ENV.SUPABASE_SCHEMA)
@@ -188,7 +193,7 @@
     }
   }
 
-  async function cleanupRealtimeChannel() {
+  async function cleanupRealtimeChannel(resetBackoff = true) {
     if (syncDebounceTimer) {
       clearTimeout(syncDebounceTimer);
       syncDebounceTimer = null;
@@ -197,13 +202,38 @@
       clearTimeout(managerReloadTimer);
       managerReloadTimer = null;
     }
+    if (resetBackoff) {
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      reconnectAttempts = 0;
+    }
     const client = window._supabase;
-    if (activeChannel && client && typeof client.removeChannel === 'function') {
+    const channelToRemove = activeChannel;
+    activeChannel = null;
+    if (channelToRemove && client && typeof client.removeChannel === 'function') {
       try {
-        await client.removeChannel(activeChannel);
+        await client.removeChannel(channelToRemove);
       } catch (err) {}
     }
-    activeChannel = null;
+  }
+
+  function scheduleChannelReconnect() {
+    if (window.DB_CONNECTED !== true || document.visibilityState === 'hidden') {
+      return;
+    }
+    if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS || reconnectTimer) {
+      return;
+    }
+    reconnectAttempts += 1;
+    const delayMs = Math.min(3000 * Math.pow(2, reconnectAttempts - 1), 15000);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (window.DB_CONNECTED === true) {
+        initRealtimeSubscription(true);
+      }
+    }, delayMs);
   }
 
   async function initRealtimeSubscription(forceResubscribe = false) {
@@ -220,7 +250,7 @@
       }
 
       if (window.DB_CONNECTED !== true) {
-        await cleanupRealtimeChannel();
+        await cleanupRealtimeChannel(true);
         return null;
       }
 
@@ -234,11 +264,16 @@
         if (!forceResubscribe && (currentState === 'joined' || currentState === 'joining')) {
           return activeChannel;
         }
-        await cleanupRealtimeChannel();
+        await cleanupRealtimeChannel(false);
+      }
+
+      if (window.DB_CONNECTED !== true) {
+        return null;
       }
 
       const targetSchema = getTargetSchema();
-      const channelName = `memo-realtime-${targetSchema}`;
+      channelSequence += 1;
+      const channelName = `memo-realtime-${targetSchema}-${channelSequence}`;
 
       const channel = client
         .channel(channelName)
@@ -264,22 +299,38 @@
           }
         );
 
+      activeChannel = channel;
+
       channel.subscribe((status) => {
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          if (activeChannel === channel) {
-            cleanupRealtimeChannel();
+        if (activeChannel !== channel) {
+          if (status === 'SUBSCRIBED' && client && typeof client.removeChannel === 'function') {
+            client.removeChannel(channel).catch(() => {});
           }
+          return;
+        }
+
+        if (status === 'SUBSCRIBED') {
+          reconnectAttempts = 0;
+          if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          cleanupRealtimeChannel(false);
           if (typeof window.verifyDatabaseConnection === 'function') {
-            window.verifyDatabaseConnection({ silent: true });
+            window.verifyDatabaseConnection({ timeoutMs: 10000, silent: true }).then((isAlive) => {
+              if (isAlive) {
+                scheduleChannelReconnect();
+              }
+            });
+          } else if (window.DB_CONNECTED === true) {
+            scheduleChannelReconnect();
           }
         } else if (status === 'CLOSED') {
-          if (activeChannel === channel) {
-            cleanupRealtimeChannel();
-          }
+          cleanupRealtimeChannel(false);
         }
       });
 
-      activeChannel = channel;
       return channel;
     } catch (err) {
       return null;
@@ -358,6 +409,12 @@
       return;
     }
 
+    const now = Date.now();
+    if (now - lastResumeAt < 5000) {
+      return;
+    }
+    lastResumeAt = now;
+
     const readyPromise = window.ENV_READY || window.appConfigReady;
     if (readyPromise && typeof readyPromise.then === 'function') {
       try {
@@ -379,7 +436,7 @@
 
     if (window.DB_CONNECTED !== true || needsReconnect) {
       if (typeof window.verifyDatabaseConnection === 'function') {
-        const isAlive = await window.verifyDatabaseConnection({ silent: true });
+        const isAlive = await window.verifyDatabaseConnection({ timeoutMs: 10000, silent: true });
         if (!isAlive) {
           return;
         }
@@ -388,6 +445,7 @@
       }
     }
 
+    reconnectAttempts = 0;
     if (!activeChannel || activeChannel.state !== 'joined') {
       await initRealtimeSubscription(true);
     }

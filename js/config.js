@@ -275,13 +275,39 @@ window.setDatabaseConnectionState = function(isConnected, reason = '') {
   return nextState;
 };
 
+async function pingDatabaseOnce(client, singleTimeoutMs) {
+  const controller = new AbortController();
+  const timerId = setTimeout(() => {
+    controller.abort();
+  }, singleTimeoutMs);
+
+  try {
+    let query = client
+      .from('memo_pegawai')
+      .select('id')
+      .limit(1);
+
+    if (typeof query.abortSignal === 'function') {
+      query = query.abortSignal(controller.signal);
+    }
+
+    const { error } = await query;
+    if (error) {
+      throw new Error(error.message || 'Pangkalan data gagal memberi maklum balas.');
+    }
+  } finally {
+    clearTimeout(timerId);
+  }
+}
+
 window.verifyDatabaseConnection = function(options = {}) {
   if (activeVerifyPromise) {
     return activeVerifyPromise;
   }
 
-  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 8000;
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 10000;
   const silent = Boolean(options.silent);
+  const maxAttempts = Number(options.retries) >= 0 ? Number(options.retries) + 1 : 2;
 
   activeVerifyPromise = (async () => {
     try {
@@ -294,27 +320,25 @@ window.verifyDatabaseConnection = function(options = {}) {
         throw new Error('Klien pangkalan data belum sedia atau gagal dikonfigurasi.');
       }
 
-      const controller = new AbortController();
-      const timerId = setTimeout(() => {
-        controller.abort();
-      }, timeoutMs);
-
-      try {
-        let query = client
-          .from('memo_pegawai')
-          .select('id')
-          .limit(1);
-
-        if (typeof query.abortSignal === 'function') {
-          query = query.abortSignal(controller.signal);
+      let lastError = null;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          await pingDatabaseOnce(client, timeoutMs);
+          lastError = null;
+          break;
+        } catch (attemptErr) {
+          lastError = attemptErr;
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            break;
+          }
+          if (attempt < maxAttempts) {
+            await new Promise(resolve => setTimeout(resolve, 600));
+          }
         }
+      }
 
-        const { error } = await query;
-        if (error) {
-          throw new Error(error.message || 'Pangkalan data gagal memberi maklum balas.');
-        }
-      } finally {
-        clearTimeout(timerId);
+      if (lastError) {
+        throw lastError;
       }
 
       window.setDatabaseConnectionState(true, '');
@@ -416,9 +440,25 @@ async function initializeAppConfig() {
       throw new Error('Pustaka klien @supabase/supabase-js v2 gagal dimuatkan.');
     }
 
+    if (window._supabase && typeof window._supabase.removeAllChannels === 'function') {
+      await window._supabase.removeAllChannels().catch(() => {});
+    }
+
     const supabaseClient = window.supabase.createClient(supabaseUrl, supabaseAnonKey, {
       db: {
         schema: supabaseSchema
+      },
+      auth: {
+        storage: window.sessionStorage,
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false
+      },
+      realtime: {
+        timeout: 20000,
+        params: {
+          eventsPerSecond: 10
+        }
       }
     });
 
@@ -500,6 +540,25 @@ if (document.readyState === 'loading') {
 
 window.addEventListener('offline', () => {
   window.setDatabaseConnectionState(false, 'Peranti terputus daripada sambungan internet.');
+});
+
+window.addEventListener('online', () => {
+  if (window._supabase) {
+    window.verifyDatabaseConnection({ timeoutMs: 10000, silent: true });
+  } else {
+    window.reloadAppConfig().catch(() => {});
+  }
+});
+
+let lastVisibilityVerifyAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  const now = Date.now();
+  if (now - lastVisibilityVerifyAt < 15000) return;
+  lastVisibilityVerifyAt = now;
+  if (window._supabase) {
+    window.verifyDatabaseConnection({ timeoutMs: 10000, silent: true });
+  }
 });
 
 window.appConfigReady = initializeAppConfig();

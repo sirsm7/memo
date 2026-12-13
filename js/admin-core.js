@@ -37,6 +37,22 @@ function debounceAdmin(fn, delay = 250) {
   };
 }
 
+let spellcheckRefreshTimer = null;
+
+function scheduleSpellcheckRefresh(delayMs = 350) {
+  if (window.DB_CONNECTED !== true) return;
+  if (typeof window.refreshSpellcheckAdmin !== 'function') return;
+  if (spellcheckRefreshTimer) {
+    clearTimeout(spellcheckRefreshTimer);
+  }
+  spellcheckRefreshTimer = setTimeout(() => {
+    spellcheckRefreshTimer = null;
+    if (window.DB_CONNECTED === true && typeof window.refreshSpellcheckAdmin === 'function') {
+      window.refreshSpellcheckAdmin();
+    }
+  }, delayMs);
+}
+
 function createAdminSvgIcon(pathD, svgClass = 'w-3 h-3 mr-1') {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', svgClass);
@@ -66,6 +82,10 @@ function clearAdminMemoryState() {
   adminEditSelected.clear();
   adminMemoCurrentPage = 1;
   adminPegawaiCurrentPage = 1;
+  if (spellcheckRefreshTimer) {
+    clearTimeout(spellcheckRefreshTimer);
+    spellcheckRefreshTimer = null;
+  }
 
   toggleModal('modalLoginAdmin', false);
   toggleModal('modalPegawai', false);
@@ -404,7 +424,7 @@ async function handleLogin(e) {
     }
 
     if (typeof window.verifyDatabaseConnection === 'function') {
-      const isDbAlive = await window.verifyDatabaseConnection({ timeoutMs: 6000, silent: true });
+      const isDbAlive = await window.verifyDatabaseConnection({ timeoutMs: 10000, silent: true });
       if (!isDbAlive) {
         throw new Error("Tiada sambungan langsung pada pangkalan data. Log masuk tidak dibenarkan.");
       }
@@ -616,9 +636,7 @@ function loadAdminMemo() {
 
     filterAdminTable('memo', document.getElementById('adminSearchMemo')?.value || '');
     updateSortIcons('memo');
-    if (typeof window.refreshSpellcheckAdmin === 'function') {
-      window.refreshSpellcheckAdmin();
-    }
+    scheduleSpellcheckRefresh(350);
   });
 }
 
@@ -1271,9 +1289,7 @@ window.handleAdminRealtimeUpdate = function(tableName, payload) {
     }
 
     filterAdminTable('memo', document.getElementById('adminSearchMemo')?.value || '');
-    if (typeof window.refreshSpellcheckAdmin === 'function') {
-      window.refreshSpellcheckAdmin();
-    }
+    scheduleSpellcheckRefresh(350);
   } else if (tableName === 'memo_pegawai') {
     if (payload.eventType === 'INSERT' && payload.new) {
       if (!adminPegawaiData.some(p => p.id === payload.new.id)) {

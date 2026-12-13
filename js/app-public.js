@@ -75,14 +75,17 @@ function setupEventListeners() {
   if (tajukInput) {
     const debouncedTajukSpellcheck = debouncePublic(() => {
       evaluatePublicTajukSpelling();
-    }, 220);
+    }, 350);
     tajukInput.addEventListener('input', debouncedTajukSpellcheck);
     tajukInput.addEventListener('blur', () => {
       evaluatePublicTajukSpelling();
     });
   }
   window.addEventListener('spellcheckDictionaryUpdated', () => {
-    evaluatePublicTajukSpelling();
+    const tabDaftar = document.getElementById('tabDaftar');
+    if (tabDaftar && !tabDaftar.classList.contains('hidden')) {
+      evaluatePublicTajukSpelling();
+    }
   });
 
   document.getElementById('mainForm')?.addEventListener('submit', handleFormSubmit);
@@ -208,6 +211,18 @@ window.switchTab = function(tabName) {
       tabBtnTppd.classList.remove('border-indigo-600', 'text-indigo-800');
       tabBtnTppd.classList.add('border-transparent', 'text-indigo-600');
     }
+  }
+
+  if (tabName === 'daftar') {
+    if (
+      window.SpellcheckEngine &&
+      typeof window.SpellcheckEngine.isDictionaryLoaded === 'function' &&
+      !window.SpellcheckEngine.isDictionaryLoaded() &&
+      typeof window.SpellcheckEngine.reloadDictionary === 'function'
+    ) {
+      window.SpellcheckEngine.reloadDictionary(false);
+    }
+    evaluatePublicTajukSpelling();
   }
 
   if (tabName === 'analisis') {
@@ -584,7 +599,7 @@ async function handleEarlyUpload(input) {
     }
 
     if (typeof window.verifyDatabaseConnection === 'function') {
-      const isDbAlive = await window.verifyDatabaseConnection({ timeoutMs: 6000, silent: true });
+      const isDbAlive = await window.verifyDatabaseConnection({ timeoutMs: 10000, silent: true });
       if (!isDbAlive) {
         throw new Error("Tiada sambungan langsung pada pangkalan data. Muat naik dibatalkan.");
       }
@@ -728,7 +743,7 @@ async function handleFormSubmit(e) {
     }
 
     if (typeof window.verifyDatabaseConnection === 'function') {
-      const isDbAlive = await window.verifyDatabaseConnection({ timeoutMs: 6000, silent: true });
+      const isDbAlive = await window.verifyDatabaseConnection({ timeoutMs: 10000, silent: true });
       if (!isDbAlive) {
         throw new Error("Sambungan langsung ke pangkalan data terputus. Rekod tidak dapat disimpan.");
       }
@@ -1009,6 +1024,11 @@ function applyPublicTajukSuggestion(startIdx, endIdx, replacementWord) {
 function evaluatePublicTajukSpelling() {
   const tajukInput = document.getElementById('tajukProgram');
   const container = getPublicSpellcheckContainer();
+  const tabDaftar = document.getElementById('tabDaftar');
+  if (window.DB_CONNECTED !== true || (tabDaftar && tabDaftar.classList.contains('hidden'))) {
+    return;
+  }
+
   if (!tajukInput || !container) return;
 
   const rawText = String(tajukInput.value || '');
