@@ -49,7 +49,7 @@ function scheduleSpellcheckRefresh(delayMs = 350) {
     spellcheckRefreshTimer = null;
     if (window.DB_CONNECTED === true && typeof window.refreshSpellcheckAdmin === 'function') {
       const activeEl = document.activeElement;
-      if (activeEl && activeEl.id && activeEl.id.startsWith('spellEditInput_')) {
+      if (activeEl && activeEl.id && activeEl.id.startsWith('spellDictInput_')) {
         scheduleSpellcheckRefresh(600);
         return;
       }
