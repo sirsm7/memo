@@ -48,7 +48,12 @@ function scheduleSpellcheckRefresh(delayMs = 350) {
   spellcheckRefreshTimer = setTimeout(() => {
     spellcheckRefreshTimer = null;
     if (window.DB_CONNECTED === true && typeof window.refreshSpellcheckAdmin === 'function') {
-      window.refreshSpellcheckAdmin();
+      const activeEl = document.activeElement;
+      if (activeEl && activeEl.id && activeEl.id.startsWith('spellEditInput_')) {
+        scheduleSpellcheckRefresh(600);
+        return;
+      }
+      window.refreshSpellcheckAdmin(true, true);
     }
   }, delayMs);
 }
@@ -630,13 +635,25 @@ function loadAdminMemo() {
 
   window.CacheService.fetchSWR('memo_rekod', 'created_at', false, (data) => {
     if (window.DB_CONNECTED !== true || !data) return;
+    const prevTitleMap = new Map();
+    adminMemoData.forEach(m => {
+      if (m && m.id !== undefined) {
+        prevTitleMap.set(m.id, String(m.tajuk_program || ''));
+      }
+    });
+    const hasTitleOrCountChange =
+      data.length !== prevTitleMap.size ||
+      data.some(m => !prevTitleMap.has(m.id) || prevTitleMap.get(m.id) !== String(m.tajuk_program || ''));
+
     adminMemoData = data;
 
     adminSortState.memo = { column: 'id', direction: 'desc' };
 
     filterAdminTable('memo', document.getElementById('adminSearchMemo')?.value || '');
     updateSortIcons('memo');
-    scheduleSpellcheckRefresh(350);
+    if (hasTitleOrCountChange) {
+      scheduleSpellcheckRefresh(350);
+    }
   });
 }
 
@@ -1275,21 +1292,35 @@ window.handleAdminRealtimeUpdate = function(tableName, payload) {
   if (!payload || !payload.eventType) return;
 
   if (tableName === 'memo_rekod') {
+    let shouldRefreshSpellcheck = false;
     if (payload.eventType === 'INSERT' && payload.new) {
       if (!adminMemoData.some(m => m.id === payload.new.id)) {
         adminMemoData.unshift(payload.new);
+        shouldRefreshSpellcheck = Boolean(payload.new.tajuk_program);
       }
     } else if (payload.eventType === 'UPDATE' && payload.new) {
       const idx = adminMemoData.findIndex(m => m.id === payload.new.id);
-      if (idx !== -1) adminMemoData[idx] = payload.new;
-      else adminMemoData.unshift(payload.new);
+      if (idx !== -1) {
+        const prevTitle = String(adminMemoData[idx].tajuk_program || '');
+        const nextTitle = String(payload.new.tajuk_program || '');
+        adminMemoData[idx] = payload.new;
+        shouldRefreshSpellcheck = prevTitle !== nextTitle;
+      } else {
+        adminMemoData.unshift(payload.new);
+        shouldRefreshSpellcheck = Boolean(payload.new.tajuk_program);
+      }
     } else if (payload.eventType === 'DELETE') {
       const targetId = payload.old ? payload.old.id : payload.id;
-      if (targetId) adminMemoData = adminMemoData.filter(m => m.id !== targetId);
+      if (targetId) {
+        adminMemoData = adminMemoData.filter(m => m.id !== targetId);
+        shouldRefreshSpellcheck = true;
+      }
     }
 
     filterAdminTable('memo', document.getElementById('adminSearchMemo')?.value || '');
-    scheduleSpellcheckRefresh(350);
+    if (shouldRefreshSpellcheck) {
+      scheduleSpellcheckRefresh(350);
+    }
   } else if (tableName === 'memo_pegawai') {
     if (payload.eventType === 'INSERT' && payload.new) {
       if (!adminPegawaiData.some(p => p.id === payload.new.id)) {

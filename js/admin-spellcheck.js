@@ -11,6 +11,9 @@
   let spellcheckIssuesCache = [];
   let spellcheckFilteredIssues = [];
   const spellcheckDraftEdits = new Map();
+  const processedSpellMemoTitles = new Map();
+  const pendingDictWords = new Set();
+  let hasCompletedInitialSpellScan = false;
   const customDictWords = new Set();
   let customDictVersion = 0;
   let customDictLoaded = false;
@@ -214,14 +217,25 @@
           (payload) => {
             if (!payload || !payload.eventType) return;
             if ((payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') && payload.new && payload.new.perkataan) {
-              customDictWords.add(String(payload.new.perkataan).trim().toUpperCase());
+              const addedWord = String(payload.new.perkataan).trim().toUpperCase();
+              const alreadyExists = customDictWords.has(addedWord);
+              customDictWords.add(addedWord);
+              customDictLoaded = true;
+              if (!alreadyExists) {
+                notifyDictionaryUpdated();
+                applyDictionaryWordAddedLocally(addedWord);
+              }
             } else if (payload.eventType === 'DELETE' && payload.old && payload.old.perkataan) {
-              customDictWords.delete(String(payload.old.perkataan).trim().toUpperCase());
-            }
-            customDictLoaded = true;
-            notifyDictionaryUpdated();
-            if (isSystemAdminActive() || isSpellcheckSectionVisible()) {
-              window.refreshSpellcheckAdmin(true);
+              const removedWord = String(payload.old.perkataan).trim().toUpperCase();
+              const existed = customDictWords.has(removedWord);
+              customDictWords.delete(removedWord);
+              customDictLoaded = true;
+              if (existed) {
+                notifyDictionaryUpdated();
+                if (isSystemAdminActive() || isSpellcheckSectionVisible()) {
+                  window.refreshSpellcheckAdmin(true, true);
+                }
+              }
             }
           }
         );
@@ -1829,9 +1843,17 @@
 
       const m = memos[i];
       if (m && m.tajuk_program) {
+        const normalizedDbTitle = String(m.tajuk_program || '').replace(/\s+/g, ' ').trim().toUpperCase();
+        if (processedSpellMemoTitles.has(m.id) && !spellcheckDraftEdits.has(m.id)) {
+          if (processedSpellMemoTitles.get(m.id) === normalizedDbTitle) {
+            continue;
+          }
+          processedSpellMemoTitles.delete(m.id);
+        }
+
         const currentTitle = spellcheckDraftEdits.has(m.id)
           ? spellcheckDraftEdits.get(m.id)
-          : String(m.tajuk_program || '').toUpperCase();
+          : normalizedDbTitle;
 
         const issues = analyzeTitleSpelling(currentTitle, customDict);
         if (issues.length > 0) {
@@ -1839,7 +1861,7 @@
           results.push({
             memo: m,
             currentTitle: currentTitle,
-            originalTitle: String(m.tajuk_program || '').toUpperCase(),
+            originalTitle: normalizedDbTitle,
             issues: issues,
             hasHighConfidence: hasHighConfidence
           });
@@ -1854,6 +1876,9 @@
       }
     }
 
+    if (memos.length > 0) {
+      hasCompletedInitialSpellScan = true;
+    }
     spellcheckIssuesCache = results;
     updateSpellcheckTabBadge(results.length);
     return results;
@@ -2063,7 +2088,7 @@
     if (btnBulk) btnBulk.disabled = highConfMemos === 0;
   }
 
-  function applySpellcheckFilterAndRender() {
+  function applySpellcheckFilterAndRender(preserveScroll = false) {
     const query = (document.getElementById('spellcheckSearchInput')?.value || '').trim().toLowerCase();
     const filterMode = document.getElementById('spellcheckFilterLang')?.value || 'ALL';
 
@@ -2084,7 +2109,7 @@
       return rujMatch || titleMatch || wordMatch;
     });
 
-    renderSpellcheckTable();
+    renderSpellcheckTable(preserveScroll);
   }
 
   function buildHighlightedTitleNode(text, issues) {
@@ -2124,10 +2149,12 @@
     el.style.height = Math.max(56, el.scrollHeight) + 'px';
   }
 
-  function renderSpellcheckTable() {
+  function renderSpellcheckTable(preserveScroll = false) {
     const tbody = document.getElementById('spellcheckTableBody');
     if (!tbody) return;
 
+    const tableWrap = tbody.closest('.overflow-x-auto');
+    const prevScrollTop = preserveScroll && tableWrap ? tableWrap.scrollTop : 0;
     tbody.textContent = '';
 
     if (spellcheckFilteredIssues.length === 0) {
@@ -2214,7 +2241,12 @@
       editWrap.appendChild(inputEdit);
       tdTitle.appendChild(editWrap);
       tr.appendChild(tdTitle);
-      requestAnimationFrame(() => autoResizeTextarea(inputEdit));
+      requestAnimationFrame(() => {
+        autoResizeTextarea(inputEdit);
+        if (preserveScroll && tableWrap) {
+          tableWrap.scrollTop = prevScrollTop;
+        }
+      });
 
       const tdSug = document.createElement('td');
       tdSug.className = 'p-3 border-b align-top space-y-2.5';
@@ -2262,10 +2294,15 @@
           chipsWrap.appendChild(noSugSpan);
         }
 
+        const isWordPending = pendingDictWords.has(issue.word);
         const btnIgnore = document.createElement('button');
         btnIgnore.type = 'button';
-        btnIgnore.className = 'px-2 py-1 rounded text-[10px] font-bold bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 transition-colors';
-        btnIgnore.textContent = '+ Kamus';
+        btnIgnore.setAttribute('data-dict-word', issue.word);
+        btnIgnore.disabled = isWordPending;
+        btnIgnore.className = isWordPending
+          ? 'spell-ignore-btn px-2 py-1 rounded text-[10px] font-bold bg-indigo-50 text-indigo-600 border border-indigo-200 opacity-60 cursor-not-allowed transition-colors'
+          : 'spell-ignore-btn px-2 py-1 rounded text-[10px] font-bold bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 transition-colors';
+        btnIgnore.textContent = isWordPending ? 'Merekod...' : '+ Kamus';
         btnIgnore.title = `Simpan "${issue.word}" ke Kamus Khas Pentadbir supaya diabaikan`;
         btnIgnore.addEventListener('click', () => {
           window.ignoreSpellWord(issue.word);
@@ -2297,6 +2334,9 @@
     });
 
     tbody.appendChild(fragment);
+    if (preserveScroll && tableWrap) {
+      tableWrap.scrollTop = prevScrollTop;
+    }
     renderSpellcheckPagination(totalRecords);
   }
 
@@ -2384,22 +2424,102 @@
     }
 
     updateSummaryStats();
-    renderSpellcheckTable();
+    renderSpellcheckTable(true);
   };
+
+  function setIgnoreButtonsState(cleanWord, isLoading) {
+    const buttons = document.querySelectorAll('.spell-ignore-btn');
+    buttons.forEach(btn => {
+      if (btn.getAttribute('data-dict-word') === cleanWord) {
+        btn.disabled = isLoading;
+        btn.textContent = isLoading ? 'Merekod...' : '+ Kamus';
+        if (isLoading) {
+          btn.className = 'spell-ignore-btn px-2 py-1 rounded text-[10px] font-bold bg-indigo-50 text-indigo-600 border border-indigo-200 opacity-60 cursor-not-allowed transition-colors';
+        } else {
+          btn.className = 'spell-ignore-btn px-2 py-1 rounded text-[10px] font-bold bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 transition-colors';
+        }
+      }
+    });
+  }
+
+  function showDictionaryProcessingToast(cleanWord) {
+    if (typeof window.Swal === 'undefined') return;
+    window.Swal.fire({
+      toast: true,
+      position: 'top-end',
+      title: `Merekod "${cleanWord}" ke Kamus...`,
+      showConfirmButton: false,
+      allowOutsideClick: false,
+      allowEscapeKey: false,
+      didOpen: () => {
+        if (typeof window.Swal.showLoading === 'function') {
+          window.Swal.showLoading();
+        }
+      },
+      customClass: {
+        popup: 'rounded-xl shadow-lg border border-indigo-200 text-xs font-bold'
+      }
+    });
+  }
+
+  function closeDictionaryProcessingToast() {
+    if (typeof window.Swal !== 'undefined' && typeof window.Swal.isVisible === 'function' && window.Swal.isVisible()) {
+      window.Swal.close();
+    }
+  }
+
+  function applyDictionaryWordAddedLocally(cleanWord) {
+    const customDict = getCustomDictionary();
+    const nextIssuesCache = [];
+
+    for (let i = 0; i < spellcheckIssuesCache.length; i++) {
+      const item = spellcheckIssuesCache[i];
+      const hadWord = item.issues.some(iss => iss.word === cleanWord);
+      if (!hadWord) {
+        nextIssuesCache.push(item);
+        continue;
+      }
+
+      const updatedIssues = analyzeTitleSpelling(item.currentTitle, customDict);
+      if (updatedIssues.length > 0) {
+        item.issues = updatedIssues;
+        item.hasHighConfidence = updatedIssues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
+        nextIssuesCache.push(item);
+      }
+    }
+
+    spellcheckIssuesCache = nextIssuesCache;
+    updateSpellcheckTabBadge(spellcheckIssuesCache.length);
+
+    if (isSpellcheckSectionVisible()) {
+      buildSpellcheckShellIfNeeded();
+      updateSummaryStats();
+      applySpellcheckFilterAndRender(true);
+    }
+  }
 
   window.ignoreSpellWord = async function(word) {
     const cleanWord = String(word || '').trim().toUpperCase();
-    if (!cleanWord) return;
+    if (!cleanWord || pendingDictWords.has(cleanWord)) return;
+
+    pendingDictWords.add(cleanWord);
+    setIgnoreButtonsState(cleanWord, true);
+    showDictionaryProcessingToast(cleanWord);
 
     try {
       await persistCustomWordToSupabase(cleanWord);
       customDictWords.add(cleanWord);
       notifyDictionaryUpdated();
-      window.refreshSpellcheckAdmin(true);
+      applyDictionaryWordAddedLocally(cleanWord);
+      closeDictionaryProcessingToast();
     } catch (err) {
+      closeDictionaryProcessingToast();
+      setIgnoreButtonsState(cleanWord, false);
       if (typeof window.showMessage === 'function') {
         window.showMessage('Gagal menyimpan ke kamus berpusat: ' + (err.message || 'Ralat pangkalan data.'), 'error');
       }
+    } finally {
+      pendingDictWords.delete(cleanWord);
     }
   };
 
@@ -2466,7 +2586,7 @@
             customDictWords.delete(w);
             notifyDictionaryUpdated();
             renderChips();
-            window.refreshSpellcheckAdmin(true);
+            window.refreshSpellcheckAdmin(true, true);
           } catch (err) {
             delBtn.disabled = false;
             if (typeof window.showMessage === 'function') {
@@ -2490,7 +2610,7 @@
         addInput.value = '';
         notifyDictionaryUpdated();
         renderChips();
-        window.refreshSpellcheckAdmin(true);
+        applyDictionaryWordAddedLocally(newWord);
       } catch (err) {
         if (typeof window.showMessage === 'function') {
           window.showMessage('Gagal menambah istilah: ' + (err.message || 'Ralat pangkalan data.'), 'error');
@@ -2552,6 +2672,7 @@
       if (error) throw error;
 
       spellcheckDraftEdits.delete(memoId);
+      processedSpellMemoTitles.set(memoId, newTitle);
 
       if (typeof adminMemoData !== 'undefined' && Array.isArray(adminMemoData)) {
         const target = adminMemoData.find(x => x.id === memoId);
@@ -2560,6 +2681,13 @@
       if (typeof allRecords !== 'undefined' && Array.isArray(allRecords)) {
         const targetPublic = allRecords.find(x => x.id === memoId);
         if (targetPublic) targetPublic.tajuk_program = newTitle;
+      }
+
+      spellcheckIssuesCache = spellcheckIssuesCache.filter(x => x.memo.id !== memoId);
+      updateSpellcheckTabBadge(spellcheckIssuesCache.length);
+      if (isSpellcheckSectionVisible()) {
+        updateSummaryStats();
+        applySpellcheckFilterAndRender(true);
       }
 
       if (window.CacheService) {
@@ -2572,8 +2700,6 @@
       if (typeof loadDashboardData === 'function') {
         loadDashboardData();
       }
-
-      window.refreshSpellcheckAdmin();
 
       if (typeof window.showMessage === 'function') {
         window.showMessage(`Tajuk surat #${memoId} berjaya dikemaskini.`, 'success');
@@ -2656,6 +2782,7 @@
         if (!error) {
           successCount++;
           spellcheckDraftEdits.delete(item.memo.id);
+          processedSpellMemoTitles.set(item.memo.id, text);
           if (typeof adminMemoData !== 'undefined' && Array.isArray(adminMemoData)) {
             const target = adminMemoData.find(x => x.id === item.memo.id);
             if (target) target.tajuk_program = text;
@@ -2669,6 +2796,13 @@
         }
       }
 
+      spellcheckIssuesCache = spellcheckIssuesCache.filter(x => !processedSpellMemoTitles.has(x.memo.id));
+      updateSpellcheckTabBadge(spellcheckIssuesCache.length);
+      if (isSpellcheckSectionVisible()) {
+        updateSummaryStats();
+        applySpellcheckFilterAndRender(true);
+      }
+
       if (window.CacheService) {
         await window.CacheService.clearStore('memo_rekod');
       }
@@ -2678,8 +2812,6 @@
       if (typeof loadDashboardData === 'function') {
         loadDashboardData();
       }
-
-      window.refreshSpellcheckAdmin();
 
       if (typeof window.showMessage === 'function') {
         window.showMessage(`Baiki pukal selesai. Berjaya: ${successCount}, Gagal: ${failCount}.`, successCount > 0 ? 'success' : 'error');
@@ -2700,7 +2832,7 @@
     return spellcheckIssuesCache.length;
   };
 
-  window.refreshSpellcheckAdmin = async function(skipRemoteFetch = false) {
+  window.refreshSpellcheckAdmin = async function(skipRemoteFetch = false, preserveScroll = true) {
     if (!isSystemAdminActive() && !isSpellcheckSectionVisible()) {
       return;
     }
@@ -2717,15 +2849,22 @@
     if (isSpellcheckSectionVisible()) {
       buildSpellcheckShellIfNeeded();
       updateSummaryStats();
-      applySpellcheckFilterAndRender();
+      applySpellcheckFilterAndRender(preserveScroll);
     }
   };
 
   window.initSpellcheckAdmin = async function() {
     buildSpellcheckShellIfNeeded();
-    await loadCustomDictionaryFromSupabase(true);
+    if (!customDictLoaded) {
+      await loadCustomDictionaryFromSupabase(false);
+    }
     subscribeCustomDictionaryRealtime(false);
-    await window.refreshSpellcheckAdmin(true);
+    if (!hasCompletedInitialSpellScan) {
+      await window.refreshSpellcheckAdmin(true, false);
+    } else {
+      updateSummaryStats();
+      applySpellcheckFilterAndRender(true);
+    }
   };
 
   window.SpellcheckEngine = {
