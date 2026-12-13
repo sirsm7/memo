@@ -4,13 +4,175 @@
   }
   window.__adminSpellcheckInitialized = true;
 
-  const CUSTOM_DICT_STORAGE_KEY = 'memo_ag_custom_spell_dict_v1';
+  const LEGACY_DICT_STORAGE_KEY = 'memo_ag_custom_spell_dict_v1';
   const SPELLCHECK_PAGE_SIZE = 20;
 
   let spellcheckCurrentPage = 1;
   let spellcheckIssuesCache = [];
   let spellcheckFilteredIssues = [];
   const spellcheckDraftEdits = new Map();
+  const customDictWords = new Set();
+  let customDictLoaded = false;
+  let customDictChannel = null;
+  let customDictLoadPromise = null;
+
+  try {
+    if (typeof window.localStorage !== 'undefined') {
+      window.localStorage.removeItem(LEGACY_DICT_STORAGE_KEY);
+    }
+  } catch (e) {}
+
+  function getActiveSchemaName() {
+    if (window.__ENV && window.__ENV.SUPABASE_SCHEMA) {
+      return String(window.__ENV.SUPABASE_SCHEMA).trim();
+    }
+    return 'memo_ag';
+  }
+
+  function notifyDictionaryUpdated() {
+    window.dispatchEvent(new CustomEvent('spellcheckDictionaryUpdated', {
+      detail: { count: customDictWords.size }
+    }));
+  }
+
+  function getAdminSessionCredentials() {
+    let active = window.currentAdmin || null;
+    if (!active) {
+      try {
+        const raw = sessionStorage.getItem('memo_admin_session');
+        if (raw) active = JSON.parse(raw);
+      } catch (e) {}
+    }
+    return {
+      email: active && active.email ? String(active.email).trim().toLowerCase() : null,
+      role: active && active.role ? String(active.role).trim().toUpperCase() : null
+    };
+  }
+
+  async function loadCustomDictionaryFromSupabase(forceReload = false) {
+    if (customDictLoadPromise && !forceReload) {
+      return customDictLoadPromise;
+    }
+
+    customDictLoadPromise = (async () => {
+      try {
+        const readyPromise = window.ENV_READY || window.appConfigReady;
+        if (readyPromise && typeof readyPromise.then === 'function') {
+          await readyPromise;
+        }
+        if (window.DB_CONNECTED !== true || !window._supabase) {
+          return customDictWords;
+        }
+
+        const { data, error } = await window._supabase
+          .from('memo_kamus_ejaan')
+          .select('perkataan')
+          .order('perkataan', { ascending: true });
+
+        if (error) throw error;
+
+        customDictWords.clear();
+        if (Array.isArray(data)) {
+          data.forEach(row => {
+            const clean = String(row && row.perkataan ? row.perkataan : '').trim().toUpperCase();
+            if (clean) customDictWords.add(clean);
+          });
+        }
+        customDictLoaded = true;
+        notifyDictionaryUpdated();
+
+        if (document.getElementById('adminSectionEjaan')?.dataset.shellBuilt === 'true') {
+          window.refreshSpellcheckAdmin(true);
+        }
+        return customDictWords;
+      } catch (err) {
+        return customDictWords;
+      } finally {
+        customDictLoadPromise = null;
+      }
+    })();
+
+    return customDictLoadPromise;
+  }
+
+  async function subscribeCustomDictionaryRealtime() {
+    try {
+      const readyPromise = window.ENV_READY || window.appConfigReady;
+      if (readyPromise && typeof readyPromise.then === 'function') {
+        await readyPromise;
+      }
+      const client = window._supabase;
+      if (window.DB_CONNECTED !== true || !client || typeof client.channel !== 'function') {
+        return;
+      }
+
+      if (customDictChannel && typeof client.removeChannel === 'function') {
+        await client.removeChannel(customDictChannel).catch(() => {});
+        customDictChannel = null;
+      }
+
+      customDictChannel = client
+        .channel('memo-kamus-ejaan-realtime')
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: getActiveSchemaName(),
+            table: 'memo_kamus_ejaan'
+          },
+          (payload) => {
+            if (!payload || !payload.eventType) return;
+            if ((payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') && payload.new && payload.new.perkataan) {
+              customDictWords.add(String(payload.new.perkataan).trim().toUpperCase());
+            } else if (payload.eventType === 'DELETE' && payload.old && payload.old.perkataan) {
+              customDictWords.delete(String(payload.old.perkataan).trim().toUpperCase());
+            }
+            customDictLoaded = true;
+            notifyDictionaryUpdated();
+            if (document.getElementById('adminSectionEjaan')?.dataset.shellBuilt === 'true') {
+              window.refreshSpellcheckAdmin(true);
+            }
+          }
+        )
+        .subscribe();
+    } catch (err) {}
+  }
+
+  async function persistCustomWordToSupabase(cleanWord) {
+    const readyPromise = window.ENV_READY || window.appConfigReady;
+    if (readyPromise && typeof readyPromise.then === 'function') {
+      await readyPromise;
+    }
+    const client = window._supabase;
+    if (window.DB_CONNECTED !== true || !client || typeof client.rpc !== 'function') {
+      throw new Error('Sambungan pangkalan data belum sedia.');
+    }
+    const creds = getAdminSessionCredentials();
+    const { error } = await client.rpc('add_kamus_ejaan', {
+      p_perkataan: cleanWord,
+      p_email: creds.email,
+      p_role: creds.role
+    });
+    if (error) throw error;
+  }
+
+  async function removeCustomWordFromSupabase(cleanWord) {
+    const readyPromise = window.ENV_READY || window.appConfigReady;
+    if (readyPromise && typeof readyPromise.then === 'function') {
+      await readyPromise;
+    }
+    const client = window._supabase;
+    if (window.DB_CONNECTED !== true || !client || typeof client.rpc !== 'function') {
+      throw new Error('Sambungan pangkalan data belum sedia.');
+    }
+    const creds = getAdminSessionCredentials();
+    const { error } = await client.rpc('delete_kamus_ejaan', {
+      p_perkataan: cleanWord,
+      p_email: creds.email,
+      p_role: creds.role
+    });
+    if (error) throw error;
+  }
 
   const BM_ROOT_WORDS = [
     'ABAD', 'ABAI', 'ABJAD', 'ACARA', 'ACUAN', 'ADAB', 'ADAKAH', 'ADALAH', 'ADAT', 'ADEGAN',
@@ -644,7 +806,15 @@
     'PERAK', 'PAHANG', 'TERENGGANU', 'KELANTAN', 'KEDAH', 'PERLIS', 'PINANG', 'SABAH',
     'SARAWAK', 'LABUAN', 'BIN', 'BINTI', 'HJ', 'HJH', 'DR', 'IR', 'TS', 'SR', 'YB',
     'YBM', 'YAB', 'YBHG', 'YH', 'YM', 'DATO', 'DATIN', 'DATUK', 'TAN', 'SRI', 'PUAN',
-    'ENCIK', 'CIK', 'TUAN', 'USTAZ', 'USTAZAH'
+    'ENCIK', 'CIK', 'TUAN', 'USTAZ', 'USTAZAH', 'SKMM', 'SPRM', 'DOSM', 'FELDA', 'RISDA',
+    'FAMA', 'MARDI', 'SIRIM', 'MIMOS', 'CIDB', 'NIOSH', 'MATRADE', 'MIDA', 'YAPEIM',
+    'PUSPANITA', 'JKM', 'JPJ', 'JIM', 'PTPTN', 'KWAP', 'EPF', 'SOCSO', 'HRDF', 'HRDCORP',
+    'KSSR', 'KSSM', 'DSKP', 'RPT', 'RPH', 'OPR', 'PLC', 'TS25', 'KBAT', 'PISA', 'TIMSS',
+    'CEFR', 'LINUS', 'BKGK', 'KSIB', 'MPKK', 'JPKK', 'PBT', 'MBMB', 'MPAG', 'MPHTJ', 'MPJ',
+    'SAMB', 'TNB', 'TM', 'UNIFI', 'SSM', 'MOF', 'MOE', 'MOH', 'KDN', 'KKDW', 'KPKT', 'KBS',
+    'KPWKM', 'MOT', 'MOST', 'MOSTI', 'NRES', 'PETRA', 'KUSKOP', 'KPDN', 'MITI', 'MINDEF',
+    'KLN', 'JPM', 'ICU', 'EPU', 'INTAN', 'IKIM', 'BAITULMAL', 'ZAKAT', 'PPZ', 'LZS', 'MAIS',
+    'JAIN', 'UPEN', 'SUK', 'YBRS', 'PROF', 'MADYA', 'UST', 'USTZ', 'EN', 'PN', 'TN'
   ]);
 
   const COMMON_TYPO_MAP = {
@@ -765,22 +935,7 @@
   const ALL_DICT_WORDS = Array.from(new Set([...BM_SET, ...EN_SET]));
 
   function getCustomDictionary() {
-    try {
-      const raw = localStorage.getItem(CUSTOM_DICT_STORAGE_KEY);
-      if (!raw) return new Set();
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return new Set();
-      return new Set(parsed.map(w => String(w || '').trim().toUpperCase()).filter(Boolean));
-    } catch (e) {
-      return new Set();
-    }
-  }
-
-  function saveCustomDictionary(wordSet) {
-    try {
-      const arr = Array.from(wordSet).sort();
-      localStorage.setItem(CUSTOM_DICT_STORAGE_KEY, JSON.stringify(arr));
-    } catch (e) {}
+    return customDictWords;
   }
 
   function isValidMalayWord(word) {
@@ -874,7 +1029,44 @@
     return /^(?=[MDCLXVI])M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/.test(word);
   }
 
-  function isKnownWord(rawWord, customDict) {
+  function isAcronymToken(rawToken, contextInfo) {
+    const token = String(rawToken || '').trim();
+    if (!token) return false;
+    const upper = token.toUpperCase();
+
+    if (COMMON_TYPO_MAP[upper]) return false;
+
+    if (/^(?:[A-Za-z]\.){2,}[A-Za-z]?$/.test(token)) {
+      return true;
+    }
+
+    if (/^[eiEI][A-Z]{2,}[A-Za-z0-9]*$/.test(token) || /^[a-z]{1,2}[A-Z]{2,}[A-Za-z0-9]*$/.test(token)) {
+      return true;
+    }
+
+    if (contextInfo && contextInfo.preserveOriginalCase && !contextInfo.isMostlyCapsLock) {
+      const lettersOnly = token.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ]/g, '');
+      if (lettersOnly.length >= 2 && lettersOnly.length <= 12 && lettersOnly === lettersOnly.toUpperCase() && /[A-Z]/.test(lettersOnly)) {
+        return true;
+      }
+    }
+
+    if (/^[A-Z]{2,3}$/.test(upper)) {
+      return true;
+    }
+
+    if (/^[BCDFGHJKLMNPQRSTVWXYZ]{2,8}$/.test(upper)) {
+      return true;
+    }
+
+    if (/^[A-Z]{2,8}$/.test(upper) && /[BCDFGHJKLMNPQRSTVWXYZ]{3,}/.test(upper) && !/(STR|SCR|SPR|SPL|SCH|THR|NGK|NGG|MPR|MBR|NDR|NTR)/.test(upper)) {
+      return true;
+    }
+
+    return false;
+  }
+
+  function isKnownWord(rawWord, customDict, contextInfo) {
     if (!rawWord) return true;
     const upper = rawWord.toUpperCase();
 
@@ -883,18 +1075,19 @@
     if (isRomanNumeral(upper)) return true;
     if (WHITELIST_TERMS.has(upper)) return true;
     if (customDict && customDict.has(upper)) return true;
+    if (COMMON_TYPO_MAP[upper]) return false;
+    if (isAcronymToken(rawWord, contextInfo)) return true;
 
     if (upper.includes('-')) {
       const parts = upper.split('-').filter(Boolean);
       if (parts.length > 1) {
         if (parts[0] === 'E' || parts[0] === 'PRA' || parts[0] === 'PASCA' || parts[0] === 'SUB' || parts[0] === 'ANTI' || parts[0] === 'NON' || parts[0] === 'PRE' || parts[0] === 'POST' || parts[0] === 'CO') {
-          return isKnownWord(parts.slice(1).join('-'), customDict);
+          return isKnownWord(parts.slice(1).join('-'), customDict, contextInfo);
         }
-        return parts.every(p => isKnownWord(p, customDict));
+        return parts.every(p => isKnownWord(p, customDict, contextInfo));
       }
     }
 
-    if (COMMON_TYPO_MAP[upper]) return false;
     if (isValidMalayWord(upper)) return true;
     if (isValidEnglishWord(upper)) return true;
 
@@ -986,9 +1179,19 @@
     return results;
   }
 
-  function analyzeTitleSpelling(titleText, customDict) {
+  function analyzeTitleSpelling(titleText, customDict, options = {}) {
     const raw = String(titleText || '');
     if (!raw.trim()) return [];
+
+    const preserveOriginalCase = Boolean(options && options.preserveOriginalCase);
+    const rawWords = raw.match(/[A-Za-zÀ-ÖØ-öø-ÿ]{4,}/g) || [];
+    const upperWordCount = rawWords.filter(w => w === w.toUpperCase()).length;
+    const isMostlyCapsLock = rawWords.length >= 2 && (upperWordCount / rawWords.length) >= 0.75;
+    const contextInfo = {
+      preserveOriginalCase: preserveOriginalCase,
+      isMostlyCapsLock: isMostlyCapsLock
+    };
+    const activeDict = customDict || getCustomDictionary();
 
     const tokenRegex = /[A-Za-zÀ-ÖØ-öø-ÿ0-9]+(?:[-./][A-Za-zÀ-ÖØ-öø-ÿ0-9]+)*/g;
     const issues = [];
@@ -996,9 +1199,12 @@
 
     while ((match = tokenRegex.exec(raw)) !== null) {
       const token = match[0];
-      if (token.includes('/') || token.includes('.')) continue;
+      if (token.includes('/')) continue;
+      if (token.includes('.')) {
+        if (isAcronymToken(token, contextInfo) || /^[A-Za-z0-9.-]+$/.test(token)) continue;
+      }
 
-      if (!isKnownWord(token, customDict)) {
+      if (!isKnownWord(token, activeDict, contextInfo)) {
         const upperToken = token.toUpperCase();
         const suggestions = getSuggestionsForWord(upperToken);
         const lang = detectProbableLanguage(upperToken);
@@ -1315,6 +1521,12 @@
     return container;
   }
 
+  function autoResizeTextarea(el) {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = Math.max(56, el.scrollHeight) + 'px';
+  }
+
   function renderSpellcheckTable() {
     const tbody = document.getElementById('spellcheckTableBody');
     if (!tbody) return;
@@ -1389,21 +1601,23 @@
       tdTitle.appendChild(buildHighlightedTitleNode(item.currentTitle, item.issues));
 
       const editWrap = document.createElement('div');
-      editWrap.className = 'flex items-center gap-2';
+      editWrap.className = 'w-full';
 
-      const inputEdit = document.createElement('input');
-      inputEdit.type = 'text';
+      const inputEdit = document.createElement('textarea');
       inputEdit.id = `spellEditInput_${m.id}`;
+      inputEdit.rows = 2;
       inputEdit.value = item.currentTitle;
-      inputEdit.className = 'w-full px-3 py-1.5 border border-indigo-200 rounded-lg text-xs font-bold uppercase text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500';
+      inputEdit.className = 'w-full px-3 py-2 border border-indigo-200 rounded-lg text-xs font-bold uppercase text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 whitespace-normal break-words leading-relaxed resize-y overflow-hidden';
       inputEdit.addEventListener('input', function() {
         const upperVal = this.value.toUpperCase();
         spellcheckDraftEdits.set(m.id, upperVal);
+        autoResizeTextarea(this);
       });
 
       editWrap.appendChild(inputEdit);
       tdTitle.appendChild(editWrap);
       tr.appendChild(tdTitle);
+      requestAnimationFrame(() => autoResizeTextarea(inputEdit));
 
       const tdSug = document.createElement('td');
       tdSug.className = 'p-3 border-b align-top space-y-2.5';
@@ -1559,7 +1773,10 @@
     ).replace(/\s+/g, ' ').trim();
 
     spellcheckDraftEdits.set(memoId, updatedText);
-    if (inputEl) inputEl.value = updatedText;
+    if (inputEl) {
+      inputEl.value = updatedText;
+      autoResizeTextarea(inputEl);
+    }
 
     const item = spellcheckIssuesCache.find(x => x.memo.id === memoId);
     if (item) {
@@ -1573,21 +1790,29 @@
     renderSpellcheckTable();
   };
 
-  window.ignoreSpellWord = function(word) {
+  window.ignoreSpellWord = async function(word) {
     const cleanWord = String(word || '').trim().toUpperCase();
     if (!cleanWord) return;
 
-    const customDict = getCustomDictionary();
-    customDict.add(cleanWord);
-    saveCustomDictionary(customDict);
-
-    window.refreshSpellcheckAdmin();
-    if (typeof window.showMessage === 'function') {
-      window.showMessage(`Perkataan "${cleanWord}" telah ditambah ke Kamus Khas Pentadbir.`, 'success');
+    try {
+      await persistCustomWordToSupabase(cleanWord);
+      customDictWords.add(cleanWord);
+      notifyDictionaryUpdated();
+      window.refreshSpellcheckAdmin(true);
+      if (typeof window.showMessage === 'function') {
+        window.showMessage(`Perkataan "${cleanWord}" telah disimpan ke Kamus Khas Berpusat.`, 'success');
+      }
+    } catch (err) {
+      if (typeof window.showMessage === 'function') {
+        window.showMessage('Gagal menyimpan ke kamus berpusat: ' + (err.message || 'Ralat pangkalan data.'), 'error');
+      }
     }
   };
 
-  function openCustomDictionaryModal() {
+  async function openCustomDictionaryModal() {
+    if (!customDictLoaded) {
+      await loadCustomDictionaryFromSupabase(true);
+    }
     const customDict = getCustomDictionary();
     const words = Array.from(customDict).sort();
 
@@ -1598,19 +1823,40 @@
 
     const desc = document.createElement('p');
     desc.className = 'text-xs text-slate-600';
-    desc.textContent = 'Senarai istilah atau singkatan khas yang dikecualikan daripada semakan ejaan pada pelayar ini:';
+    desc.textContent = 'Senarai istilah atau akronim khas yang dikongsi merentas semua pelayar dan pengguna (PERAKAM & ADMIN):';
     container.appendChild(desc);
+
+    const addRow = document.createElement('div');
+    addRow.className = 'flex items-center gap-2';
+
+    const addInput = document.createElement('input');
+    addInput.type = 'text';
+    addInput.placeholder = 'Taip istilah / akronim baharu...';
+    addInput.className = 'flex-1 px-3 py-2 border border-slate-300 rounded-lg text-xs font-bold uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500';
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors';
+    addBtn.textContent = 'Tambah';
+
+    addRow.appendChild(addInput);
+    addRow.appendChild(addBtn);
+    container.appendChild(addRow);
 
     const listBox = document.createElement('div');
     listBox.className = 'flex flex-wrap gap-2 max-h-56 overflow-y-auto p-3 bg-slate-50 rounded-xl border border-slate-200';
 
-    if (words.length === 0) {
-      const empty = document.createElement('span');
-      empty.className = 'text-xs italic text-slate-400';
-      empty.textContent = 'Tiada istilah khas disimpan lagi.';
-      listBox.appendChild(empty);
-    } else {
-      words.forEach(w => {
+    const renderChips = () => {
+      listBox.textContent = '';
+      const currentWords = Array.from(customDictWords).sort();
+      if (currentWords.length === 0) {
+        const empty = document.createElement('span');
+        empty.className = 'text-xs italic text-slate-400';
+        empty.textContent = 'Tiada istilah khas disimpan lagi.';
+        listBox.appendChild(empty);
+        return;
+      }
+      currentWords.forEach(w => {
         const chip = document.createElement('span');
         chip.className = 'inline-flex items-center bg-indigo-50 text-indigo-700 text-xs font-bold px-2.5 py-1 rounded-full border border-indigo-200';
         chip.textContent = w;
@@ -1619,23 +1865,52 @@
         delBtn.type = 'button';
         delBtn.className = 'ml-2 text-indigo-400 hover:text-red-600 font-extrabold';
         delBtn.textContent = '×';
-        delBtn.addEventListener('click', () => {
-          const dict = getCustomDictionary();
-          dict.delete(w);
-          saveCustomDictionary(dict);
-          chip.remove();
-          window.refreshSpellcheckAdmin();
+        delBtn.addEventListener('click', async () => {
+          delBtn.disabled = true;
+          try {
+            await removeCustomWordFromSupabase(w);
+            customDictWords.delete(w);
+            notifyDictionaryUpdated();
+            renderChips();
+            window.refreshSpellcheckAdmin(true);
+          } catch (err) {
+            delBtn.disabled = false;
+            if (typeof window.showMessage === 'function') {
+              window.showMessage('Gagal memadam istilah: ' + (err.message || 'Ralat pangkalan data.'), 'error');
+            }
+          }
         });
 
         chip.appendChild(delBtn);
         listBox.appendChild(chip);
       });
-    }
+    };
 
+    addBtn.addEventListener('click', async () => {
+      const newWord = String(addInput.value || '').trim().toUpperCase();
+      if (newWord.length < 2) return;
+      addBtn.disabled = true;
+      try {
+        await persistCustomWordToSupabase(newWord);
+        customDictWords.add(newWord);
+        addInput.value = '';
+        notifyDictionaryUpdated();
+        renderChips();
+        window.refreshSpellcheckAdmin(true);
+      } catch (err) {
+        if (typeof window.showMessage === 'function') {
+          window.showMessage('Gagal menambah istilah: ' + (err.message || 'Ralat pangkalan data.'), 'error');
+        }
+      } finally {
+        addBtn.disabled = false;
+      }
+    });
+
+    renderChips();
     container.appendChild(listBox);
 
     window.Swal.fire({
-      title: 'Kamus Khas Pentadbir',
+      title: 'Kamus Khas Berpusat (Supabase)',
       html: container,
       confirmButtonColor: '#4f46e5',
       confirmButtonText: 'Tutup',
@@ -1652,7 +1927,7 @@
     }
 
     const inputEl = document.getElementById(`spellEditInput_${memoId}`);
-    const newTitle = (inputEl ? inputEl.value : (spellcheckDraftEdits.get(memoId) || '')).trim().toUpperCase();
+    const newTitle = (inputEl ? inputEl.value : (spellcheckDraftEdits.get(memoId) || '')).replace(/\s+/g, ' ').trim().toUpperCase();
 
     if (!newTitle) {
       if (typeof window.showMessage === 'function') {
@@ -1831,22 +2106,54 @@
     return spellcheckIssuesCache.length;
   };
 
-  window.refreshSpellcheckAdmin = function() {
+  window.refreshSpellcheckAdmin = async function(skipRemoteFetch = false) {
     buildSpellcheckShellIfNeeded();
+    if (!skipRemoteFetch && !customDictLoaded) {
+      await loadCustomDictionaryFromSupabase();
+    }
     scanAllMemosForSpelling();
     updateSummaryStats();
     applySpellcheckFilterAndRender();
   };
 
-  window.initSpellcheckAdmin = function() {
-    window.refreshSpellcheckAdmin();
+  window.initSpellcheckAdmin = async function() {
+    await loadCustomDictionaryFromSupabase(true);
+    window.refreshSpellcheckAdmin(true);
   };
+
+  window.SpellcheckEngine = {
+    analyzeText: function(rawText, options = {}) {
+      return analyzeTitleSpelling(rawText, customDictWords, options);
+    },
+    isAcronym: function(token, options = {}) {
+      return isAcronymToken(token, options);
+    },
+    reloadDictionary: function(force = true) {
+      return loadCustomDictionaryFromSupabase(force);
+    },
+    isDictionaryLoaded: function() {
+      return customDictLoaded;
+    },
+    getCustomWords: function() {
+      return Array.from(customDictWords).sort();
+    }
+  };
+
+  window.addEventListener('dbConnectionStateChanged', (event) => {
+    const isConnected = Boolean(event && event.detail && event.detail.connected);
+    if (isConnected) {
+      loadCustomDictionaryFromSupabase(true);
+      subscribeCustomDictionaryRealtime();
+    }
+  });
 
   document.addEventListener('DOMContentLoaded', () => {
     buildSpellcheckShellIfNeeded();
+    loadCustomDictionaryFromSupabase(true);
+    subscribeCustomDictionaryRealtime();
     setTimeout(() => {
       if (getActiveMemoList().length > 0) {
-        window.refreshSpellcheckAdmin();
+        window.refreshSpellcheckAdmin(true);
       }
     }, 800);
   });
