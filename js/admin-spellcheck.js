@@ -776,7 +776,21 @@
     'WHITE', 'WHO', 'WHOLE', 'WHY', 'WIDE', 'WILL', 'WIN', 'WINNER', 'WITH', 'WITHIN',
     'WITHOUT', 'WOMAN', 'WOMEN', 'WORD', 'WORK', 'WORKER', 'WORKING', 'WORKSHOP',
     'WORLD', 'WRITE', 'WRITING', 'WRITTEN', 'YEAR', 'YEARLY', 'YES', 'YESTERDAY', 'YOU',
-    'YOUR', 'YOUTH', 'ZONE'
+    'YOUR', 'YOUTH', 'ZONE',
+    'ANALYSE', 'ANALYZE', 'ARTIST', 'ATHLETE', 'AUTHORISE', 'AUTHORIZE', 'BEAUTY',
+    'BILINGUAL', 'CALIBRE', 'CALIBER', 'CATEGORISE', 'CATEGORIZE', 'CHEER', 'CLINIC',
+    'COLOR', 'COLOUR', 'COMPULSORY', 'COUNSEL', 'CREDENTIAL', 'CUSTOMISE', 'CUSTOMIZE',
+    'DENTIST', 'DIAGNOSE', 'DIGITALISE', 'DIGITALIZE', 'ECOLOGY', 'EMPHASISE', 'EMPHASIZE',
+    'ENROL', 'ENROLL', 'EQUIP', 'FAVOR', 'FAVOUR', 'FIBER', 'FIBRE', 'FINALISE', 'FINALIZE',
+    'GRADUATION', 'HARMONISE', 'HARMONIZE', 'HONOURABLE', 'HONORABLE', 'HYGIENE', 'INCLUSIVE',
+    'INFECT', 'INNOVATE', 'JOURNALISM', 'LABOR', 'LABOUR', 'LITER', 'LITRE', 'MARVEL',
+    'MAXIMISE', 'MAXIMIZE', 'MECHANIC', 'MINIMISE', 'MINIMIZE', 'MOBILISE', 'MOBILIZE',
+    'MODERNISE', 'MODERNIZE', 'MULTICULTURAL', 'MULTILINGUAL', 'NUTRITION', 'OPTIMISE',
+    'OPTIMIZE', 'ORGANISE', 'ORGANIZE', 'PEDAGOGY', 'PHARMACY', 'PORTFOLIO', 'PRELIMINARY',
+    'PRIORITISE', 'PRIORITIZE', 'PSYCHOLOGY', 'RECOGNISE', 'RECOGNIZE', 'RESPECT',
+    'ROBOT', 'SEAM', 'SPECIALISE', 'SPECIALIZE', 'STANDARDISE', 'STANDARDIZE', 'STEM',
+    'SUMMARISE', 'SUMMARIZE', 'SYNCHRONISE', 'SYNCHRONIZE', 'THEATER', 'THEATRE', 'THERAPY',
+    'THOUGHT', 'TOURISM', 'UTILISE', 'UTILIZE', 'VICTORY', 'WIRE', 'WONDER', 'WORTH'
   ];
 
   const WHITELIST_TERMS = new Set([
@@ -934,6 +948,163 @@
   const EN_SET = new Set(EN_ROOT_WORDS.map(w => w.toUpperCase()));
   const ALL_DICT_WORDS = Array.from(new Set([...BM_SET, ...EN_SET]));
 
+  const MALAYSIAN_GIVEN_NAMES = new Set([
+    'MUHAMMAD', 'MOHAMAD', 'MOHD', 'MUHAMAD', 'AHMAD', 'ABDUL', 'ABDULLAH', 'ABU', 'ADAM',
+    'ADIB', 'ADLI', 'AFIF', 'AFIQ', 'AFIQAH', 'AIDIL', 'AIMAN', 'AIN', 'AINA', 'AINI',
+    'AINUL', 'AISYAH', 'AKMAL', 'ALIF', 'ALIFF', 'ALIA', 'ALYA', 'AMALINA', 'AMIR', 'AMIRAH',
+    'AMIRUL', 'AMMAR', 'AMRAN', 'ANAS', 'ANIS', 'ANUAR', 'ANWAR', 'AQIL', 'AQILAH', 'ARIF',
+    'ARIFF', 'ARIFIN', 'ASHRAF', 'ASMA', 'ASRI', 'ASYRAF', 'ATIQAH', 'AZHAR', 'AZIM', 'AZIZ',
+    'AZIZAH', 'AZLAN', 'AZLI', 'AZLINA', 'AZMAN', 'AZMI', 'AZRIL', 'AZRUL', 'BADRUL',
+    'BAHARUDDIN', 'BAHARUDIN', 'BAHRIN', 'BAKRI', 'BASIR', 'CHE', 'DAUD', 'DIN', 'DZULKIFLI',
+    'EFFENDI', 'EHSAN', 'ELIAS', 'EMIR', 'ERMA', 'EZANI', 'FADZIL', 'FADZLI', 'FAHMI', 'FAIZ',
+    'FAIZAL', 'FAIZUL', 'FARAH', 'FARHANA', 'FARID', 'FARIDAH', 'FARIS', 'FATHIAH', 'FATIMAH',
+    'FAUZI', 'FAUZIAH', 'FAZLI', 'FAZLINA', 'FIRDAUS', 'FITRI', 'FUAD', 'GHANI', 'GHAZALI',
+    'HABIBAH', 'HADI', 'HAFIZ', 'HAFIZAH', 'HAFIZI', 'HAIRUL', 'HAKIM', 'HAKIMI', 'HALIM',
+    'HALIMAH', 'HAMDAN', 'HAMID', 'HAMIDAH', 'HAMZAH', 'HANAFI', 'HANIF', 'HANIM', 'HANIS',
+    'HARIS', 'HARITH', 'HARUN', 'HASAN', 'HASHIM', 'HASLINA', 'HASMAH', 'HASNAH', 'HASNI',
+    'HASSAN', 'HATTA', 'HAYATI', 'HAZIQ', 'HAZIQAH', 'HAZWAN', 'HELMI', 'HIDAYAH', 'HIDAYAT',
+    'HILMI', 'HISHAM', 'HUSAINI', 'HUSIN', 'HUSSAIN', 'HUSSIN', 'IBRAHIM', 'IDRIS', 'IHSAN',
+    'IKMAL', 'ILYAS', 'IMRAN', 'IQBAL', 'IRFAN', 'IRWAN', 'ISA', 'ISHAK', 'ISKANDAR', 'ISMAIL',
+    'IZZAT', 'IZZATI', 'JAAFAR', 'JAFAR', 'JALIL', 'JAMAL', 'JAMALUDDIN', 'JAMALUDIN',
+    'JAMIL', 'JAMILAH', 'JOHARI', 'JUNAIDAH', 'JUNAIDI', 'KAMAL', 'KAMARUDDIN', 'KAMARUDIN',
+    'KAMARUL', 'KAMARUZAMAN', 'KAMIL', 'KAMISAH', 'KARIM', 'KASIM', 'KASSIM', 'KHAIRIL',
+    'KHAIRUDDIN', 'KHAIRUL', 'KHAIRUNNISA', 'KHALID', 'KHALIJAH', 'KHATIJAH', 'LATIF',
+    'LATIFAH', 'LINA', 'LOKMAN', 'LUQMAN', 'MAHADZIR', 'MAHATHIR', 'MAHFUZ', 'MAHMUD',
+    'MAIMUNAH', 'MAJID', 'MALEK', 'MALIK', 'MANAF', 'MANSOR', 'MARIAM', 'MARINA', 'MARZUKI',
+    'MASITAH', 'MASLINA', 'MAZLAN', 'MAZLINA', 'MAZNAH', 'MEGAT', 'MISBAH', 'MOKHTAR', 'MUADZ',
+    'MUAZ', 'MUHAIMIN', 'MUHSIN', 'MUKHRIZ', 'MUNIR', 'MUNIRAH', 'MUSA', 'MUSTAFA', 'MUSTAPHA',
+    'NABIL', 'NABILAH', 'NADIA', 'NADIAH', 'NADZIRAH', 'NAIM', 'NAJWA', 'NASIR', 'NASRUL',
+    'NATASHA', 'NAZIR', 'NAZMI', 'NAZRI', 'NIK', 'NIZAM', 'NOOR', 'NOORUL', 'NOR', 'NORA',
+    'NORAINI', 'NORAZILA', 'NORAZLINA', 'NORAZMAN', 'NORDIN', 'NORFADILAH', 'NORFAIZAH',
+    'NORHAFIZAH', 'NORHAYATI', 'NORHIDAYAH', 'NORISAH', 'NORIZAN', 'NORLAILA', 'NORLIDA',
+    'NORLIZA', 'NORMALA', 'NORMAH', 'NORSIAH', 'NORUL', 'NORZITA', 'NUR', 'NURUL', 'OMAR',
+    'OSMAN', 'OTHMAN', 'PUTRA', 'QISTINA', 'RABIATUL', 'RADZI', 'RAFIDAH', 'RAFIQ', 'RAHIM',
+    'RAHIMAH', 'RAHMAN', 'RAMLAN', 'RAMLI', 'RASHID', 'RASHIDAH', 'RASUL', 'RAZAK', 'RAZALI',
+    'RAZI', 'REDZUAN', 'RIDHWAN', 'RIDZUAN', 'RIZAL', 'ROHAIDA', 'ROHANA', 'ROHAYA', 'ROSLAN',
+    'ROSLI', 'ROSLINA', 'ROSMAH', 'ROSMAN', 'ROSNANI', 'ROSNI', 'ROZANA', 'ROZITA', 'RUKIAH',
+    'RUSLAN', 'RUSLI', 'SAAD', 'SAADIAH', 'SABRI', 'SABRINA', 'SADIQ', 'SAFAR', 'SAFIAH',
+    'SAFIQ', 'SAIFUL', 'SALAMAH', 'SALEH', 'SALEHA', 'SALIM', 'SALINA', 'SALLEH', 'SALMAH',
+    'SALMI', 'SALWANI', 'SAMAD', 'SAMSUDIN', 'SANUSI', 'SARAH', 'SARIFAH', 'SARIMAH', 'SAZALI',
+    'SHAFIE', 'SHAFIQ', 'SHAFIQAH', 'SHAHARUDDIN', 'SHAHRIL', 'SHAHRUL', 'SHAKIR', 'SHAM',
+    'SHAMSUDDIN', 'SHAMSUL', 'SHARIF', 'SHARIFAH', 'SHAZWAN', 'SHEIKH', 'SHUKOR', 'SHUKRI',
+    'SIDEK', 'SITI', 'SOFEA', 'SOFIA', 'SOFIAN', 'SOLEHAH', 'SUFIAN', 'SUHAILA', 'SUHAIMI',
+    'SULAIMAN', 'SURAYA', 'SURIATI', 'SUZANA', 'SYAFIQ', 'SYAFIQAH', 'SYAHIR', 'SYAHIRAH',
+    'SYAHMI', 'SYAHRUL', 'SYAMIMI', 'SYAMSUL', 'SYARIFAH', 'SYAZWAN', 'SYAZWANI', 'SYED',
+    'TAHIR', 'TAIB', 'TAJUDDIN', 'TALIB', 'TARMIZI', 'TAUFIK', 'THAQIF', 'UMAR', 'UMMI',
+    'USMAN', 'UZAIR', 'WAHAB', 'WAHID', 'WAHIDA', 'WAN', 'WATI', 'YAAKOB', 'YAHAYA', 'YAHYA',
+    'YASIN', 'YUSOF', 'YUSOFF', 'YUSRI', 'YUSUF', 'ZAHARAH', 'ZAHARI', 'ZAHID', 'ZAHIR',
+    'ZAIN', 'ZAINAB', 'ZAINAL', 'ZAINI', 'ZAINON', 'ZAINUDDIN', 'ZAINUDIN', 'ZAINUL',
+    'ZAKARIA', 'ZAKI', 'ZAKIAH', 'ZALINA', 'ZAMRI', 'ZARINA', 'ZUBAIDAH', 'ZUL', 'ZULFAHMI',
+    'ZULFIKAR', 'ZULHELMI', 'ZULKARNAIN', 'ZULKEFLI', 'ZULKIFLI', 'ZURAIDAH', 'ZURINA',
+    'LIM', 'LEE', 'NG', 'ONG', 'WONG', 'GOH', 'CHUA', 'CHAN', 'KOH', 'TEO', 'ANG', 'YEO',
+    'HO', 'LOW', 'SIM', 'CHONG', 'CHIN', 'LOKE', 'FOO', 'YAP', 'CHEAH', 'LEONG', 'LAU',
+    'KHOO', 'TEOH', 'OOI', 'SEOW', 'THAM', 'LAI', 'KWOK', 'FONG', 'MOK', 'CHOONG', 'POON',
+    'SOO', 'SIA', 'KUEK', 'LING', 'TING', 'HENG', 'TANG', 'GAN', 'PHUA', 'CHEW', 'SIAH',
+    'TAI', 'PANG', 'SOH', 'KUAN', 'LOO', 'LOH', 'KOAY', 'YEAP', 'CHEE', 'KEE', 'WEI', 'MING',
+    'HUI', 'XIN', 'YI', 'JIA', 'JUN', 'YING', 'WEN', 'HAO', 'ZHI', 'YU', 'JIE', 'SHENG',
+    'YONG', 'KAI', 'XUAN', 'CHING', 'LI', 'MEI', 'FANG', 'PING', 'YAN', 'HONG', 'GUO',
+    'QIANG', 'CHENG', 'BOON', 'SENG', 'HOCK', 'BENG', 'KEAT', 'CHUAN', 'HIN', 'WAH', 'MUN',
+    'FUN', 'YEE', 'PEK', 'SUAN', 'LIAN', 'HOON', 'KENG', 'CHAI', 'THIAM', 'SOON', 'SWEE',
+    'SIEW', 'CHOO', 'POH', 'ENG', 'LENG', 'KIM', 'KOK', 'BAN', 'TAT', 'NAM', 'FOOK', 'LOONG',
+    'SIONG', 'PENG', 'CHUN', 'HAN', 'JING', 'RUI', 'CHEN', 'YANG', 'LIN', 'WU', 'XU', 'SUN',
+    'ZHOU', 'ZHU', 'MA', 'HE', 'GAO', 'LUO', 'ZHENG', 'XIE', 'SONG', 'FENG', 'DONG', 'YE',
+    'JIANG', 'CAI', 'DING', 'REN', 'SHEN', 'LU', 'SU', 'FAN', 'SHI', 'YAO', 'ZOU', 'XIONG',
+    'JIN', 'BAI', 'MAO', 'QIU', 'QIN', 'GU', 'HOU', 'SHAO', 'MENG', 'WAN', 'DUAN', 'LEI',
+    'QIAN', 'YIN', 'CHANG', 'KANG', 'WANG', 'SHU', 'NI', 'SI', 'PEI', 'YUN', 'QI', 'FEI',
+    'XUE', 'LAN', 'ZHEN', 'HUA', 'BEI', 'XI',
+    'KUMAR', 'KUMARI', 'DEVI', 'RAJ', 'RAJU', 'RAJAN', 'RAMESH', 'SURESH', 'GANESH', 'MAHESH',
+    'DINESH', 'RAJESH', 'MUKESH', 'NARESH', 'PRAKASH', 'VIKRAM', 'ARJUN', 'ARUN', 'ANAND',
+    'ASHOK', 'BALA', 'BALAKRISHNAN', 'CHANDRAN', 'DEVAN', 'GOPAL', 'HARI', 'HARISH', 'JAYANTHI',
+    'KALA', 'KALAI', 'KAMALA', 'KANNAN', 'KARTHIK', 'KAVITHA', 'KRISHNAN', 'LAKSHMI', 'LATHA',
+    'LOGAN', 'LOGESWARI', 'MADHAVAN', 'MALAR', 'MALATHI', 'MANI', 'MANIAM', 'MANOGARAN',
+    'MEENA', 'MOHAN', 'MURUGAN', 'MUTHU', 'NAGARAJAN', 'NAIR', 'NANDINI', 'NATHAN', 'NAVEEN',
+    'NIRMALA', 'PADMA', 'PARAMESWARI', 'PILLAI', 'PONNIAH', 'PREMA', 'PRIYA', 'PUSHPA',
+    'RADHA', 'RAGHAVAN', 'RAMACHANDRAN', 'RAMAN', 'RANI', 'RAVI', 'RAVICHANDRAN', 'RENUKA',
+    'ROHINI', 'SARASWATHY', 'SARAVANAN', 'SATHIA', 'SELVAM', 'SELVARAJ', 'SHANKAR', 'SHANTHI',
+    'SHARMILA', 'SIVA', 'SIVAKUMAR', 'SUBRAMANIAM', 'SUGANTHI', 'SUMATHI', 'SUNDARAM',
+    'SURENDRAN', 'THAMBY', 'THILAGAVATHY', 'THIRU', 'UMA', 'USHA', 'VASANTHI', 'VELU',
+    'VIJAY', 'VIJAYA', 'VIJAYAN', 'VIMALA', 'VINOD', 'YOGESWARI'
+  ]);
+
+  const PERSON_RELATION_MARKERS = new Set([
+    'BIN', 'BINTI', 'B', 'BT', 'A/L', 'A/P', 'ANAK', 'AK', 'S/O', 'D/O'
+  ]);
+
+  const PERSON_SINGLE_TITLES = new Set([
+    'EN', 'ENCIK', 'PN', 'PUAN', 'CIK', 'TN', 'TUAN', 'DR', 'DOKTOR', 'IR', 'TS', 'SR',
+    'HJ', 'HAJI', 'HJH', 'HAJAH', 'USTAZ', 'USTAZAH', 'UST', 'USTZ', 'DATO', 'DATUK',
+    'DATIN', 'YB', 'YAB', 'YBHG', 'YBM', 'YBRS', 'YM', 'YH', 'PROF', 'PROFESOR',
+    'PENGETUA', 'PEGAWAI', 'CALON', 'PESERTA', 'PENCERAMAH', 'MURID', 'PELAJAR',
+    'ALLAHYARHAM', 'ALLAHYARHAMAH', 'MENDIANG', 'SAUDARA', 'SAUDARI', 'CIKGU',
+    'CHE', 'NIK', 'WAN', 'SYED', 'SHARIFAH', 'MEGAT', 'PUTERI', 'RAJA', 'TENGKU',
+    'TUNKU', 'ENGKU', 'UNGKU'
+  ]);
+
+  const PERSON_MULTI_TITLES = new Set([
+    'TAN SRI', 'PUAN SRI', 'DATO SRI', 'DATO SERI', 'DATUK SERI', 'DATUK SRI',
+    'DATUK WIRA', 'DATUK SETIA', 'DATUK PANGLIMA', 'GURU BESAR', 'PENOLONG KANAN',
+    'KETUA SEKTOR', 'KETUA UNIT', 'KETUA JABATAN', 'KETUA PENGARAH', 'TIMBALAN PENGARAH',
+    'TIMBALAN PEGAWAI', 'PROF MADYA', 'PROFESOR MADYA'
+  ]);
+
+  const PERSON_STOP_WORDS = new Set([
+    'DAN', 'SERTA', 'ATAU', 'DARIPADA', 'DARI', 'KEPADA', 'KE', 'DI', 'PADA', 'UNTUK',
+    'BAGI', 'YANG', 'ADALAH', 'IALAH', 'TELAH', 'AKAN', 'SEDANG', 'DENGAN', 'SEBAGAI',
+    'SELAKU', 'OLEH', 'TENTANG', 'MENGENAI', 'BERKENAAN', 'SEMPENA', 'ANJURAN', 'PERINGKAT',
+    'DAERAH', 'NEGERI', 'KEBANGSAAN', 'ANTARABANGSA', 'SEKOLAH', 'PEJABAT', 'KEMENTERIAN',
+    'JABATAN', 'SEKTOR', 'UNIT', 'PPD', 'PPDAG', 'JPN', 'JPNM', 'KPM', 'TAHUN', 'SESI',
+    'BIL', 'NO', 'SIRI', 'FASA', 'KALI', 'DIJEMPUT', 'DILANTIK', 'BERTUGAS', 'HADIR',
+    'MENGHADIRI', 'MENYERTAI', 'MEWAKILI', 'PROGRAM', 'BENGKEL', 'KURSUS', 'MESYUARAT',
+    'TAKLIMAT', 'SEMINAR', 'PERTANDINGAN', 'KEJOHANAN', 'MAJLIS', 'LAWATAN', 'PEPERIKSAAN',
+    'PENTAKSIRAN', 'LATIHAN', 'ANUGERAH', 'SURAT', 'MEMO', 'LAPORAN', 'BORANG', 'SENARAI'
+  ]);
+
+  let cachedPegawaiSignature = '';
+  const cachedOfficerNameTokens = new Set();
+
+  function getOfficerNameTokens() {
+    const listAdmin = (typeof adminPegawaiData !== 'undefined' && Array.isArray(adminPegawaiData))
+      ? adminPegawaiData
+      : (Array.isArray(window.adminPegawaiData) ? window.adminPegawaiData : []);
+    const listGlobal = (typeof globalPegawaiFlat !== 'undefined' && Array.isArray(globalPegawaiFlat))
+      ? globalPegawaiFlat
+      : (Array.isArray(window.globalPegawaiFlat) ? window.globalPegawaiFlat : []);
+
+    const firstA = listAdmin.length > 0 ? String(listAdmin[0]?.nama || listAdmin[0] || '') : '';
+    const lastA = listAdmin.length > 0 ? String(listAdmin[listAdmin.length - 1]?.nama || listAdmin[listAdmin.length - 1] || '') : '';
+    const firstG = listGlobal.length > 0 ? String(listGlobal[0]?.nama || listGlobal[0] || '') : '';
+    const lastG = listGlobal.length > 0 ? String(listGlobal[listGlobal.length - 1]?.nama || listGlobal[listGlobal.length - 1] || '') : '';
+    const sig = `${listAdmin.length}|${listGlobal.length}|${firstA}|${lastA}|${firstG}|${lastG}`;
+
+    if (sig === cachedPegawaiSignature) {
+      return cachedOfficerNameTokens;
+    }
+
+    cachedPegawaiSignature = sig;
+    cachedOfficerNameTokens.clear();
+
+    const harvestList = (arr) => {
+      for (let i = 0; i < arr.length; i++) {
+        const entry = arr[i];
+        const rawName = typeof entry === 'string'
+          ? entry
+          : String(entry && (entry.nama || entry.name || entry.nama_pegawai) ? (entry.nama || entry.name || entry.nama_pegawai) : '');
+        if (!rawName) continue;
+        const parts = rawName.toUpperCase().split(/[^A-ZÀ-ÖØ-Þ]+/).filter(Boolean);
+        for (let j = 0; j < parts.length; j++) {
+          const tok = parts[j];
+          if (tok.length >= 2 && !PERSON_RELATION_MARKERS.has(tok) && !PERSON_SINGLE_TITLES.has(tok)) {
+            cachedOfficerNameTokens.add(tok);
+          }
+        }
+      }
+    };
+
+    harvestList(listAdmin);
+    harvestList(listGlobal);
+    return cachedOfficerNameTokens;
+  }
+
   function getCustomDictionary() {
     return customDictWords;
   }
@@ -983,9 +1154,43 @@
     return false;
   }
 
-  function isValidEnglishWord(word) {
-    if (!word) return false;
+  function buildEnglishSpellingVariants(word) {
+    const variants = new Set([word]);
+
+    if (word.includes('IS')) {
+      variants.add(word.replace(/ISATION(S?)$/, 'IZATION$1'));
+      variants.add(word.replace(/ISE([DS]?)$/, 'IZE$1'));
+      variants.add(word.replace(/ISING$/, 'IZING'));
+      variants.add(word.replace(/ISER(S?)$/, 'IZER$1'));
+    }
+
+    if (word.includes('OUR')) {
+      variants.add(word.replace(/OUR(S?|ED|ING|FUL|ABLE|ITE|AL)$/, 'OR$1'));
+    }
+
+    if (/RE(S?)$/.test(word) && word.length > 4) {
+      variants.add(word.replace(/RE(S?)$/, 'ER$1'));
+    }
+
+    if (word.includes('LL')) {
+      variants.add(word.replace(/LL(ING|ED|ER|OR|ERS|ORS)$/, 'L$1'));
+    }
+
+    return variants;
+  }
+
+  function isValidEnglishWord(word, depth = 0) {
+    if (!word || depth > 2) return false;
     if (EN_SET.has(word)) return true;
+
+    const variants = buildEnglishSpellingVariants(word);
+    for (const v of variants) {
+      if (EN_SET.has(v)) return true;
+    }
+
+    const prefixes = [
+      'INTER', 'MULTI', 'MICRO', 'POST', 'PRE', 'NON', 'SUB', 'RE', 'UN', 'CO'
+    ];
 
     const rules = [
       { suf: 'IES', rep: 'Y' },
@@ -996,32 +1201,133 @@
       { suf: 'ED', rep: 'E' },
       { suf: 'ES', rep: '' },
       { suf: 'S', rep: '' },
+      { suf: 'ATION', rep: '' },
+      { suf: 'ATION', rep: 'E' },
+      { suf: 'ATION', rep: 'ATE' },
       { suf: 'TION', rep: 'TE' },
       { suf: 'TION', rep: 'T' },
+      { suf: 'TION', rep: '' },
       { suf: 'SION', rep: 'DE' },
+      { suf: 'SION', rep: 'D' },
+      { suf: 'SION', rep: 'S' },
       { suf: 'MENT', rep: '' },
+      { suf: 'MENT', rep: 'E' },
+      { suf: 'INESS', rep: 'Y' },
       { suf: 'NESS', rep: '' },
+      { suf: 'ILITY', rep: 'LE' },
+      { suf: 'ILITY', rep: 'BLE' },
       { suf: 'ITY', rep: '' },
       { suf: 'ITY', rep: 'E' },
+      { suf: 'IAL', rep: 'Y' },
+      { suf: 'IAL', rep: '' },
+      { suf: 'IAL', rep: 'E' },
       { suf: 'AL', rep: '' },
       { suf: 'AL', rep: 'E' },
+      { suf: 'ILY', rep: 'Y' },
       { suf: 'LY', rep: '' },
+      { suf: 'LY', rep: 'E' },
       { suf: 'ABLE', rep: '' },
       { suf: 'ABLE', rep: 'E' },
+      { suf: 'IBLE', rep: '' },
+      { suf: 'IBLE', rep: 'E' },
       { suf: 'ER', rep: '' },
       { suf: 'ER', rep: 'E' },
       { suf: 'OR', rep: '' },
+      { suf: 'OR', rep: 'E' },
+      { suf: 'ATIVE', rep: '' },
+      { suf: 'ATIVE', rep: 'E' },
+      { suf: 'ATIVE', rep: 'ATE' },
       { suf: 'IVE', rep: '' },
-      { suf: 'IVE', rep: 'E' }
+      { suf: 'IVE', rep: 'E' },
+      { suf: 'ICAL', rep: '' },
+      { suf: 'ICAL', rep: 'E' },
+      { suf: 'ICAL', rep: 'Y' },
+      { suf: 'ICAL', rep: 'IC' },
+      { suf: 'IC', rep: '' },
+      { suf: 'IC', rep: 'E' },
+      { suf: 'IC', rep: 'Y' },
+      { suf: 'IOUS', rep: 'Y' },
+      { suf: 'IOUS', rep: 'ION' },
+      { suf: 'IOUS', rep: 'E' },
+      { suf: 'OUS', rep: '' },
+      { suf: 'OUS', rep: 'E' },
+      { suf: 'OUS', rep: 'Y' },
+      { suf: 'IFUL', rep: 'Y' },
+      { suf: 'FUL', rep: '' },
+      { suf: 'FUL', rep: 'E' },
+      { suf: 'ILESS', rep: 'Y' },
+      { suf: 'LESS', rep: '' },
+      { suf: 'LESS', rep: 'E' },
+      { suf: 'IST', rep: '' },
+      { suf: 'IST', rep: 'E' },
+      { suf: 'IST', rep: 'Y' },
+      { suf: 'ISM', rep: '' },
+      { suf: 'ISM', rep: 'E' },
+      { suf: 'ISM', rep: 'Y' },
+      { suf: 'IARY', rep: 'Y' },
+      { suf: 'ARY', rep: '' },
+      { suf: 'ARY', rep: 'E' },
+      { suf: 'ARY', rep: 'ATE' },
+      { suf: 'ORY', rep: '' },
+      { suf: 'ORY', rep: 'E' },
+      { suf: 'ORY', rep: 'ATE' },
+      { suf: 'ANT', rep: '' },
+      { suf: 'ANT', rep: 'E' },
+      { suf: 'ANT', rep: 'ATE' },
+      { suf: 'ENT', rep: '' },
+      { suf: 'ENT', rep: 'E' },
+      { suf: 'ANCE', rep: '' },
+      { suf: 'ANCE', rep: 'E' },
+      { suf: 'ANCE', rep: 'ANT' },
+      { suf: 'ENCE', rep: '' },
+      { suf: 'ENCE', rep: 'E' },
+      { suf: 'ENCE', rep: 'ENT' },
+      { suf: 'IZATION', rep: '' },
+      { suf: 'IZATION', rep: 'E' },
+      { suf: 'IZATION', rep: 'Y' },
+      { suf: 'ISATION', rep: '' },
+      { suf: 'ISATION', rep: 'E' },
+      { suf: 'ISATION', rep: 'Y' },
+      { suf: 'IZE', rep: '' },
+      { suf: 'IZE', rep: 'E' },
+      { suf: 'IZE', rep: 'Y' },
+      { suf: 'ISE', rep: '' },
+      { suf: 'ISE', rep: 'E' },
+      { suf: 'ISE', rep: 'Y' }
     ];
 
-    for (let i = 0; i < rules.length; i++) {
-      const r = rules[i];
-      if (word.length > r.suf.length + 2 && word.endsWith(r.suf)) {
-        const stem = word.slice(0, -r.suf.length) + r.rep;
-        if (EN_SET.has(stem)) return true;
+    for (const v of variants) {
+      for (let i = 0; i < rules.length; i++) {
+        const r = rules[i];
+        if (v.length > r.suf.length + 2 && v.endsWith(r.suf)) {
+          const rawStem = v.slice(0, -r.suf.length);
+          const stem = rawStem + r.rep;
+          if (EN_SET.has(stem)) return true;
+          if (
+            (r.suf === 'ING' || r.suf === 'ED' || r.suf === 'ER' || r.suf === 'OR' || r.suf === 'AL') &&
+            rawStem.length >= 4 &&
+            rawStem[rawStem.length - 1] === rawStem[rawStem.length - 2] &&
+            EN_SET.has(rawStem.slice(0, -1))
+          ) {
+            return true;
+          }
+        }
+      }
+
+      if (depth < 2) {
+        for (let p = 0; p < prefixes.length; p++) {
+          const pre = prefixes[p];
+          if (v.length > pre.length + 2 && v.startsWith(pre)) {
+            const rest = v.slice(pre.length);
+            if (isValidEnglishWord(rest, depth + 1)) return true;
+            if (rest.startsWith('-') && rest.length > 3 && isValidEnglishWord(rest.slice(1), depth + 1)) {
+              return true;
+            }
+          }
+        }
       }
     }
+
     return false;
   }
 
@@ -1074,14 +1380,20 @@
     if (/\d/.test(upper)) return true;
     if (isRomanNumeral(upper)) return true;
     if (WHITELIST_TERMS.has(upper)) return true;
+    if (PERSON_RELATION_MARKERS.has(upper) || PERSON_SINGLE_TITLES.has(upper)) return true;
     if (customDict && customDict.has(upper)) return true;
+
+    const officerTokens = getOfficerNameTokens();
+    if (officerTokens && officerTokens.has(upper)) return true;
+    if (MALAYSIAN_GIVEN_NAMES.has(upper)) return true;
+
     if (COMMON_TYPO_MAP[upper]) return false;
     if (isAcronymToken(rawWord, contextInfo)) return true;
 
     if (upper.includes('-')) {
       const parts = upper.split('-').filter(Boolean);
       if (parts.length > 1) {
-        if (parts[0] === 'E' || parts[0] === 'PRA' || parts[0] === 'PASCA' || parts[0] === 'SUB' || parts[0] === 'ANTI' || parts[0] === 'NON' || parts[0] === 'PRE' || parts[0] === 'POST' || parts[0] === 'CO') {
+        if (['E', 'PRA', 'PASCA', 'SUB', 'ANTI', 'NON', 'PRE', 'POST', 'CO', 'INTER', 'MULTI', 'RE', 'UN', 'MICRO'].includes(parts[0])) {
           return isKnownWord(parts.slice(1).join('-'), customDict, contextInfo);
         }
         return parts.every(p => isKnownWord(p, customDict, contextInfo));
@@ -1179,6 +1491,24 @@
     return results;
   }
 
+  function isNameCandidateToken(tokObj, officerTokens) {
+    if (!tokObj) return false;
+    const clean = tokObj.cleanAlpha;
+    if (!clean || clean.length < 2) return false;
+    if (/\d/.test(clean)) return false;
+    if (PERSON_STOP_WORDS.has(clean)) return false;
+    if (COMMON_TYPO_MAP[clean] && !officerTokens.has(clean) && !MALAYSIAN_GIVEN_NAMES.has(clean)) {
+      return false;
+    }
+    return /^[A-ZÀ-ÖØ-Þ]+(?:[-'][A-ZÀ-ÖØ-Þ]+)*$/.test(clean);
+  }
+
+  function hasHardDelimiterBetween(rawText, prevEnd, nextStart) {
+    if (nextStart <= prevEnd) return false;
+    const gap = rawText.slice(prevEnd, nextStart);
+    return /[,;:()[\]\n/]/.test(gap) || /\s-\s/.test(gap);
+  }
+
   function analyzeTitleSpelling(titleText, customDict, options = {}) {
     const raw = String(titleText || '');
     if (!raw.trim()) return [];
@@ -1192,26 +1522,125 @@
       isMostlyCapsLock: isMostlyCapsLock
     };
     const activeDict = customDict || getCustomDictionary();
+    const officerTokens = getOfficerNameTokens();
 
-    const tokenRegex = /[A-Za-zÀ-ÖØ-öø-ÿ0-9]+(?:[-./][A-Za-zÀ-ÖØ-öø-ÿ0-9]+)*/g;
-    const issues = [];
+    const tokenRegex = /[A-Za-zÀ-ÖØ-öø-ÿ0-9]+(?:[-./][A-Za-zÀ-ÖØ-öø-ÿ0-9]+)*\.?/g;
+    const tokens = [];
     let match;
 
     while ((match = tokenRegex.exec(raw)) !== null) {
-      const token = match[0];
+      let tokText = match[0];
+      let tokEnd = match.index + tokText.length;
+      const dotCount = (tokText.match(/\./g) || []).length;
+
+      if (dotCount === 1 && tokText.endsWith('.')) {
+        const baseNoDot = tokText.slice(0, -1);
+        const upperBase = baseNoDot.toUpperCase();
+        if (!PERSON_SINGLE_TITLES.has(upperBase) && !PERSON_RELATION_MARKERS.has(upperBase) && !WHITELIST_TERMS.has(upperBase)) {
+          tokText = baseNoDot;
+          tokEnd = match.index + baseNoDot.length;
+        }
+      }
+
+      const cleanAlpha = tokText.toUpperCase().replace(/^\.+|\.+$/g, '');
+      tokens.push({
+        raw: tokText,
+        upper: tokText.toUpperCase(),
+        cleanAlpha: cleanAlpha,
+        start: match.index,
+        end: tokEnd
+      });
+    }
+
+    const excludedPersonIndices = new Set();
+
+    for (let i = 0; i < tokens.length; i++) {
+      const curr = tokens[i];
+      const clean = curr.cleanAlpha;
+
+      if (PERSON_RELATION_MARKERS.has(clean)) {
+        excludedPersonIndices.add(i);
+
+        let backCount = 0;
+        for (let b = i - 1; b >= 0 && backCount < 4; b--) {
+          if (hasHardDelimiterBetween(raw, tokens[b].end, tokens[b + 1].start)) break;
+          if (PERSON_SINGLE_TITLES.has(tokens[b].cleanAlpha)) {
+            excludedPersonIndices.add(b);
+            break;
+          }
+          if (!isNameCandidateToken(tokens[b], officerTokens)) break;
+          excludedPersonIndices.add(b);
+          backCount++;
+        }
+
+        let fwdCount = 0;
+        for (let f = i + 1; f < tokens.length && fwdCount < 4; f++) {
+          if (hasHardDelimiterBetween(raw, tokens[f - 1].end, tokens[f].start)) break;
+          if (!isNameCandidateToken(tokens[f], officerTokens)) break;
+          excludedPersonIndices.add(f);
+          fwdCount++;
+        }
+        continue;
+      }
+
+      let titleEndIdx = -1;
+      if (i + 1 < tokens.length && !hasHardDelimiterBetween(raw, curr.end, tokens[i + 1].start)) {
+        const pairPhrase = `${clean} ${tokens[i + 1].cleanAlpha}`;
+        if (PERSON_MULTI_TITLES.has(pairPhrase)) {
+          excludedPersonIndices.add(i);
+          excludedPersonIndices.add(i + 1);
+          titleEndIdx = i + 1;
+        }
+      }
+
+      if (titleEndIdx === -1 && PERSON_SINGLE_TITLES.has(clean)) {
+        excludedPersonIndices.add(i);
+        titleEndIdx = i;
+      }
+
+      if (titleEndIdx !== -1) {
+        let allowedRemaining = 5;
+        for (let k = titleEndIdx + 1; k < tokens.length && allowedRemaining > 0; k++) {
+          if (hasHardDelimiterBetween(raw, tokens[k - 1].end, tokens[k].start)) break;
+          const nextTok = tokens[k];
+          const nextClean = nextTok.cleanAlpha;
+
+          if (PERSON_RELATION_MARKERS.has(nextClean)) {
+            excludedPersonIndices.add(k);
+            allowedRemaining = Math.max(allowedRemaining, 3);
+            continue;
+          }
+          if (PERSON_SINGLE_TITLES.has(nextClean)) {
+            excludedPersonIndices.add(k);
+            continue;
+          }
+          if (!isNameCandidateToken(nextTok, officerTokens)) break;
+          excludedPersonIndices.add(k);
+          allowedRemaining--;
+        }
+      }
+    }
+
+    const issues = [];
+
+    for (let i = 0; i < tokens.length; i++) {
+      if (excludedPersonIndices.has(i)) continue;
+      const item = tokens[i];
+      const token = item.raw;
+
       if (token.includes('/')) continue;
       if (token.includes('.')) {
         if (isAcronymToken(token, contextInfo) || /^[A-Za-z0-9.-]+$/.test(token)) continue;
       }
 
-      if (!isKnownWord(token, activeDict, contextInfo)) {
-        const upperToken = token.toUpperCase();
+      if (!isKnownWord(item.cleanAlpha || token, activeDict, contextInfo)) {
+        const upperToken = (item.cleanAlpha || token).toUpperCase();
         const suggestions = getSuggestionsForWord(upperToken);
         const lang = detectProbableLanguage(upperToken);
         issues.push({
           word: upperToken,
-          start: match.index,
-          end: match.index + token.length,
+          start: item.start,
+          end: item.end,
           lang: lang,
           suggestions: suggestions
         });
