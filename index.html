@@ -438,6 +438,10 @@
                         <button id="subTabBtnMemo" class="admin-sub-tab px-4 py-2 text-sm font-bold bg-indigo-100 text-indigo-700 rounded-lg min-h-[44px]">Urus Memo & Kalendar</button>
                         <button id="subTabBtnPegawai" class="admin-sub-tab px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-200 rounded-lg transition-colors min-h-[44px]">Urus Pegawai</button>
                         <button id="subTabBtnSistem" class="admin-sub-tab px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-200 rounded-lg transition-colors min-h-[44px]">Akses Sistem</button>
+                        <button id="subTabBtnEjaan" class="admin-sub-tab px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-200 rounded-lg transition-colors min-h-[44px] inline-flex items-center whitespace-nowrap">
+                            <span>Semak Ejaan Tajuk</span>
+                            <span id="badgeSpellcheckCount" class="hidden ml-2 px-2 py-0.5 text-[10px] font-extrabold rounded-full bg-red-100 text-red-700">0</span>
+                        </button>
                     </div>
 
                     <div id="adminSectionMemo" class="admin-section block bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
@@ -593,6 +597,8 @@
                             <div id="migrationStatusBox" class="hidden mt-4 p-4 rounded-xl border text-xs transition-all"></div>
                         </div>
                     </div>
+
+                    <div id="adminSectionEjaan" class="admin-section hidden bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden"></div>
                 </div>
 
                 <div id="tabTppd" class="hidden bg-slate-50 p-6 sm:p-10 min-h-[500px]">
@@ -976,10 +982,11 @@
     <script defer src="js/migration.js?v=3"></script>
     <script defer src="js/app-public.js?v=7"></script>
     <script defer src="js/app-analytics.js?v=4"></script>
-    <script defer src="js/admin-core.js?v=5"></script>
+    <script defer src="js/admin-core.js?v=6"></script>
     <script defer src="js/admin-delegation.js?v=3"></script>
     <script defer src="js/admin-crud.js?v=5"></script>
     <script defer src="js/admin-calendar.js?v=2"></script>
+    <script defer src="js/admin-spellcheck.js?v=1"></script>
 
 </body>
 </html>

@@ -134,6 +134,7 @@ function setupAdminEventListeners() {
   document.getElementById('subTabBtnMemo')?.addEventListener('click', () => switchAdminSection('memo'));
   document.getElementById('subTabBtnPegawai')?.addEventListener('click', () => switchAdminSection('pegawai'));
   document.getElementById('subTabBtnSistem')?.addEventListener('click', () => switchAdminSection('sistem'));
+  document.getElementById('subTabBtnEjaan')?.addEventListener('click', () => switchAdminSection('ejaan'));
 
   document.getElementById('btnTambahPegawai')?.addEventListener('click', () => {
     if (window.DB_CONNECTED !== true) return;
@@ -615,6 +616,9 @@ function loadAdminMemo() {
 
     filterAdminTable('memo', document.getElementById('adminSearchMemo')?.value || '');
     updateSortIcons('memo');
+    if (typeof window.refreshSpellcheckAdmin === 'function') {
+      window.refreshSpellcheckAdmin();
+    }
   });
 }
 
@@ -1163,6 +1167,9 @@ function switchAdminSection(section) {
     btn.classList.add('bg-indigo-100', 'text-indigo-700');
     btn.classList.remove('text-slate-600');
   }
+  if (section === 'ejaan' && typeof window.initSpellcheckAdmin === 'function') {
+    window.initSpellcheckAdmin();
+  }
 }
 
 window.handleSort = function(type, column) {
@@ -1264,6 +1271,9 @@ window.handleAdminRealtimeUpdate = function(tableName, payload) {
     }
 
     filterAdminTable('memo', document.getElementById('adminSearchMemo')?.value || '');
+    if (typeof window.refreshSpellcheckAdmin === 'function') {
+      window.refreshSpellcheckAdmin();
+    }
   } else if (tableName === 'memo_pegawai') {
     if (payload.eventType === 'INSERT' && payload.new) {
       if (!adminPegawaiData.some(p => p.id === payload.new.id)) {
