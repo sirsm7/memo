@@ -27,6 +27,16 @@
   let customDictChannelSeq = 0;
   let customDictReconnectTimer = null;
   let customDictReconnectAttempts = 0;
+  const customTypoMap = new Map();
+  let customTypoRows = [];
+  let customTypoLoaded = false;
+  let customTypoChannel = null;
+  let customTypoLoadPromise = null;
+  let isSubscribingCustomTypo = false;
+  let customTypoChannelSeq = 0;
+  let customTypoReconnectTimer = null;
+  let customTypoReconnectAttempts = 0;
+  const pendingTypoPairs = new Set();
   const MAX_DICT_RECONNECT_ATTEMPTS = 2;
   let activeSpellScanToken = 0;
   const titleAnalysisCache = new Map();
@@ -49,7 +59,7 @@
     customDictVersion += 1;
     titleAnalysisCache.clear();
     window.dispatchEvent(new CustomEvent('spellcheckDictionaryUpdated', {
-      detail: { count: customDictWords.size }
+      detail: { count: customDictWords.size, typoCount: customTypoMap.size }
     }));
   }
 
@@ -473,6 +483,316 @@
     const d = new Date(isoStr);
     if (Number.isNaN(d.getTime())) return '-';
     return d.toLocaleDateString('ms-MY', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+
+  function normalizeSpellPhrase(text) {
+    return String(text || '').replace(/\s+/g, ' ').trim().toUpperCase();
+  }
+
+  function getSortedCustomPhraseEntries() {
+    const entries = [];
+    customTypoMap.forEach((kataBetul, kataSalah) => {
+      if (kataSalah.includes(' ')) {
+        entries.push({ kata_salah: kataSalah, kata_betul: kataBetul });
+      }
+    });
+    entries.sort((a, b) => b.kata_salah.length - a.kata_salah.length || a.kata_salah.localeCompare(b.kata_salah));
+    return entries;
+  }
+
+  async function loadCustomCorrectionsFromSupabase(forceReload = false) {
+    if (customTypoLoadPromise && !forceReload) {
+      return customTypoLoadPromise;
+    }
+
+    customTypoLoadPromise = (async () => {
+      try {
+        const readyPromise = window.ENV_READY || window.appConfigReady;
+        if (readyPromise && typeof readyPromise.then === 'function') {
+          await readyPromise;
+        }
+        if (window.DB_CONNECTED !== true || !window._supabase) {
+          return customTypoMap;
+        }
+
+        const { data, error } = await window._supabase
+          .from('memo_kamus_pembetulan')
+          .select('id, kata_salah, kata_betul, ditambah_oleh, created_at')
+          .order('id', { ascending: true });
+
+        if (error) throw error;
+
+        customTypoMap.clear();
+        customTypoRows = [];
+        if (Array.isArray(data)) {
+          data.forEach(row => {
+            const rawSalah = String(row && row.kata_salah ? row.kata_salah : '');
+            const rawBetul = String(row && row.kata_betul ? row.kata_betul : '');
+            const cleanSalah = normalizeSpellPhrase(rawSalah);
+            const cleanBetul = normalizeSpellPhrase(rawBetul);
+            if (cleanSalah && cleanBetul) {
+              if (!customTypoMap.has(cleanSalah)) {
+                customTypoMap.set(cleanSalah, cleanBetul);
+              }
+              customTypoRows.push({
+                id: row.id,
+                rawKataSalah: rawSalah,
+                rawKataBetul: rawBetul,
+                kata_salah: cleanSalah,
+                kata_betul: cleanBetul,
+                ditambah_oleh: String(row && row.ditambah_oleh ? row.ditambah_oleh : 'SISTEM').trim(),
+                created_at: row && row.created_at ? row.created_at : null
+              });
+            }
+          });
+        }
+        customTypoLoaded = true;
+        notifyDictionaryUpdated();
+        window.dispatchEvent(new CustomEvent('customDictionaryRowsChanged'));
+
+        if (isSystemAdminActive() || isSpellcheckSectionVisible()) {
+          window.refreshSpellcheckAdmin(true);
+        }
+        return customTypoMap;
+      } catch (err) {
+        return customTypoMap;
+      } finally {
+        customTypoLoadPromise = null;
+      }
+    })();
+
+    return customTypoLoadPromise;
+  }
+
+  async function cleanupCustomCorrectionsRealtime(resetBackoff = true) {
+    if (resetBackoff) {
+      if (customTypoReconnectTimer) {
+        clearTimeout(customTypoReconnectTimer);
+        customTypoReconnectTimer = null;
+      }
+      customTypoReconnectAttempts = 0;
+    }
+    const client = window._supabase;
+    const channelToRemove = customTypoChannel;
+    customTypoChannel = null;
+    if (channelToRemove && client && typeof client.removeChannel === 'function') {
+      try {
+        await client.removeChannel(channelToRemove);
+      } catch (err) {}
+    }
+  }
+
+  function scheduleCustomTypoReconnect() {
+    if (window.DB_CONNECTED !== true || !getActiveStaffSession() || document.visibilityState === 'hidden') {
+      return;
+    }
+    if (customTypoReconnectAttempts >= MAX_DICT_RECONNECT_ATTEMPTS || customTypoReconnectTimer) {
+      return;
+    }
+    customTypoReconnectAttempts += 1;
+    const delayMs = 4000 * customTypoReconnectAttempts;
+    customTypoReconnectTimer = setTimeout(() => {
+      customTypoReconnectTimer = null;
+      if (window.DB_CONNECTED === true && getActiveStaffSession()) {
+        subscribeCustomCorrectionsRealtime(true);
+      }
+    }, delayMs);
+  }
+
+  async function subscribeCustomCorrectionsRealtime(forceResubscribe = false) {
+    if (isSubscribingCustomTypo) {
+      return customTypoChannel;
+    }
+
+    isSubscribingCustomTypo = true;
+    try {
+      const readyPromise = window.ENV_READY || window.appConfigReady;
+      if (readyPromise && typeof readyPromise.then === 'function') {
+        await readyPromise;
+      }
+      const client = window._supabase;
+      if (window.DB_CONNECTED !== true || !getActiveStaffSession() || !client || typeof client.channel !== 'function') {
+        await cleanupCustomCorrectionsRealtime(true);
+        return null;
+      }
+
+      if (customTypoChannel) {
+        const currentState = customTypoChannel.state;
+        if (!forceResubscribe && (currentState === 'joined' || currentState === 'joining')) {
+          return customTypoChannel;
+        }
+        await cleanupCustomCorrectionsRealtime(false);
+      }
+
+      if (window.DB_CONNECTED !== true || !getActiveStaffSession()) {
+        return null;
+      }
+
+      customTypoChannelSeq += 1;
+      const channelName = `memo-kamus-pembetulan-realtime-${customTypoChannelSeq}`;
+
+      const channel = client
+        .channel(channelName)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: getActiveSchemaName(),
+            table: 'memo_kamus_pembetulan'
+          },
+          () => {
+            loadCustomCorrectionsFromSupabase(true);
+          }
+        );
+
+      customTypoChannel = channel;
+
+      channel.subscribe((status) => {
+        if (customTypoChannel !== channel) {
+          if (status === 'SUBSCRIBED' && client && typeof client.removeChannel === 'function') {
+            client.removeChannel(channel).catch(() => {});
+          }
+          return;
+        }
+
+        if (status === 'SUBSCRIBED') {
+          customTypoReconnectAttempts = 0;
+          if (customTypoReconnectTimer) {
+            clearTimeout(customTypoReconnectTimer);
+            customTypoReconnectTimer = null;
+          }
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          cleanupCustomCorrectionsRealtime(false);
+          scheduleCustomTypoReconnect();
+        } else if (status === 'CLOSED') {
+          cleanupCustomCorrectionsRealtime(false);
+        }
+      });
+
+      return channel;
+    } catch (err) {
+      return null;
+    } finally {
+      isSubscribingCustomTypo = false;
+    }
+  }
+
+  async function persistCustomCorrectionToSupabase(rawWrong, rawRight) {
+    const cleanSalah = normalizeSpellPhrase(rawWrong);
+    const cleanBetul = normalizeSpellPhrase(rawRight);
+    if (cleanSalah.length < 2 || cleanBetul.length < 2 || cleanSalah === cleanBetul) {
+      return { inserted: false, alreadyExisted: false };
+    }
+    if (customTypoMap.has(cleanSalah)) {
+      return { inserted: false, alreadyExisted: true };
+    }
+
+    const readyPromise = window.ENV_READY || window.appConfigReady;
+    if (readyPromise && typeof readyPromise.then === 'function') {
+      await readyPromise;
+    }
+    const client = window._supabase;
+    if (window.DB_CONNECTED !== true || !client || typeof client.rpc !== 'function') {
+      throw new Error('Sambungan pangkalan data belum sedia.');
+    }
+    const creds = getAdminSessionCredentials();
+    const { error } = await client.rpc('add_kamus_pembetulan', {
+      p_kata_salah: cleanSalah,
+      p_kata_betul: cleanBetul,
+      p_email: creds.email,
+      p_role: creds.role
+    });
+    if (error) {
+      const errCode = String(error.code || '');
+      const errMsg = String(error.message || '').toLowerCase();
+      if (errCode === '23505' || errMsg.includes('duplicate') || errMsg.includes('unique')) {
+        customTypoMap.set(cleanSalah, cleanBetul);
+        return { inserted: false, alreadyExisted: true };
+      }
+      throw error;
+    }
+    customTypoMap.set(cleanSalah, cleanBetul);
+    return { inserted: true, alreadyExisted: false };
+  }
+
+  async function removeCustomCorrectionRowByIdFromSupabase(rowId) {
+    const readyPromise = window.ENV_READY || window.appConfigReady;
+    if (readyPromise && typeof readyPromise.then === 'function') {
+      await readyPromise;
+    }
+    const client = window._supabase;
+    if (window.DB_CONNECTED !== true || !client || typeof client.rpc !== 'function') {
+      throw new Error('Sambungan pangkalan data belum sedia.');
+    }
+    const creds = getAdminSessionCredentials();
+    const numericId = Number(rowId);
+    const { error } = await client.rpc('delete_kamus_pembetulan_by_id', {
+      p_id: numericId,
+      p_email: creds.email,
+      p_role: creds.role
+    });
+    if (error) throw error;
+  }
+
+  async function cleanupDuplicateCustomCorrectionsFromSupabase(duplicateEntries) {
+    if (!Array.isArray(duplicateEntries) || duplicateEntries.length === 0) {
+      return 0;
+    }
+    const readyPromise = window.ENV_READY || window.appConfigReady;
+    if (readyPromise && typeof readyPromise.then === 'function') {
+      await readyPromise;
+    }
+    const client = window._supabase;
+    if (window.DB_CONNECTED !== true || !client || typeof client.rpc !== 'function') {
+      throw new Error('Sambungan pangkalan data belum sedia.');
+    }
+    const creds = getAdminSessionCredentials();
+    const targetIds = duplicateEntries
+      .map(item => Number(item.id))
+      .filter(idVal => Number.isFinite(idVal) && idVal > 0);
+
+    const { data, error } = await client.rpc('cleanup_kamus_pembetulan_duplicates', {
+      p_ids: targetIds.length > 0 ? targetIds : null,
+      p_email: creds.email,
+      p_role: creds.role
+    });
+    if (error) throw error;
+    return typeof data === 'number' ? data : targetIds.length;
+  }
+
+  function analyzeCustomCorrectionEntries() {
+    const seenSalah = new Set();
+    return customTypoRows.map(row => {
+      const normalizedSalah = row.kata_salah;
+      const isRepeatedInTable = seenSalah.has(normalizedSalah);
+      if (!isRepeatedInTable) {
+        seenSalah.add(normalizedSalah);
+      }
+      const isSameWord = normalizedSalah === row.kata_betul;
+      const isAlreadyValidWord = !isRepeatedInTable && !normalizedSalah.includes(' ') && (customDictWords.has(normalizedSalah) || isBuiltInDictionaryWord(normalizedSalah));
+      const isDuplicate = isRepeatedInTable || isSameWord || isAlreadyValidWord;
+      let duplicateLabel = 'UNIK';
+      if (isRepeatedInTable) {
+        duplicateLabel = 'DUPLICATE (BERGANDA)';
+      } else if (isSameWord) {
+        duplicateLabel = 'DUPLICATE (KATA SAMA)';
+      } else if (isAlreadyValidWord) {
+        duplicateLabel = 'DUPLICATE (KAMUS SAH)';
+      }
+      return {
+        id: row.id,
+        rawKataSalah: row.rawKataSalah,
+        rawKataBetul: row.rawKataBetul,
+        kata_salah: normalizedSalah,
+        kata_betul: row.kata_betul,
+        ditambah_oleh: row.ditambah_oleh,
+        created_at: row.created_at,
+        isRepeatedInTable: isRepeatedInTable,
+        isAlreadyValidWord: isAlreadyValidWord,
+        isDuplicate: isDuplicate,
+        duplicateLabel: duplicateLabel
+      };
+    });
   }
 
   const BM_ROOT_WORDS = [
@@ -1641,7 +1961,7 @@
     if (!token) return false;
     const upper = token.toUpperCase();
 
-    if (COMMON_TYPO_MAP[upper]) return false;
+    if (COMMON_TYPO_MAP[upper] || customTypoMap.has(upper)) return false;
 
     if (/^(?:[A-Za-z]\.){2,}[A-Za-z]?$/.test(token)) {
       return true;
@@ -1688,7 +2008,7 @@
     if (officerTokens && officerTokens.has(upper)) return true;
     if (MALAYSIAN_GIVEN_NAMES.has(upper)) return true;
 
-    if (COMMON_TYPO_MAP[upper]) return false;
+    if (COMMON_TYPO_MAP[upper] || customTypoMap.has(upper)) return false;
     if (isAcronymToken(rawWord, contextInfo)) return true;
 
     if (upper.includes('-')) {
@@ -1734,8 +2054,9 @@
   }
 
   function detectProbableLanguage(word) {
-    if (COMMON_TYPO_MAP[word]) {
-      const target = COMMON_TYPO_MAP[word];
+    const mappedTarget = customTypoMap.get(word) || COMMON_TYPO_MAP[word];
+    if (mappedTarget) {
+      const target = mappedTarget;
       if (BM_SET.has(target) && !EN_SET.has(target)) return 'BM';
       if (EN_SET.has(target) && !BM_SET.has(target)) return 'EN';
     }
@@ -1752,6 +2073,12 @@
     const upper = word.toUpperCase();
     const results = [];
     const seen = new Set();
+
+    if (customTypoMap.has(upper)) {
+      const learnedMapped = customTypoMap.get(upper);
+      results.push({ word: learnedMapped, distance: 1, confidence: 'HIGH' });
+      seen.add(learnedMapped);
+    }
 
     if (COMMON_TYPO_MAP[upper]) {
       const mapped = COMMON_TYPO_MAP[upper];
@@ -1936,11 +2263,40 @@
     }
 
     const issues = [];
+    const phraseEntries = getSortedCustomPhraseEntries();
+
+    for (let p = 0; p < phraseEntries.length; p++) {
+      const entry = phraseEntries[p];
+      const escapedParts = entry.kata_salah
+        .split(' ')
+        .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      const phrasePattern = new RegExp(`(^|[^A-Za-zÀ-ÖØ-öø-ÿ0-9])(${escapedParts.join('\\s+')})(?=$|[^A-Za-zÀ-ÖØ-öø-ÿ0-9])`, 'gi');
+      let pMatch;
+      while ((pMatch = phrasePattern.exec(raw)) !== null) {
+        const prefixLen = pMatch[1] ? pMatch[1].length : 0;
+        const matchStart = pMatch.index + prefixLen;
+        const matchEnd = matchStart + pMatch[2].length;
+        const overlapsExisting = issues.some(existing => !(matchEnd <= existing.start || matchStart >= existing.end));
+        if (!overlapsExisting) {
+          issues.push({
+            word: entry.kata_salah,
+            start: matchStart,
+            end: matchEnd,
+            lang: detectProbableLanguage(entry.kata_betul),
+            suggestions: [{ word: entry.kata_betul, distance: 1, confidence: 'HIGH' }],
+            isPhrase: true
+          });
+        }
+      }
+    }
 
     for (let i = 0; i < tokens.length; i++) {
       if (excludedPersonIndices.has(i)) continue;
       const item = tokens[i];
       const token = item.raw;
+
+      const coveredByPhrase = issues.some(existing => item.start >= existing.start && item.end <= existing.end);
+      if (coveredByPhrase) continue;
 
       if (token.includes('/')) continue;
       if (token.includes('.')) {
@@ -1960,6 +2316,8 @@
         });
       }
     }
+
+    issues.sort((a, b) => a.start - b.start);
 
     if (useMemoCache) {
       if (titleAnalysisCache.size >= MAX_TITLE_CACHE_SIZE) {
@@ -2617,11 +2975,39 @@
 
     if (!currentText) return;
 
+    const wrongSegment = normalizeSpellPhrase(currentText.slice(startIdx, endIdx));
+    const cleanReplacement = normalizeSpellPhrase(replacementWord);
+
     const updatedText = (
       currentText.slice(0, startIdx) +
-      String(replacementWord || '').toUpperCase() +
+      cleanReplacement +
       currentText.slice(endIdx)
     ).replace(/\s+/g, ' ').trim().toUpperCase();
+
+    if (wrongSegment.length >= 2 && cleanReplacement.length >= 2 && wrongSegment !== cleanReplacement && !customTypoMap.has(wrongSegment) && !pendingTypoPairs.has(wrongSegment)) {
+      pendingTypoPairs.add(wrongSegment);
+      persistCustomCorrectionToSupabase(wrongSegment, cleanReplacement)
+        .then(res => {
+          if (res && res.inserted) {
+            notifyDictionaryUpdated();
+            const customDict = getCustomDictionary();
+            spellcheckIssuesCache.forEach(cached => {
+              if (cached.memo.id !== memoId) {
+                cached.issues = analyzeTitleSpelling(cached.currentTitle, customDict);
+                cached.hasHighConfidence = cached.issues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
+              }
+            });
+            updateSummaryStats();
+            if (isSpellcheckSectionVisible()) {
+              applySpellcheckFilterAndRender(true);
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          pendingTypoPairs.delete(wrongSegment);
+        });
+    }
 
     activeInlineDictKey = null;
     inlineDictDraftValues.clear();
@@ -2884,6 +3270,11 @@
           showSpellcheckInfoToast(`"${cleanCorrected}" sudah wujud dalam kamus.`);
         }
       } else {
+        let typoSaveRes = { inserted: false, alreadyExisted: false };
+        try {
+          typoSaveRes = await persistCustomCorrectionToSupabase(issue.word, cleanCorrected);
+        } catch (typoErr) {}
+
         uniqueTokens.forEach(w => applyDictionaryWordAddedLocally(w));
 
         const updatedTitle = (
@@ -2892,9 +3283,13 @@
           item.currentTitle.slice(issue.end)
         ).replace(/\s+/g, ' ').trim().toUpperCase();
 
-        const successMsg = newlyInsertedCount > 0
-          ? `"${cleanCorrected}" disimpan ke Kamus & tajuk #${memoId} dikemaskini.`
+        const successMsg = (newlyInsertedCount > 0 || (typoSaveRes && typoSaveRes.inserted))
+          ? `"${issue.word}" -> "${cleanCorrected}" direkod ke Kamus & tajuk #${memoId} dikemaskini.`
           : `"${cleanCorrected}" sudah wujud dalam kamus. Tajuk #${memoId} dikemaskini.`;
+
+        if (typoSaveRes && typoSaveRes.inserted) {
+          notifyDictionaryUpdated();
+        }
 
         await persistCorrectedMemoTitle(
           memoId,
@@ -2918,20 +3313,160 @@
   };
 
   async function openCustomDictionaryModal() {
-    await loadCustomDictionaryFromSupabase(true);
+    await Promise.all([
+      loadCustomDictionaryFromSupabase(true),
+      loadCustomCorrectionsFromSupabase(true)
+    ]);
 
     if (typeof window.Swal === 'undefined') return;
 
+    let activeModalTab = 'TYPO';
     let filterMode = 'ALL';
+    let typoFilterMode = 'ALL';
     let isBulkCleaning = false;
+    let isTypoBulkCleaning = false;
 
     const container = document.createElement('div');
     container.className = 'text-left space-y-3';
 
+    const tabBar = document.createElement('div');
+    tabBar.className = 'flex items-center gap-2 border-b border-slate-200 pb-2';
+
+    const btnTabTypo = document.createElement('button');
+    btnTabTypo.type = 'button';
+    btnTabTypo.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-colors';
+
+    const btnTabValid = document.createElement('button');
+    btnTabValid.type = 'button';
+    btnTabValid.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-colors';
+
+    tabBar.appendChild(btnTabTypo);
+    tabBar.appendChild(btnTabValid);
+    container.appendChild(tabBar);
+
+    const typoSection = document.createElement('div');
+    typoSection.className = 'space-y-3';
+
+    const typoDesc = document.createElement('p');
+    typoDesc.className = 'text-xs text-slate-600';
+    typoDesc.textContent = 'Simpan pasangan perkataan atau frasa asal yang salah berserta pembetulan rasmi supaya sistem mencadangkannya secara automatik pada rekod lain. Rekod mestilah unik dan duplicate boleh dibuang:';
+    typoSection.appendChild(typoDesc);
+
+    const typoFormGrid = document.createElement('div');
+    typoFormGrid.className = 'grid grid-cols-1 sm:grid-cols-12 gap-2 items-center';
+
+    const typoWrongWrap = document.createElement('div');
+    typoWrongWrap.className = 'relative sm:col-span-5';
+    const typoWrongInput = document.createElement('input');
+    typoWrongInput.type = 'text';
+    typoWrongInput.placeholder = 'Kata / Frasa Silap (Asal)...';
+    typoWrongInput.className = 'w-full px-3 py-2 border border-red-300 rounded-lg text-xs font-bold uppercase focus:outline-none focus:ring-2 focus:ring-red-400 bg-red-50/30';
+    typoWrongWrap.appendChild(typoWrongInput);
+
+    const typoRightWrap = document.createElement('div');
+    typoRightWrap.className = 'relative sm:col-span-5';
+    const typoRightInput = document.createElement('input');
+    typoRightInput.type = 'text';
+    typoRightInput.placeholder = 'Pembetulan Betul...';
+    typoRightInput.className = 'w-full px-3 py-2 border border-emerald-300 rounded-lg text-xs font-bold uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-emerald-50/30';
+    typoRightWrap.appendChild(typoRightInput);
+
+    const typoAddBtn = document.createElement('button');
+    typoAddBtn.type = 'button';
+    typoAddBtn.className = 'sm:col-span-2 w-full px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed';
+    typoAddBtn.textContent = 'Rekod';
+
+    typoFormGrid.appendChild(typoWrongWrap);
+    typoFormGrid.appendChild(typoRightWrap);
+    typoFormGrid.appendChild(typoAddBtn);
+    typoSection.appendChild(typoFormGrid);
+
+    const typoNotice = document.createElement('div');
+    typoNotice.className = 'hidden text-[11px] font-bold px-3 py-2 rounded-lg border';
+    typoSection.appendChild(typoNotice);
+
+    const setTypoNotice = (text, tone = 'info') => {
+      if (!text) {
+        typoNotice.classList.add('hidden');
+        typoNotice.textContent = '';
+        return;
+      }
+      typoNotice.textContent = text;
+      if (tone === 'success') {
+        typoNotice.className = 'text-[11px] font-bold px-3 py-2 rounded-lg border bg-emerald-50 border-emerald-200 text-emerald-700';
+      } else if (tone === 'danger') {
+        typoNotice.className = 'text-[11px] font-bold px-3 py-2 rounded-lg border bg-red-50 border-red-200 text-red-700';
+      } else if (tone === 'warning') {
+        typoNotice.className = 'text-[11px] font-bold px-3 py-2 rounded-lg border bg-amber-50 border-amber-200 text-amber-800';
+      } else {
+        typoNotice.className = 'text-[11px] font-bold px-3 py-2 rounded-lg border bg-indigo-50 border-indigo-200 text-indigo-700';
+      }
+    };
+
+    const typoToolbar = document.createElement('div');
+    typoToolbar.className = 'flex flex-wrap items-center justify-between gap-2 bg-slate-100 px-3 py-2 rounded-xl border border-slate-200';
+
+    const typoFilterGroup = document.createElement('div');
+    typoFilterGroup.className = 'flex items-center gap-1.5';
+
+    const btnTypoFilterAll = document.createElement('button');
+    btnTypoFilterAll.type = 'button';
+    btnTypoFilterAll.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors';
+
+    const btnTypoFilterDup = document.createElement('button');
+    btnTypoFilterDup.type = 'button';
+    btnTypoFilterDup.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors';
+
+    typoFilterGroup.appendChild(btnTypoFilterAll);
+    typoFilterGroup.appendChild(btnTypoFilterDup);
+
+    const btnPurgeTypoDuplicates = document.createElement('button');
+    btnPurgeTypoDuplicates.type = 'button';
+    btnPurgeTypoDuplicates.className = 'px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold shadow-sm transition-colors flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed';
+
+    typoToolbar.appendChild(typoFilterGroup);
+    typoToolbar.appendChild(btnPurgeTypoDuplicates);
+    typoSection.appendChild(typoToolbar);
+
+    const typoTableWrap = document.createElement('div');
+    typoTableWrap.className = 'max-h-72 overflow-y-auto overflow-x-auto rounded-xl border border-slate-200 bg-white';
+
+    const typoTable = document.createElement('table');
+    typoTable.className = 'w-full text-left border-collapse min-w-[600px]';
+
+    const typoThead = document.createElement('thead');
+    typoThead.className = 'sticky top-0 bg-slate-100 z-10 text-slate-600 text-[10px] uppercase tracking-wider font-bold border-b border-slate-200';
+    const typoHeadRow = document.createElement('tr');
+    [
+      { text: 'ID', cls: 'p-2.5 w-12' },
+      { text: 'Kata / Frasa Silap', cls: 'p-2.5' },
+      { text: 'Pembetulan Betul', cls: 'p-2.5' },
+      { text: 'Status', cls: 'p-2.5 w-40' },
+      { text: 'Direkod Oleh', cls: 'p-2.5 w-32' },
+      { text: 'Tindakan', cls: 'p-2.5 text-center w-20' }
+    ].forEach(col => {
+      const th = document.createElement('th');
+      th.className = col.cls;
+      th.textContent = col.text;
+      typoHeadRow.appendChild(th);
+    });
+    typoThead.appendChild(typoHeadRow);
+    typoTable.appendChild(typoThead);
+
+    const typoTbody = document.createElement('tbody');
+    typoTbody.className = 'text-xs divide-y divide-slate-100';
+    typoTable.appendChild(typoTbody);
+    typoTableWrap.appendChild(typoTable);
+    typoSection.appendChild(typoTableWrap);
+    container.appendChild(typoSection);
+
+    const validSection = document.createElement('div');
+    validSection.className = 'hidden space-y-3';
+
     const desc = document.createElement('p');
     desc.className = 'text-xs text-slate-600';
     desc.textContent = 'Taip istilah di bawah untuk menyemak hasil carian / duplicate secara langsung sebelum menambah, atau urus dan buang rekod duplicate terus daripada jadual:';
-    container.appendChild(desc);
+    validSection.appendChild(desc);
 
     const addRow = document.createElement('div');
     addRow.className = 'flex items-center gap-2';
@@ -2963,11 +3498,11 @@
 
     addRow.appendChild(inputWrap);
     addRow.appendChild(addBtn);
-    container.appendChild(addRow);
+    validSection.appendChild(addRow);
 
     const modalNotice = document.createElement('div');
     modalNotice.className = 'hidden text-[11px] font-bold px-3 py-2 rounded-lg border';
-    container.appendChild(modalNotice);
+    validSection.appendChild(modalNotice);
 
     const setModalNotice = (text, tone = 'info') => {
       if (!text) {
@@ -3010,7 +3545,7 @@
 
     toolbar.appendChild(filterGroup);
     toolbar.appendChild(btnPurgeDuplicates);
-    container.appendChild(toolbar);
+    validSection.appendChild(toolbar);
 
     const tableWrap = document.createElement('div');
     tableWrap.className = 'max-h-72 overflow-y-auto overflow-x-auto rounded-xl border border-slate-200 bg-white';
@@ -3040,7 +3575,8 @@
     tbody.className = 'text-xs divide-y divide-slate-100';
     table.appendChild(tbody);
     tableWrap.appendChild(table);
-    container.appendChild(tableWrap);
+    validSection.appendChild(tableWrap);
+    container.appendChild(validSection);
 
     const buildHighlightedMatchText = (wordText, queryText) => {
       const span = document.createElement('span');
@@ -3237,6 +3773,254 @@
       tbody.appendChild(fragment);
     };
 
+    const renderTypoCorrectionsTable = () => {
+      const queryWrong = normalizeSpellPhrase(typoWrongInput.value);
+      const queryRight = normalizeSpellPhrase(typoRightInput.value);
+      const analyzedList = analyzeCustomCorrectionEntries();
+      const duplicateEntries = analyzedList.filter(item => item.isDuplicate);
+
+      btnTabTypo.textContent = `Rekod Kata Silap (${analyzedList.length})`;
+      btnTabValid.textContent = `Perkataan Sah (${customDictRows.length})`;
+
+      btnTypoFilterAll.textContent = `Semua (${analyzedList.length})`;
+      btnTypoFilterAll.className = typoFilterMode === 'ALL'
+        ? 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-600 text-white shadow-sm'
+        : 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white text-slate-600 border border-slate-300 hover:bg-slate-50';
+
+      btnTypoFilterDup.textContent = `Duplicate (${duplicateEntries.length})`;
+      btnTypoFilterDup.className = typoFilterMode === 'DUP'
+        ? 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-red-600 text-white shadow-sm'
+        : 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white text-slate-700 border border-slate-300 hover:bg-slate-50';
+
+      btnPurgeTypoDuplicates.disabled = isTypoBulkCleaning || duplicateEntries.length === 0;
+      btnPurgeTypoDuplicates.textContent = isTypoBulkCleaning
+        ? 'Membuang Duplicate...'
+        : `Buang Duplicate (${duplicateEntries.length})`;
+
+      if (!queryWrong && !queryRight) {
+        typoAddBtn.disabled = true;
+        setTypoNotice('');
+      } else {
+        const exactSalahMatches = queryWrong ? analyzedList.filter(item => item.kata_salah === queryWrong) : [];
+        if (exactSalahMatches.length > 0) {
+          typoAddBtn.disabled = true;
+          const idsText = exactSalahMatches.map(m => `#${m.id}`).join(', ');
+          setTypoNotice(
+            `DUPLICATE DITEMUI: Kata/frasa silap "${queryWrong}" sudah wujud (${exactSalahMatches.length} rekod: ${idsText}).`,
+            'danger'
+          );
+        } else if (queryWrong && queryRight && queryWrong === queryRight) {
+          typoAddBtn.disabled = true;
+          setTypoNotice('Kata/frasa silap dan pembetulan betul tidak boleh sama.', 'warning');
+        } else if (queryWrong.length >= 2 && queryRight.length >= 2) {
+          typoAddBtn.disabled = false;
+          setTypoNotice(`Rekod unik sedia disimpan: "${queryWrong}" -> "${queryRight}".`, 'success');
+        } else {
+          typoAddBtn.disabled = true;
+          setTypoNotice('Masukkan sekurang-kurangnya 2 aksara untuk kata/frasa silap dan pembetulan betul.', 'info');
+        }
+      }
+
+      let rowsToDisplay = analyzedList;
+      if (typoFilterMode === 'DUP') {
+        rowsToDisplay = rowsToDisplay.filter(item => item.isDuplicate);
+      }
+      if (queryWrong || queryRight) {
+        rowsToDisplay = rowsToDisplay.filter(item =>
+          (queryWrong && (item.kata_salah.includes(queryWrong) || item.kata_betul.includes(queryWrong))) ||
+          (queryRight && (item.kata_betul.includes(queryRight) || item.kata_salah.includes(queryRight)))
+        );
+      }
+
+      typoTbody.textContent = '';
+      if (rowsToDisplay.length === 0) {
+        const emptyTr = document.createElement('tr');
+        const emptyTd = document.createElement('td');
+        emptyTd.colSpan = 6;
+        emptyTd.className = 'p-6 text-center text-xs italic text-slate-400';
+        emptyTd.textContent = typoFilterMode === 'DUP'
+          ? 'Tiada rekod duplicate dalam senarai kata silap.'
+          : 'Tiada rekod kata atau frasa silap disimpan lagi.';
+        emptyTr.appendChild(emptyTd);
+        typoTbody.appendChild(emptyTr);
+        return;
+      }
+
+      const fragment = document.createDocumentFragment();
+      rowsToDisplay.forEach(entry => {
+        const tr = document.createElement('tr');
+        tr.className = entry.isDuplicate
+          ? 'bg-red-50/50 hover:bg-red-50 transition-colors'
+          : 'hover:bg-slate-50 transition-colors';
+
+        const tdId = document.createElement('td');
+        tdId.className = 'p-2.5 font-mono text-[11px] text-slate-400';
+        tdId.textContent = `#${entry.id}`;
+        tr.appendChild(tdId);
+
+        const tdSalah = document.createElement('td');
+        tdSalah.className = 'p-2.5 font-extrabold text-red-700';
+        tdSalah.appendChild(buildHighlightedMatchText(entry.kata_salah, queryWrong));
+        tr.appendChild(tdSalah);
+
+        const tdBetul = document.createElement('td');
+        tdBetul.className = 'p-2.5 font-extrabold text-emerald-700';
+        tdBetul.appendChild(buildHighlightedMatchText(entry.kata_betul, queryRight));
+        tr.appendChild(tdBetul);
+
+        const tdStatus = document.createElement('td');
+        tdStatus.className = 'p-2.5';
+        const badge = document.createElement('span');
+        if (entry.isRepeatedInTable) {
+          badge.className = 'inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-red-100 text-red-700 border border-red-200';
+        } else if (entry.isDuplicate) {
+          badge.className = 'inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-200';
+        } else {
+          badge.className = 'inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200';
+        }
+        badge.textContent = entry.duplicateLabel;
+        tdStatus.appendChild(badge);
+        tr.appendChild(tdStatus);
+
+        const tdMeta = document.createElement('td');
+        tdMeta.className = 'p-2.5 text-[10px] text-slate-500';
+        const byDiv = document.createElement('div');
+        byDiv.className = 'font-semibold text-slate-600 truncate max-w-[120px]';
+        byDiv.title = entry.ditambah_oleh;
+        byDiv.textContent = entry.ditambah_oleh;
+        const dateDiv = document.createElement('div');
+        dateDiv.textContent = formatDictDateTime(entry.created_at);
+        tdMeta.appendChild(byDiv);
+        tdMeta.appendChild(dateDiv);
+        tr.appendChild(tdMeta);
+
+        const tdAction = document.createElement('td');
+        tdAction.className = 'p-2.5 text-center';
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = entry.isDuplicate
+          ? 'px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold shadow-sm transition-colors'
+          : 'px-2.5 py-1 rounded-md bg-slate-100 hover:bg-red-100 text-slate-600 hover:text-red-700 text-[10px] font-bold transition-colors';
+        delBtn.textContent = entry.isDuplicate ? 'Buang' : 'Padam';
+        delBtn.addEventListener('click', async () => {
+          delBtn.disabled = true;
+          delBtn.textContent = '...';
+          try {
+            await removeCustomCorrectionRowByIdFromSupabase(entry.id);
+            await loadCustomCorrectionsFromSupabase(true);
+            renderTypoCorrectionsTable();
+            if (isSystemAdminActive() || isSpellcheckSectionVisible()) {
+              window.refreshSpellcheckAdmin(true, true);
+            }
+          } catch (err) {
+            delBtn.disabled = false;
+            delBtn.textContent = entry.isDuplicate ? 'Buang' : 'Padam';
+            if (typeof window.showMessage === 'function') {
+              window.showMessage('Gagal memadam rekod kata silap: ' + (err.message || 'Ralat pangkalan data.'), 'error');
+            }
+          }
+        });
+        tdAction.appendChild(delBtn);
+        tr.appendChild(tdAction);
+
+        fragment.appendChild(tr);
+      });
+      typoTbody.appendChild(fragment);
+    };
+
+    const switchModalTab = (targetTab) => {
+      activeModalTab = targetTab;
+      if (activeModalTab === 'TYPO') {
+        btnTabTypo.className = 'px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white shadow-sm';
+        btnTabValid.className = 'px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200';
+        typoSection.classList.remove('hidden');
+        validSection.classList.add('hidden');
+        renderTypoCorrectionsTable();
+      } else {
+        btnTabValid.className = 'px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white shadow-sm';
+        btnTabTypo.className = 'px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200';
+        validSection.classList.remove('hidden');
+        typoSection.classList.add('hidden');
+        renderDictionaryTable();
+      }
+    };
+
+    btnTabTypo.addEventListener('click', () => switchModalTab('TYPO'));
+    btnTabValid.addEventListener('click', () => switchModalTab('VALID'));
+
+    btnTypoFilterAll.addEventListener('click', () => {
+      typoFilterMode = 'ALL';
+      renderTypoCorrectionsTable();
+    });
+
+    btnTypoFilterDup.addEventListener('click', () => {
+      typoFilterMode = 'DUP';
+      renderTypoCorrectionsTable();
+    });
+
+    btnPurgeTypoDuplicates.addEventListener('click', async () => {
+      const duplicateEntries = analyzeCustomCorrectionEntries().filter(item => item.isDuplicate);
+      if (duplicateEntries.length === 0 || isTypoBulkCleaning) return;
+      isTypoBulkCleaning = true;
+      renderTypoCorrectionsTable();
+      try {
+        const removedCount = await cleanupDuplicateCustomCorrectionsFromSupabase(duplicateEntries);
+        await loadCustomCorrectionsFromSupabase(true);
+        typoFilterMode = 'ALL';
+        setTypoNotice(`Berjaya membuang ${removedCount} rekod duplicate daripada senarai kata silap.`, 'success');
+        if (isSystemAdminActive() || isSpellcheckSectionVisible()) {
+          window.refreshSpellcheckAdmin(true, true);
+        }
+      } catch (err) {
+        setTypoNotice('Gagal membuang rekod duplicate: ' + (err.message || 'Ralat pangkalan data.'), 'danger');
+      } finally {
+        isTypoBulkCleaning = false;
+        renderTypoCorrectionsTable();
+      }
+    });
+
+    typoWrongInput.addEventListener('input', () => {
+      typoWrongInput.value = typoWrongInput.value.toUpperCase();
+      renderTypoCorrectionsTable();
+    });
+
+    typoRightInput.addEventListener('input', () => {
+      typoRightInput.value = typoRightInput.value.toUpperCase();
+      renderTypoCorrectionsTable();
+    });
+
+    typoAddBtn.addEventListener('click', async () => {
+      const cleanSalah = normalizeSpellPhrase(typoWrongInput.value);
+      const cleanBetul = normalizeSpellPhrase(typoRightInput.value);
+      if (cleanSalah.length < 2 || cleanBetul.length < 2 || cleanSalah === cleanBetul) return;
+      if (customTypoMap.has(cleanSalah)) {
+        setTypoNotice(`DUPLICATE DITEMUI: "${cleanSalah}" sudah wujud dalam rekod kata silap.`, 'danger');
+        return;
+      }
+      typoAddBtn.disabled = true;
+      try {
+        const saveRes = await persistCustomCorrectionToSupabase(cleanSalah, cleanBetul);
+        typoWrongInput.value = '';
+        typoRightInput.value = '';
+        await loadCustomCorrectionsFromSupabase(true);
+        if (saveRes && saveRes.alreadyExisted) {
+          setTypoNotice(`DUPLICATE DITEMUI: "${cleanSalah}" sudah wujud dalam rekod kata silap.`, 'danger');
+        } else {
+          setTypoNotice(`Pasangan "${cleanSalah}" -> "${cleanBetul}" berjaya direkodkan.`, 'success');
+        }
+        renderTypoCorrectionsTable();
+        if (isSystemAdminActive() || isSpellcheckSectionVisible()) {
+          window.refreshSpellcheckAdmin(true, true);
+        }
+      } catch (err) {
+        if (typeof window.showMessage === 'function') {
+          window.showMessage('Gagal menyimpan rekod kata silap: ' + (err.message || 'Ralat pangkalan data.'), 'error');
+        }
+      } finally {
+        renderTypoCorrectionsTable();
+      }
+    });
+
     btnFilterAll.addEventListener('click', () => {
       filterMode = 'ALL';
       renderDictionaryTable();
@@ -3325,16 +4109,17 @@
     });
 
     const onExternalRowsChanged = () => {
+      renderTypoCorrectionsTable();
       renderDictionaryTable();
     };
     window.addEventListener('customDictionaryRowsChanged', onExternalRowsChanged);
 
-    renderDictionaryTable();
+    switchModalTab('TYPO');
 
     window.Swal.fire({
       title: 'Kamus Khas Berpusat (Supabase)',
       html: container,
-      width: '48rem',
+      width: '54rem',
       confirmButtonColor: '#4f46e5',
       confirmButtonText: 'Tutup',
       didClose: () => {
@@ -3570,8 +4355,11 @@
     }
     activeSpellScanToken += 1;
     const currentToken = activeSpellScanToken;
-    if (!skipRemoteFetch && !customDictLoaded) {
-      await loadCustomDictionaryFromSupabase();
+    if (!skipRemoteFetch && (!customDictLoaded || !customTypoLoaded)) {
+      await Promise.all([
+        customDictLoaded ? Promise.resolve() : loadCustomDictionaryFromSupabase(),
+        customTypoLoaded ? Promise.resolve() : loadCustomCorrectionsFromSupabase()
+      ]);
       if (currentToken !== activeSpellScanToken) return;
     }
     const results = await scanAllMemosForSpellingAsync(currentToken);
@@ -3587,10 +4375,14 @@
 
   window.initSpellcheckAdmin = async function() {
     buildSpellcheckShellIfNeeded();
-    if (!customDictLoaded) {
-      await loadCustomDictionaryFromSupabase(false);
+    if (!customDictLoaded || !customTypoLoaded) {
+      await Promise.all([
+        customDictLoaded ? Promise.resolve() : loadCustomDictionaryFromSupabase(false),
+        customTypoLoaded ? Promise.resolve() : loadCustomCorrectionsFromSupabase(false)
+      ]);
     }
     subscribeCustomDictionaryRealtime(false);
+    subscribeCustomCorrectionsRealtime(false);
     if (!hasCompletedInitialSpellScan) {
       await window.refreshSpellcheckAdmin(true, false);
     } else {
@@ -3604,19 +4396,32 @@
       if (!customDictLoaded && window.DB_CONNECTED === true && !customDictLoadPromise) {
         loadCustomDictionaryFromSupabase(false);
       }
+      if (!customTypoLoaded && window.DB_CONNECTED === true && !customTypoLoadPromise) {
+        loadCustomCorrectionsFromSupabase(false);
+      }
       return analyzeTitleSpelling(rawText, customDictWords, options);
     },
     isAcronym: function(token, options = {}) {
       return isAcronymToken(token, options);
     },
     reloadDictionary: function(force = true) {
-      return loadCustomDictionaryFromSupabase(force);
+      return Promise.all([
+        loadCustomDictionaryFromSupabase(force),
+        loadCustomCorrectionsFromSupabase(force)
+      ]);
     },
     isDictionaryLoaded: function() {
-      return customDictLoaded;
+      return customDictLoaded && customTypoLoaded;
     },
     getCustomWords: function() {
       return Array.from(customDictWords).sort();
+    },
+    getCustomCorrections: function() {
+      return customTypoRows.map(r => ({
+        id: r.id,
+        kata_salah: r.kata_salah,
+        kata_betul: r.kata_betul
+      }));
     }
   };
 
@@ -3624,25 +4429,31 @@
     const isConnected = Boolean(event && event.detail && event.detail.connected);
     if (isConnected) {
       loadCustomDictionaryFromSupabase(false);
+      loadCustomCorrectionsFromSupabase(false);
       if (getActiveStaffSession()) {
         subscribeCustomDictionaryRealtime(false);
+        subscribeCustomCorrectionsRealtime(false);
       }
     } else {
       activeSpellScanToken += 1;
       cleanupCustomDictionaryRealtime(true);
+      cleanupCustomCorrectionsRealtime(true);
     }
   });
 
   window.addEventListener('pagehide', () => {
     activeSpellScanToken += 1;
     cleanupCustomDictionaryRealtime(true);
+    cleanupCustomCorrectionsRealtime(true);
   });
 
   document.addEventListener('DOMContentLoaded', () => {
     if (window.DB_CONNECTED === true) {
       loadCustomDictionaryFromSupabase(false);
+      loadCustomCorrectionsFromSupabase(false);
       if (getActiveStaffSession()) {
         subscribeCustomDictionaryRealtime(false);
+        subscribeCustomCorrectionsRealtime(false);
       }
     }
   });
