@@ -2549,6 +2549,27 @@
     }
   }
 
+  function showSpellcheckSuccessToast(message) {
+    if (typeof window.Swal !== 'undefined') {
+      window.Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: message,
+        showConfirmButton: false,
+        timer: 1800,
+        timerProgressBar: true,
+        customClass: {
+          popup: 'rounded-xl shadow-lg border border-emerald-200 text-xs font-bold'
+        }
+      });
+      return;
+    }
+    if (typeof window.showMessage === 'function') {
+      window.showMessage(message, 'success');
+    }
+  }
+
   function applyDictionaryWordAddedLocally(cleanWord) {
     const customDict = getCustomDictionary();
     const nextIssuesCache = [];
@@ -2604,8 +2625,8 @@
       await persistCustomWordToSupabase(cleanWord);
       customDictWords.add(cleanWord);
       notifyDictionaryUpdated();
-      applyDictionaryWordAddedLocally(cleanWord);
       closeDictionaryProcessingToast();
+      applyDictionaryWordAddedLocally(cleanWord);
     } catch (err) {
       closeDictionaryProcessingToast();
       setIgnoreButtonsState(cleanWord, false);
@@ -2803,14 +2824,11 @@
       }
 
       const isAutoSave = Boolean(options && options.isAutoSave);
-      if (typeof window.showMessage === 'function') {
-        window.showMessage(
-          isAutoSave
-            ? `Tajuk surat #${memoId} berjaya disimpan secara automatik.`
-            : `Tajuk surat #${memoId} berjaya dikemaskini.`,
-          'success'
-        );
-      }
+      showSpellcheckSuccessToast(
+        isAutoSave
+          ? `Tajuk surat #${memoId} berjaya disimpan secara automatik.`
+          : `Tajuk surat #${memoId} berjaya dikemaskini.`
+      );
     } catch (err) {
       if (typeof window.showMessage === 'function') {
         window.showMessage('Gagal menyimpan pembetulan ejaan: ' + err.message, 'error');
