@@ -4391,6 +4391,41 @@
     }
   };
 
+  function getWordCompletionSuggestions(rawPrefix, limit = 6) {
+    const prefix = String(rawPrefix || '').replace(/[^A-Za-zÀ-ÖØ-öø-ÿ0-9-]/g, '').trim().toUpperCase();
+    if (prefix.length < 2) {
+      return [];
+    }
+
+    const maxItems = Math.max(1, Math.min(Number(limit) || 6, 12));
+    const results = [];
+    const seen = new Set();
+
+    const pushCandidate = (word, priority) => {
+      const clean = String(word || '').trim().toUpperCase();
+      if (!clean || seen.has(clean)) return;
+      if (clean === prefix) return;
+      if (!clean.startsWith(prefix)) return;
+      if (COMMON_TYPO_MAP[clean] || customTypoMap.has(clean)) return;
+      seen.add(clean);
+      results.push({ word: clean, priority: priority });
+    };
+
+    customDictWords.forEach(w => pushCandidate(w, 1));
+    customTypoMap.forEach(target => {
+      if (!target.includes(' ')) {
+        pushCandidate(target, 1);
+      }
+    });
+    WHITELIST_TERMS.forEach(w => pushCandidate(w, 2));
+    for (let i = 0; i < ALL_DICT_WORDS.length; i++) {
+      pushCandidate(ALL_DICT_WORDS[i], 3);
+    }
+
+    results.sort((a, b) => a.priority - b.priority || a.word.length - b.word.length || a.word.localeCompare(b.word));
+    return results.slice(0, maxItems).map(item => item.word);
+  }
+
   window.SpellcheckEngine = {
     analyzeText: function(rawText, options = {}) {
       if (!customDictLoaded && window.DB_CONNECTED === true && !customDictLoadPromise) {
@@ -4422,6 +4457,33 @@
         kata_salah: r.kata_salah,
         kata_betul: r.kata_betul
       }));
+    },
+    suggestCompletions: function(rawPrefix, limit = 6) {
+      if (!customDictLoaded && window.DB_CONNECTED === true && !customDictLoadPromise) {
+        loadCustomDictionaryFromSupabase(false);
+      }
+      if (!customTypoLoaded && window.DB_CONNECTED === true && !customTypoLoadPromise) {
+        loadCustomCorrectionsFromSupabase(false);
+      }
+      return getWordCompletionSuggestions(rawPrefix, limit);
+    },
+    ensureReady: function() {
+      if (window.DB_CONNECTED === true) {
+        if (!customDictLoaded && !customDictLoadPromise) {
+          loadCustomDictionaryFromSupabase(false);
+        }
+        if (!customTypoLoaded && !customTypoLoadPromise) {
+          loadCustomCorrectionsFromSupabase(false);
+        }
+        if (getActiveStaffSession()) {
+          subscribeCustomDictionaryRealtime(false);
+          subscribeCustomCorrectionsRealtime(false);
+        }
+      }
+      return Promise.all([
+        customDictLoadPromise || Promise.resolve(customDictWords),
+        customTypoLoadPromise || Promise.resolve(customTypoMap)
+      ]);
     }
   };
 

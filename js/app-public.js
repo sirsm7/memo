@@ -73,10 +73,25 @@ function setupEventListeners() {
 
   const tajukInput = document.getElementById('tajukProgram');
   if (tajukInput) {
-    const debouncedTajukSpellcheck = debouncePublic(() => {
+    const debouncedTajukAssist = debouncePublic(() => {
       evaluatePublicTajukSpelling();
-    }, 350);
-    tajukInput.addEventListener('input', debouncedTajukSpellcheck);
+    }, 120);
+    tajukInput.addEventListener('focus', () => {
+      if (window.SpellcheckEngine && typeof window.SpellcheckEngine.ensureReady === 'function') {
+        window.SpellcheckEngine.ensureReady().then(() => evaluatePublicTajukSpelling());
+      } else {
+        evaluatePublicTajukSpelling();
+      }
+    });
+    tajukInput.addEventListener('input', debouncedTajukAssist);
+    tajukInput.addEventListener('keyup', (ev) => {
+      if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) {
+        evaluatePublicTajukSpelling();
+      }
+    });
+    tajukInput.addEventListener('click', () => {
+      evaluatePublicTajukSpelling();
+    });
     tajukInput.addEventListener('blur', () => {
       evaluatePublicTajukSpelling();
     });
@@ -214,13 +229,16 @@ window.switchTab = function(tabName) {
   }
 
   if (tabName === 'daftar') {
-    if (
-      window.SpellcheckEngine &&
-      typeof window.SpellcheckEngine.isDictionaryLoaded === 'function' &&
-      !window.SpellcheckEngine.isDictionaryLoaded() &&
-      typeof window.SpellcheckEngine.reloadDictionary === 'function'
-    ) {
-      window.SpellcheckEngine.reloadDictionary(false);
+    if (window.SpellcheckEngine) {
+      if (typeof window.SpellcheckEngine.ensureReady === 'function') {
+        window.SpellcheckEngine.ensureReady().then(() => evaluatePublicTajukSpelling());
+      } else if (
+        typeof window.SpellcheckEngine.isDictionaryLoaded === 'function' &&
+        !window.SpellcheckEngine.isDictionaryLoaded() &&
+        typeof window.SpellcheckEngine.reloadDictionary === 'function'
+      ) {
+        window.SpellcheckEngine.reloadDictionary(false).then(() => evaluatePublicTajukSpelling());
+      }
     }
     evaluatePublicTajukSpelling();
   }
@@ -644,6 +662,9 @@ async function handleEarlyUpload(input) {
     const minutes = String(now.getMinutes()).padStart(2, '0');
     if (masaRekodInput) masaRekodInput.value = `${hours}:${minutes}`;
 
+    if (window.SpellcheckEngine && typeof window.SpellcheckEngine.ensureReady === 'function') {
+      window.SpellcheckEngine.ensureReady();
+    }
     formUtamaDiv.classList.remove('hidden');
     setTimeout(() => { formUtamaDiv.classList.remove('opacity-0'); }, 50);
 
@@ -1003,21 +1024,50 @@ function clearPublicSpellcheckAssistant() {
   }
 }
 
-function applyPublicTajukSuggestion(startIdx, endIdx, replacementWord) {
+function getActiveWordContextAtCursor(inputEl) {
+  const rawText = String(inputEl.value || '');
+  const caretPos = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : rawText.length;
+  let start = caretPos;
+  let end = caretPos;
+
+  while (start > 0 && /[A-Za-zÀ-ÖØ-öø-ÿ0-9-]/.test(rawText[start - 1])) {
+    start -= 1;
+  }
+  while (end < rawText.length && /[A-Za-zÀ-ÖØ-öø-ÿ0-9-]/.test(rawText[end])) {
+    end += 1;
+  }
+
+  const word = rawText.slice(start, end);
+  return {
+    word: word,
+    upperWord: word.toUpperCase(),
+    start: start,
+    end: end,
+    caretPos: caretPos
+  };
+}
+
+function applyPublicTajukSuggestion(startIdx, endIdx, replacementWord, appendSpace = false) {
   const tajukInput = document.getElementById('tajukProgram');
   if (!tajukInput) return;
 
   const rawText = String(tajukInput.value || '');
   if (!rawText) return;
 
-  const updatedText = (
-    rawText.slice(0, startIdx) +
-    String(replacementWord || '').toUpperCase() +
-    rawText.slice(endIdx)
-  ).replace(/\s{2,}/g, ' ');
+  const cleanWord = String(replacementWord || '').trim().toUpperCase();
+  if (!cleanWord) return;
+
+  const afterText = rawText.slice(endIdx);
+  const suffixSpace = appendSpace && !/^\s/.test(afterText) ? ' ' : '';
+  const prefixPart = rawText.slice(0, startIdx) + cleanWord + suffixSpace;
+  const updatedText = (prefixPart + afterText).replace(/\s{2,}/g, ' ');
+  const nextCaret = Math.min(prefixPart.length, updatedText.length);
 
   tajukInput.value = updatedText;
   tajukInput.focus();
+  if (typeof tajukInput.setSelectionRange === 'function') {
+    tajukInput.setSelectionRange(nextCaret, nextCaret);
+  }
   evaluatePublicTajukSpelling();
 }
 
@@ -1032,16 +1082,38 @@ function evaluatePublicTajukSpelling() {
   if (!tajukInput || !container) return;
 
   const rawText = String(tajukInput.value || '');
-  if (!rawText.trim() || !window.SpellcheckEngine || typeof window.SpellcheckEngine.analyzeText !== 'function') {
+  if (!rawText.trim() || !window.SpellcheckEngine) {
     container.textContent = '';
     container.classList.add('hidden');
     return;
   }
 
-  const allIssues = window.SpellcheckEngine.analyzeText(rawText, { preserveOriginalCase: true });
-  const issues = allIssues.filter(item => !publicSpellSessionIgnored.has(item.word));
+  const activeCtx = getActiveWordContextAtCursor(tajukInput);
+  const completionSuggestions = (
+    activeCtx.upperWord.length >= 2 &&
+    typeof window.SpellcheckEngine.suggestCompletions === 'function'
+  )
+    ? window.SpellcheckEngine.suggestCompletions(activeCtx.upperWord, 8)
+    : [];
 
-  if (issues.length === 0) {
+  const allIssues = typeof window.SpellcheckEngine.analyzeText === 'function'
+    ? window.SpellcheckEngine.analyzeText(rawText, { preserveOriginalCase: false })
+    : [];
+  const isCaretAtWordEnd = activeCtx.caretPos === activeCtx.end && activeCtx.upperWord.length >= 2;
+  const issues = allIssues.filter(item => {
+    if (publicSpellSessionIgnored.has(item.word)) return false;
+    if (
+      isCaretAtWordEnd &&
+      completionSuggestions.length > 0 &&
+      item.start === activeCtx.start &&
+      item.end === activeCtx.end
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  if (completionSuggestions.length === 0 && issues.length === 0) {
     container.textContent = '';
     container.classList.add('hidden');
     return;
@@ -1050,93 +1122,148 @@ function evaluatePublicTajukSpelling() {
   container.textContent = '';
   container.classList.remove('hidden');
 
-  const card = document.createElement('div');
-  card.className = 'p-3 bg-amber-50/90 border border-amber-200 rounded-xl shadow-sm space-y-2.5';
+  const wrapper = document.createElement('div');
+  wrapper.className = 'space-y-2.5';
 
-  const header = document.createElement('div');
-  header.className = 'flex items-center justify-between gap-2';
+  if (completionSuggestions.length > 0) {
+    const compCard = document.createElement('div');
+    compCard.className = 'p-3 bg-indigo-50/90 border border-indigo-200 rounded-xl shadow-sm space-y-2';
 
-  const titleGroup = document.createElement('div');
-  titleGroup.className = 'flex items-center text-xs font-bold text-amber-800';
-  titleGroup.appendChild(createPublicSpellSvg('M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z', 'w-4 h-4 mr-1.5 text-amber-600 flex-shrink-0'));
-  titleGroup.appendChild(document.createTextNode('Semakan Ejaan Masa Nyata (BM & EN)'));
+    const compHeader = document.createElement('div');
+    compHeader.className = 'flex items-center justify-between gap-2';
 
-  const countBadge = document.createElement('span');
-  countBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-red-100 text-red-700 border border-red-200 whitespace-nowrap';
-  countBadge.textContent = `${issues.length} perkataan disyaki`;
+    const compTitle = document.createElement('div');
+    compTitle.className = 'flex items-center text-xs font-bold text-indigo-800';
+    compTitle.appendChild(createPublicSpellSvg('M13 10V3L4 14h7v7l9-11h-7z', 'w-4 h-4 mr-1.5 text-indigo-600 flex-shrink-0'));
+    compTitle.appendChild(document.createTextNode('Cadangan Perkataan (Klik untuk Isi Pantas)'));
 
-  header.appendChild(titleGroup);
-  header.appendChild(countBadge);
-  card.appendChild(header);
+    const prefixBadge = document.createElement('span');
+    prefixBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-100 text-indigo-700 border border-indigo-200 whitespace-nowrap';
+    prefixBadge.textContent = activeCtx.upperWord;
 
-  const previewBox = document.createElement('div');
-  previewBox.className = 'text-xs font-semibold text-slate-800 bg-white p-2.5 rounded-lg border border-amber-200/80 leading-relaxed break-words uppercase';
+    compHeader.appendChild(compTitle);
+    compHeader.appendChild(prefixBadge);
+    compCard.appendChild(compHeader);
 
-  let cursor = 0;
-  issues.forEach(issue => {
-    if (issue.start > cursor) {
-      previewBox.appendChild(document.createTextNode(rawText.slice(cursor, issue.start)));
-    }
-    const mark = document.createElement('span');
-    mark.className = 'inline-block bg-red-100 text-red-800 font-extrabold px-1 py-0.5 rounded border border-red-300 underline decoration-wavy decoration-red-500 mx-0.5';
-    mark.textContent = rawText.slice(issue.start, issue.end);
-    previewBox.appendChild(mark);
-    cursor = issue.end;
-  });
-  if (cursor < rawText.length) {
-    previewBox.appendChild(document.createTextNode(rawText.slice(cursor)));
-  }
-  card.appendChild(previewBox);
+    const chipsRow = document.createElement('div');
+    chipsRow.className = 'flex flex-wrap gap-1.5';
 
-  const listWrap = document.createElement('div');
-  listWrap.className = 'flex flex-col gap-2';
-
-  issues.forEach(issue => {
-    const row = document.createElement('div');
-    row.className = 'flex flex-wrap items-center gap-1.5 bg-white/80 px-2.5 py-2 rounded-lg border border-slate-200';
-
-    const badTag = document.createElement('span');
-    badTag.className = 'text-xs font-extrabold text-red-600 mr-1';
-    badTag.textContent = `${issue.word} (${issue.lang}):`;
-    row.appendChild(badTag);
-
-    if (Array.isArray(issue.suggestions) && issue.suggestions.length > 0) {
-      issue.suggestions.forEach(sug => {
-        const btnSug = document.createElement('button');
-        btnSug.type = 'button';
-        btnSug.className = sug.confidence === 'HIGH'
-          ? 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border border-emerald-300 transition-colors cursor-pointer'
-          : 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors cursor-pointer';
-        btnSug.textContent = sug.word;
-        btnSug.title = `Klik untuk betulkan "${issue.word}" kepada "${sug.word}"`;
-        btnSug.addEventListener('click', () => {
-          applyPublicTajukSuggestion(issue.start, issue.end, sug.word);
-        });
-        row.appendChild(btnSug);
+    completionSuggestions.forEach(word => {
+      const btnWord = document.createElement('button');
+      btnWord.type = 'button';
+      btnWord.className = 'min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-300 shadow-xs transition-colors cursor-pointer';
+      btnWord.textContent = word;
+      btnWord.title = `Klik untuk lengkapkan "${activeCtx.upperWord}" kepada "${word}"`;
+      btnWord.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
       });
-    } else {
-      const noSug = document.createElement('span');
-      noSug.className = 'text-[11px] italic text-slate-400 mr-1';
-      noSug.textContent = 'Tiada cadangan automatik';
-      row.appendChild(noSug);
-    }
-
-    const btnIgnoreSession = document.createElement('button');
-    btnIgnoreSession.type = 'button';
-    btnIgnoreSession.className = 'ml-auto px-2 py-1 rounded-md text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-300 transition-colors cursor-pointer';
-    btnIgnoreSession.textContent = 'Abaikan';
-    btnIgnoreSession.title = `Abaikan "${issue.word}" untuk borang semasa`;
-    btnIgnoreSession.addEventListener('click', () => {
-      publicSpellSessionIgnored.add(issue.word);
-      evaluatePublicTajukSpelling();
+      btnWord.addEventListener('click', () => {
+        applyPublicTajukSuggestion(activeCtx.start, activeCtx.end, word, true);
+      });
+      chipsRow.appendChild(btnWord);
     });
-    row.appendChild(btnIgnoreSession);
 
-    listWrap.appendChild(row);
-  });
+    compCard.appendChild(chipsRow);
+    wrapper.appendChild(compCard);
+  }
 
-  card.appendChild(listWrap);
-  container.appendChild(card);
+  if (issues.length > 0) {
+    const card = document.createElement('div');
+    card.className = 'p-3 bg-amber-50/90 border border-amber-200 rounded-xl shadow-sm space-y-2.5';
+
+    const header = document.createElement('div');
+    header.className = 'flex items-center justify-between gap-2';
+
+    const titleGroup = document.createElement('div');
+    titleGroup.className = 'flex items-center text-xs font-bold text-amber-800';
+    titleGroup.appendChild(createPublicSpellSvg('M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z', 'w-4 h-4 mr-1.5 text-amber-600 flex-shrink-0'));
+    titleGroup.appendChild(document.createTextNode('Semakan Ejaan Masa Nyata (BM & EN)'));
+
+    const countBadge = document.createElement('span');
+    countBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-red-100 text-red-700 border border-red-200 whitespace-nowrap';
+    countBadge.textContent = `${issues.length} perkataan disyaki`;
+
+    header.appendChild(titleGroup);
+    header.appendChild(countBadge);
+    card.appendChild(header);
+
+    const previewBox = document.createElement('div');
+    previewBox.className = 'text-xs font-semibold text-slate-800 bg-white p-2.5 rounded-lg border border-amber-200/80 leading-relaxed break-words uppercase';
+
+    let cursor = 0;
+    issues.forEach(issue => {
+      if (issue.start > cursor) {
+        previewBox.appendChild(document.createTextNode(rawText.slice(cursor, issue.start)));
+      }
+      const mark = document.createElement('span');
+      mark.className = 'inline-block bg-red-100 text-red-800 font-extrabold px-1 py-0.5 rounded border border-red-300 underline decoration-wavy decoration-red-500 mx-0.5';
+      mark.textContent = rawText.slice(issue.start, issue.end);
+      previewBox.appendChild(mark);
+      cursor = issue.end;
+    });
+    if (cursor < rawText.length) {
+      previewBox.appendChild(document.createTextNode(rawText.slice(cursor)));
+    }
+    card.appendChild(previewBox);
+
+    const listWrap = document.createElement('div');
+    listWrap.className = 'flex flex-col gap-2';
+
+    issues.forEach(issue => {
+      const row = document.createElement('div');
+      row.className = 'flex flex-wrap items-center gap-1.5 bg-white/80 px-2.5 py-2 rounded-lg border border-slate-200';
+
+      const badTag = document.createElement('span');
+      badTag.className = 'text-xs font-extrabold text-red-600 mr-1';
+      badTag.textContent = `${issue.word} (${issue.lang}):`;
+      row.appendChild(badTag);
+
+      if (Array.isArray(issue.suggestions) && issue.suggestions.length > 0) {
+        issue.suggestions.forEach(sug => {
+          const btnSug = document.createElement('button');
+          btnSug.type = 'button';
+          btnSug.className = sug.confidence === 'HIGH'
+            ? 'min-h-[32px] px-2.5 py-1 rounded-md text-[11px] font-bold bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border border-emerald-300 transition-colors cursor-pointer'
+            : 'min-h-[32px] px-2.5 py-1 rounded-md text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors cursor-pointer';
+          btnSug.textContent = sug.word;
+          btnSug.title = `Klik untuk betulkan "${issue.word}" kepada "${sug.word}"`;
+          btnSug.addEventListener('mousedown', (ev) => {
+            ev.preventDefault();
+          });
+          btnSug.addEventListener('click', () => {
+            applyPublicTajukSuggestion(issue.start, issue.end, sug.word, false);
+          });
+          row.appendChild(btnSug);
+        });
+      } else {
+        const noSug = document.createElement('span');
+        noSug.className = 'text-[11px] italic text-slate-400 mr-1';
+        noSug.textContent = 'Tiada cadangan automatik';
+        row.appendChild(noSug);
+      }
+
+      const btnIgnoreSession = document.createElement('button');
+      btnIgnoreSession.type = 'button';
+      btnIgnoreSession.className = 'ml-auto min-h-[32px] px-2.5 py-1 rounded-md text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-300 transition-colors cursor-pointer';
+      btnIgnoreSession.textContent = 'Abaikan';
+      btnIgnoreSession.title = `Abaikan "${issue.word}" untuk borang semasa`;
+      btnIgnoreSession.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+      });
+      btnIgnoreSession.addEventListener('click', () => {
+        publicSpellSessionIgnored.add(issue.word);
+        evaluatePublicTajukSpelling();
+      });
+      row.appendChild(btnIgnoreSession);
+
+      listWrap.appendChild(row);
+    });
+
+    card.appendChild(listWrap);
+    wrapper.appendChild(card);
+  }
+
+  container.appendChild(wrapper);
 }
 
 function resetForm() {
