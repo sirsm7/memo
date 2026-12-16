@@ -5,6 +5,7 @@ var currentFilteredRecords = window.currentFilteredRecords || [];
 var globalSelected = new Map();
 var isSubmittingForm = false;
 var publicSpellSessionIgnored = new Set();
+window.currentActiveTab = window.currentActiveTab || 'utama';
 
 function debouncePublic(fn, delay = 250) {
   let timer = null;
@@ -205,6 +206,10 @@ window.switchTab = function(tabName) {
       tabDiv.classList.add('hidden');
     }
   });
+
+  if (tabs.includes(tabName)) {
+    window.currentActiveTab = tabName;
+  }
 
   const tabBtnAdmin = document.getElementById('tabBtnAdminPanel');
   if (tabBtnAdmin) {

@@ -195,7 +195,7 @@ function toggleLegacyWorkspaceVisibility(showWorkspace) {
 
     const sessionStr = sessionStorage.getItem('memo_admin_session');
     if (sessionStr && typeof window.showAdminUI === 'function') {
-      window.showAdminUI(true);
+      window.showAdminUI(true, { preserveTab: true });
     } else {
       const btnLogin = document.getElementById('btnBukaLoginAdmin');
       if (btnLogin) {
@@ -269,6 +269,10 @@ window.setDatabaseConnectionState = function(isConnected, reason = '') {
     if (window._supabase && !activeVerifyPromise) {
       window.verifyDatabaseConnection({ timeoutMs: 15000, retries: 2, silent: true });
     }
+    return true;
+  }
+
+  if (hasEvaluatedDbState && previousState && nextState) {
     return true;
   }
 

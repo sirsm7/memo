@@ -352,7 +352,8 @@ async function checkAdminSession() {
       }
       currentAdmin = parsedSession;
       window.currentAdmin = currentAdmin;
-      showAdminUI(true);
+      const shouldPreserveTab = Boolean(window.currentActiveTab && window.currentActiveTab !== 'utama');
+      showAdminUI(true, { preserveTab: shouldPreserveTab });
       loadAdminData();
     } catch (e) {
       sessionStorage.removeItem('memo_admin_session');
@@ -574,7 +575,7 @@ async function handleLogout() {
   window.location.reload();
 }
 
-function showAdminUI(isLoggedIn) {
+function showAdminUI(isLoggedIn, options = {}) {
   const btnLogin = document.getElementById('btnBukaLoginAdmin');
   const btnLogout = document.getElementById('btnLogKeluarAdmin');
   const tabAdmin = document.getElementById('tabBtnAdminPanel');
@@ -594,18 +595,27 @@ function showAdminUI(isLoggedIn) {
     if (btnLogin) btnLogin.classList.add('hidden');
     if (btnLogout) btnLogout.classList.remove('hidden');
 
+    const preserveTab = Boolean(options && options.preserveTab);
+    const activeTab = window.currentActiveTab || '';
+
     if (currentAdmin.isPerakam) {
       if (menuCardDaftar) menuCardDaftar.classList.remove('hidden');
-      window.switchTab('daftar');
+      const allowedPerakamTabs = ['utama', 'daftar', 'analisis', 'kalendar', 'about'];
+      const targetTab = preserveTab && allowedPerakamTabs.includes(activeTab) ? activeTab : 'daftar';
+      window.switchTab(targetTab);
     } else if (currentAdmin.isManager) {
       if (tabTppd) tabTppd.classList.remove('hidden');
       if (tabAdmin) tabAdmin.classList.add('hidden');
-      window.switchTab('tppd');
+      const allowedManagerTabs = ['utama', 'tppd', 'analisis', 'kalendar', 'about'];
+      const targetTab = preserveTab && allowedManagerTabs.includes(activeTab) ? activeTab : 'tppd';
+      window.switchTab(targetTab);
     } else if (currentAdmin.isSystemAdmin) {
       if (menuCardDaftar) menuCardDaftar.classList.remove('hidden');
       if (tabAdmin) tabAdmin.classList.remove('hidden');
       if (tabTppd) tabTppd.classList.remove('hidden');
-      window.switchTab('admin');
+      const allowedAdminTabs = ['utama', 'admin', 'tppd', 'daftar', 'analisis', 'kalendar', 'about'];
+      const targetTab = preserveTab && allowedAdminTabs.includes(activeTab) ? activeTab : 'admin';
+      window.switchTab(targetTab);
     }
   } else {
     if (btnLogin) btnLogin.classList.remove('hidden');

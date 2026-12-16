@@ -60,12 +60,7 @@ async function loadManagerMemo() {
   const activeAdmin = window.currentAdmin || (typeof currentAdmin !== 'undefined' ? currentAdmin : null);
   if (!activeAdmin || (!activeAdmin.isManager && !activeAdmin.isSystemAdmin)) return;
 
-  managerSelectedMemos.clear();
-  updateTppdBulkButton();
-  const checkAllBox = document.getElementById('tppdCheckAll');
-  if (checkAllBox) checkAllBox.checked = false;
-
-  managerMemoCurrentPage = 1;
+  
 
   const applyFilteredData = (rawData) => {
     const list = Array.isArray(rawData) ? rawData : [];
@@ -94,6 +89,14 @@ async function loadManagerMemo() {
         return m.sektor === activeAdmin.managerSektor && m.unit === activeAdmin.managerUnit;
       }
     });
+
+    const validPendingIds = new Set(managerMemoData.map(m => m.id));
+    Array.from(managerSelectedMemos).forEach(selectedId => {
+      if (!validPendingIds.has(selectedId)) {
+        managerSelectedMemos.delete(selectedId);
+      }
+    });
+    updateTppdBulkButton();
 
     renderManagerTable(managerMemoData);
   };
