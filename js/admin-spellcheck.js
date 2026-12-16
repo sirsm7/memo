@@ -135,7 +135,7 @@
         if (Array.isArray(data)) {
           data.forEach(row => {
             const rawPerkataan = String(row && row.perkataan ? row.perkataan : '');
-            const clean = rawPerkataan.replace(/\s+/g, ' ').trim().toUpperCase();
+            const clean = normalizeSpellPhrase(rawPerkataan);
             if (clean) {
               customDictWords.add(clean);
               customDictRows.push({
@@ -245,7 +245,7 @@
           (payload) => {
             if (!payload || !payload.eventType) return;
             if ((payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') && payload.new && payload.new.perkataan) {
-              const addedWord = String(payload.new.perkataan).replace(/\s+/g, ' ').trim().toUpperCase();
+              const addedWord = normalizeSpellPhrase(payload.new.perkataan);
               const alreadyExists = customDictWords.has(addedWord);
               customDictWords.add(addedWord);
               customDictLoaded = true;
@@ -255,7 +255,7 @@
                 applyDictionaryWordAddedLocally(addedWord);
               }
             } else if (payload.eventType === 'DELETE' && payload.old && payload.old.perkataan) {
-              const removedWord = String(payload.old.perkataan).replace(/\s+/g, ' ').trim().toUpperCase();
+              const removedWord = normalizeSpellPhrase(payload.old.perkataan);
               const deletedId = payload.old.id;
               if (deletedId !== undefined && deletedId !== null) {
                 customDictRows = customDictRows.filter(r => String(r.id) !== String(deletedId));
@@ -305,14 +305,14 @@
   }
 
   function isWordAlreadyInAnyDictionary(word) {
-    const clean = String(word || '').trim().toUpperCase();
+    const clean = normalizeSpellPhrase(word);
     if (!clean) return true;
     if (customDictWords.has(clean)) return true;
     return isKnownWord(clean, customDictWords);
   }
 
   async function persistCustomWordToSupabase(cleanWord) {
-    const normalized = String(cleanWord || '').trim().toUpperCase();
+    const normalized = normalizeSpellPhrase(cleanWord);
     if (!normalized) {
       return { inserted: false, alreadyExisted: true };
     }
@@ -433,7 +433,7 @@
   }
 
   function isBuiltInDictionaryWord(rawWord) {
-    const upper = String(rawWord || '').replace(/\s+/g, ' ').trim().toUpperCase();
+    const upper = normalizeSpellPhrase(rawWord);
     if (!upper) return false;
     if (upper.length <= 1) return true;
     if (/\d/.test(upper)) return true;
@@ -487,8 +487,12 @@
     return d.toLocaleDateString('ms-MY', { day: '2-digit', month: '2-digit', year: 'numeric' });
   }
 
+  function normalizeSpellApostrophes(text) {
+    return String(text || '').replace(/[\u2018\u2019\u02BC]/g, "'");
+  }
+
   function normalizeSpellPhrase(text) {
-    return String(text || '').replace(/\s+/g, ' ').trim().toUpperCase();
+    return normalizeSpellApostrophes(text).replace(/\s+/g, ' ').trim().toUpperCase();
   }
 
   function getSortedCustomPhraseEntries() {
@@ -2031,7 +2035,7 @@
   }
 
   function isAcronymToken(rawToken, contextInfo) {
-    const token = String(rawToken || '').trim();
+    const token = normalizeSpellApostrophes(rawToken).trim();
     if (!token) return false;
     const upper = token.toUpperCase();
 
@@ -2046,6 +2050,9 @@
     }
 
     if (contextInfo && contextInfo.preserveOriginalCase && !contextInfo.isMostlyCapsLock) {
+      if (!/^[A-Za-zÀ-ÖØ-öø-ÿ0-9.-]+$/.test(token)) {
+        return false;
+      }
       const lettersOnly = token.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ]/g, '');
       if (lettersOnly.length >= 2 && lettersOnly.length <= 12 && lettersOnly === lettersOnly.toUpperCase() && /[A-Z]/.test(lettersOnly)) {
         return true;
@@ -2057,7 +2064,7 @@
 
   function isKnownWord(rawWord, customDict, contextInfo) {
     if (!rawWord) return true;
-    const upper = rawWord.toUpperCase();
+    const upper = normalizeSpellApostrophes(rawWord).toUpperCase();
 
     if (upper.length <= 1) return true;
     if (/\d/.test(upper)) return true;
@@ -2132,7 +2139,7 @@
   }
 
   function getSuggestionsForWord(word) {
-    const upper = word.toUpperCase();
+    const upper = normalizeSpellApostrophes(word).toUpperCase();
     const results = [];
     const seen = new Set();
 
@@ -2193,7 +2200,7 @@
     if (COMMON_TYPO_MAP[clean] && !officerTokens.has(clean) && !MALAYSIAN_GIVEN_NAMES.has(clean)) {
       return false;
     }
-    return /^[A-ZÀ-ÖØ-Þ]+(?:[-'][A-ZÀ-ÖØ-Þ]+)*$/.test(clean);
+    return /^[A-ZÀ-ÖØ-Þ]+(?:[-'\u2018\u2019\u02BC][A-ZÀ-ÖØ-Þ]+)*$/.test(clean);
   }
 
   function hasHardDelimiterBetween(rawText, prevEnd, nextStart) {
@@ -2230,7 +2237,7 @@
       isMostlyCapsLock: isMostlyCapsLock
     };
 
-    const tokenRegex = /[A-Za-zÀ-ÖØ-öø-ÿ0-9]+(?:[-./][A-Za-zÀ-ÖØ-öø-ÿ0-9]+)*\.?/g;
+    const tokenRegex = /[A-Za-zÀ-ÖØ-öø-ÿ0-9]+(?:[-./'\u2018\u2019\u02BC=_+*@#$%^~`\\|!?<>&]+[A-Za-zÀ-ÖØ-öø-ÿ0-9]+)*\.?/g;
     const tokens = [];
     let match;
 
@@ -2248,10 +2255,10 @@
         }
       }
 
-      const cleanAlpha = tokText.toUpperCase().replace(/^\.+|\.+$/g, '');
+      const cleanAlpha = normalizeSpellApostrophes(tokText).toUpperCase().replace(/^\.+|\.+$/g, '');
       tokens.push({
         raw: tokText,
-        upper: tokText.toUpperCase(),
+        upper: normalizeSpellApostrophes(tokText).toUpperCase(),
         cleanAlpha: cleanAlpha,
         start: match.index,
         end: tokEnd
@@ -2363,10 +2370,17 @@
       const coveredByPhrase = issues.some(existing => item.start >= existing.start && item.end <= existing.end);
       if (coveredByPhrase) continue;
 
+      if (token.includes('@') && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(item.cleanAlpha)) {
+        continue;
+      }
       if (token.includes('/')) {
         if (/\d/.test(token) || PERSON_RELATION_MARKERS.has(item.cleanAlpha)) continue;
         const slashParts = item.cleanAlpha.split('/').filter(Boolean);
         if (slashParts.length > 1 && slashParts.every(part => isKnownWord(part, activeDict, contextInfo))) continue;
+      }
+      if (token.includes('&')) {
+        const ampParts = item.cleanAlpha.split('&').filter(Boolean);
+        if (ampParts.length > 1 && ampParts.every(part => isKnownWord(part, activeDict, contextInfo))) continue;
       }
       if (token.includes('.')) {
         if (isAcronymToken(token, contextInfo) || /^[A-Za-z0-9.-]+$/.test(token)) continue;
@@ -3332,7 +3346,7 @@
   }
 
   window.ignoreSpellWord = async function(word) {
-    const cleanWord = String(word || '').trim().toUpperCase();
+    const cleanWord = normalizeSpellPhrase(word);
     if (!cleanWord || pendingDictWords.has(cleanWord)) return;
 
     pendingDictWords.add(cleanWord);
@@ -3385,7 +3399,7 @@
     const rawInput = inputEl
       ? inputEl.value
       : (inlineDictDraftValues.get(inlineKey) || issue.word);
-    const cleanCorrected = String(rawInput || '').replace(/\s+/g, ' ').trim().toUpperCase();
+    const cleanCorrected = normalizeSpellPhrase(rawInput);
 
     if (!cleanCorrected) {
       if (typeof window.showMessage === 'function') {
@@ -3825,7 +3839,7 @@
     };
 
     const renderDictionaryTable = () => {
-      const queryTerm = String(addInput.value || '').replace(/\s+/g, ' ').trim().toUpperCase();
+      const queryTerm = normalizeSpellPhrase(addInput.value);
       clearInputBtn.classList.toggle('hidden', queryTerm.length === 0);
 
       const analyzedList = analyzeCustomDictionaryEntries();
@@ -4249,7 +4263,7 @@
     });
 
     addBtn.addEventListener('click', async () => {
-      const newWord = String(addInput.value || '').replace(/\s+/g, ' ').trim().toUpperCase();
+      const newWord = normalizeSpellPhrase(addInput.value);
       if (newWord.length < 2) return;
       setModalNotice('');
       if (customDictWords.has(newWord)) {
@@ -4641,10 +4655,11 @@
   };
 
   function getWordCompletionSuggestions(rawPrefix, limit = 6) {
-    const prefix = String(rawPrefix || '').replace(/[^A-Za-zÀ-ÖØ-öø-ÿ0-9-]/g, '').trim().toUpperCase();
-    if (prefix.length < 2) {
+    const cleaned = normalizeSpellApostrophes(rawPrefix).trim().toUpperCase();
+    if (cleaned.length < 2 || /[^A-Za-zÀ-ÖØ-öø-ÿ0-9'-]/.test(cleaned)) {
       return [];
     }
+    const prefix = cleaned;
 
     const maxItems = Math.max(1, Math.min(Number(limit) || 6, 12));
     const results = [];

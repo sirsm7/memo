@@ -1076,20 +1076,39 @@ function clearPublicSpellcheckAssistant() {
 function getActiveWordContextAtCursor(inputEl) {
   const rawText = String(inputEl.value || '');
   const caretPos = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : rawText.length;
+  const wordCharRegex = /[A-Za-zÀ-ÖØ-öø-ÿ0-9\-./'\u2018\u2019\u02BC=_+*@#$%^~`\\|!?<>&]/;
+  const alnumRegex = /[A-Za-zÀ-ÖØ-öø-ÿ0-9]/;
   let start = caretPos;
   let end = caretPos;
 
-  while (start > 0 && /[A-Za-zÀ-ÖØ-öø-ÿ0-9-]/.test(rawText[start - 1])) {
+  while (start > 0 && wordCharRegex.test(rawText[start - 1])) {
     start -= 1;
   }
-  while (end < rawText.length && /[A-Za-zÀ-ÖØ-öø-ÿ0-9-]/.test(rawText[end])) {
+  while (end < rawText.length && wordCharRegex.test(rawText[end])) {
     end += 1;
+  }
+
+  while (start < end && !alnumRegex.test(rawText[start])) {
+    start += 1;
+  }
+  while (end > start && !alnumRegex.test(rawText[end - 1])) {
+    end -= 1;
+  }
+
+  if (start >= end || caretPos < start || caretPos > end) {
+    return {
+      word: '',
+      upperWord: '',
+      start: caretPos,
+      end: caretPos,
+      caretPos: caretPos
+    };
   }
 
   const word = rawText.slice(start, end);
   return {
     word: word,
-    upperWord: word.toUpperCase(),
+    upperWord: word.replace(/[\u2018\u2019\u02BC]/g, "'").toUpperCase(),
     start: start,
     end: end,
     caretPos: caretPos
