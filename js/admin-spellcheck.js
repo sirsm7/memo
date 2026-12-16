@@ -808,7 +808,7 @@
     'ANJURAN', 'ANTARA', 'ANTARABANGSA', 'ANUGERAH', 'APA', 'APABILA', 'APAKAH', 'APALAGI',
     'API', 'APLIKASI', 'ARAH', 'ARAHAN', 'ARAS', 'ARKIB', 'ARTIKEL', 'ARUS', 'ASAH', 'ASAL',
     'ASAS', 'ASASI', 'ASET', 'ASING', 'ASLI', 'ASPEK', 'ASPIRASI', 'ASRAMA', 'ASUH', 'ASUHAN',
-    'ATAS', 'ATASI', 'ATAU', 'ATAUPUN', 'ATUR', 'ATURAN', 'ATURCARA', 'AUDIT', 'AUDITOR',
+    'ATAS', 'ATASI', 'ATAU', 'ATAUPUN', 'ATUR', 'ATURAN', 'AUDIT', 'AUDITOR',
     'AWAL', 'AWAM', 'AWAS', 'AWASAN', 'AYAH', 'AYAT', 'AYER', 'AZAM', 'AZAS', 'BAB', 'BABIT',
     'BACA', 'BACAAN', 'BADAN', 'BAGAI', 'BAGAIMANA', 'BAGI', 'BAGINDA', 'BAGUS', 'BAHAGI',
     'BAHAGIAN', 'BAHAN', 'BAHASA', 'BAHAYA', 'BAHAWA', 'BAHAWASANYA', 'BAHKAN', 'BAHRU',
@@ -872,7 +872,7 @@
     'HIMPUNAN', 'HINA', 'HINGGA', 'HIRAU', 'HITAM', 'HITUNG', 'HITUNGAN', 'HOBI', 'HORMAT',
     'HORMATI', 'HOSPITAL', 'HUBUNG', 'HUBUNGAN', 'HUJAN', 'HUJUNG', 'HUKUM', 'HUKUMAN',
     'HULU', 'HURAI', 'HURAIAN', 'HURUF', 'HUTAN', 'HUTANG', 'IA', 'IAITU', 'IALAH', 'IBADAH',
-    'IBADAT', 'IBU', 'IBUBAPA', 'IDEA', 'IDENTITI', 'IKHLAS', 'IKHTIAR', 'IKLAN', 'IKLIM',
+    'IBADAT', 'IBU', 'IDEA', 'IDENTITI', 'IKHLAS', 'IKHTIAR', 'IKLAN', 'IKLIM',
     'IKRAR', 'IKTIRAF', 'IKUT', 'IKUTAN', 'ILHAM', 'ILMU', 'ILMIAH', 'IMAM', 'IMBANG',
     'IMBANGAN', 'IMBUHAN', 'IMEJ', 'IMPAK', 'IMPLIKASI', 'IMPORT', 'IMUNISASI', 'INAP',
     'INDAH', 'INDEKS', 'INDIVIDU', 'INDUK', 'INDUSTRI', 'INFO', 'INFOGRAFIK', 'INFRASTRUKTUR',
@@ -896,7 +896,7 @@
     'JURUTERBANG', 'JURUUKUR', 'JURUWANG', 'JUSA', 'JUTA', 'KABEL', 'KABINET', 'KABUR',
     'KACA', 'KACAU', 'KAD', 'KADANG', 'KADAR', 'KADER', 'KAEDAH', 'KAFETERIA', 'KAGUM',
     'KAHWIN', 'KAIT', 'KAITAN', 'KAJI', 'KAJIAN', 'KAKAK', 'KAKI', 'KAKITANGAN', 'KALAH',
-    'KALANGAN', 'KALAU', 'KALENDAR', 'KALI', 'KALIBER', 'KAMERA', 'KAMI', 'KAMIS', 'KAMPUNG',
+    'KALANGAN', 'KALAU', 'KALENDAR', 'KALI', 'KALIBER', 'KAMERA', 'KAMI', 'KHAMIS', 'KAMPUNG',
     'KAMUS', 'KANAK', 'KANAN', 'KANDUNG', 'KANDUNGAN', 'KANTIN', 'KAPAL', 'KAPASITI',
     'KARANG', 'KARANGAN', 'KARIER', 'KARNIVAL', 'KARYA', 'KASAR', 'KASIH', 'KASUT', 'KATA',
     'KATAAN', 'KATALOG', 'KATEGORI', 'KAUM', 'KAUNSELING', 'KAUNSELOR', 'KAUNTER', 'KAWAL',
@@ -904,7 +904,7 @@
     'KEAHLIAN', 'KEBAIKAN', 'KEBAJIKAN', 'KEBAKARAN', 'KEBANGGAAN', 'KEBANGSAAN', 'KEBENARAN',
     'KEBERKESANAN', 'KEBERSIHAN', 'KEBITARAAN', 'KEBOLEHAN', 'KEBOLEHPASARAN', 'KEBUDAYAAN',
     'KECEMASAN', 'KECEMERLANGAN', 'KECERDASAN', 'KECERIAAN', 'KECIL', 'KECUALI', 'KEDAH',
-    'KEDAI', 'KEDATANGAN', 'KEDIAMAN', 'KEDUDUKAN', 'KEEMPAT', 'KEENAM', 'KEGagalan',
+    'KEDAI', 'KEDATANGAN', 'KEDIAMAN', 'KEDUDUKAN', 'KEEMPAT', 'KEENAM',
     'KEGAGALAN', 'KEGIATAN', 'KEGUNAAN', 'KEHADIRAN', 'KEHENDAK', 'KEHIDUPAN', 'KEHILANGAN',
     'KEHORMAT', 'KEINGINAN', 'KEJAYAAN', 'KEJOHANAN', 'KEJUT', 'KEJUTAN', 'KEKAL',
     'KEKANGAN', 'KEKELIRUAN', 'KEKEMASAN', 'KEKERAPAN', 'KEKOSONGAN', 'KEKUATAN',
@@ -935,7 +935,7 @@
     'KONTRAKTOR', 'KONVENSYEN', 'KONVO', 'KONVOKESYEN', 'KOORDINASI', 'KOORDINATOR',
     'KOPERASI', 'KOPI', 'KORPORAT', 'KOS', 'KOSONG', 'KOTA', 'KOTAK', 'KOTOR', 'KREDIT',
     'KREATIF', 'KREATIVITI', 'KRITERIA', 'KRITIKAL', 'KRITIS', 'KRONOLOGI', 'KUALA',
-    'KUALITI', 'KUANTITI', 'KUASA', 'KUAT', 'KUATKUASA', 'KUBUR', 'KUCING', 'KUKU',
+    'KUALITI', 'KUANTITI', 'KUASA', 'KUAT', 'KUBUR', 'KUCING', 'KUKU',
     'KUKUH', 'KULIAH', 'KULIT', 'KUMPUL', 'KUMPULAN', 'KUNCI', 'KUNING', 'KUNJUNG',
     'KUNJUNGAN', 'KURANG', 'KURIKULUM', 'KURNIA', 'KURNIAAN', 'KURSUS', 'KUTIP', 'KUTIPAN',
     'LABUAN', 'LADANG', 'LAGI', 'LAGU', 'LAHIR', 'LAIN', 'LAJU', 'LAKAR', 'LAKARAN',
@@ -959,7 +959,7 @@
     'MAKLUMAT', 'MAKMAL', 'MAKMUR', 'MAKNA', 'MAKSIMA', 'MAKSIMUM', 'MAKSUD', 'MAKTAB',
     'MALAH', 'MALAM', 'MALANG', 'MALAS', 'MALAYSIA', 'MALU', 'MAMPU', 'MANA', 'MANAKALA',
     'MANDAT', 'MANDATORI', 'MANDI', 'MANFAAT', 'MANGSA', 'MANIS', 'MANUAL', 'MANUSIA',
-    'MARA', 'MARAH', 'MARuah', 'MARUAH', 'MASA', 'MASALAH', 'MASIH', 'MASIN', 'MASING',
+    'MARA', 'MARAH', 'MARUAH', 'MASA', 'MASALAH', 'MASIH', 'MASIN', 'MASING',
     'MASJID', 'MASUK', 'MASUKAN', 'MASYARAKAT', 'MATA', 'MATANG', 'MATEMATIK', 'MATI',
     'MATLAMAT', 'MATRIKULASI', 'MAU', 'MAULIDUR', 'MAUT', 'MAWAR', 'MAYA', 'MAYAT',
     'MEDAN', 'MEDIA', 'MEGA', 'MEI', 'MEJA', 'MEKANISME', 'MELAKA', 'MELALUI', 'MELAYU',
@@ -973,7 +973,7 @@
     'MENETAPKAN', 'MENGADAKAN', 'MENGAJAR', 'MENGAKUI', 'MENGALAMI', 'MENGAMBIL',
     'MENGANALISIS', 'MENGANGKAT', 'MENGARAHKAN', 'MENGATASI', 'MENGAWAL', 'MENGAWASI',
     'MENGELAKKAN', 'MENGELOLA', 'MENGELUARKAN', 'MENGEMASKINI', 'MENGEMBANGKAN',
-    'MENGEMUKAKAN', 'MENGENAI', 'MENGENAL', 'MENGENALPASTI', 'MENGERATKAN', 'MENGESAHKAN',
+    'MENGEMUKAKAN', 'MENGENAI', 'MENGENAL', 'MENGERATKAN', 'MENGESAHKAN',
     'MENGESAN', 'MENGETAHUI', 'MENGETUAI', 'MENGGALAKKAN', 'MENGGANTIKAN', 'MENGGUBAL',
     'MENGGUNAKAN', 'MENGHADAPI', 'MENGHADIRI', 'MENGHANTAR', 'MENGHAPUSKAN', 'MENGHARGAI',
     'MENGHASILKAN', 'MENGHUBUNGI', 'MENGIKUT', 'MENGIKUTI', 'MENGIRINGI', 'MENGISI',
@@ -1005,7 +1005,7 @@
     'NAUNG', 'NAUNGAN', 'NEGARA', 'NEGARAWAN', 'NEGATIF', 'NEGERI', 'NELAYAN', 'NENEK',
     'NETRAL', 'NIAGA', 'NIAT', 'NIKAH', 'NIKMAT', 'NILAI', 'NILAIAN', 'NILAM', 'NISBAH',
     'NISCAYA', 'NODA', 'NOMBOR', 'NORMA', 'NORMAL', 'NOTA', 'NOTIS', 'NOVEMBER', 'NUANSA',
-    'NUKLEAR', 'NURANI', 'NUSANTARA', 'NYATA', 'NYATAAN', 'NYawa', 'NYAWA', 'NYENYAK',
+    'NUKLEAR', 'NURANI', 'NUSANTARA', 'NYATA', 'NYATAAN', 'NYAWA', 'NYENYAK',
     'OBJEK', 'OBJEKTIF', 'OKTOBER', 'OLAH', 'OLAHAN', 'OLAHRAGA', 'OLEH', 'OLIMPIK',
     'OMBAK', 'OPERASI', 'OPERATOR', 'OPTIMA', 'OPTIMUM', 'ORANG', 'ORGANISASI', 'ORIENTASI',
     'ORISINAL', 'OTAK', 'OTOMATIK', 'OTOT', 'OUTREACH', 'PABILA', 'PACU', 'PACUAN', 'PADA',
@@ -1114,7 +1114,7 @@
     'PESAKIT', 'PESAN', 'PESANAN', 'PESARA', 'PESAT', 'PESAWAT', 'PESERTA', 'PESISIR',
     'PESTA', 'PESURUHJAYA', 'PETA', 'PETANG', 'PETANI', 'PETI', 'PETIKAN', 'PETUGAS',
     'PETUNJUK', 'PIAGAM', 'PIALA', 'PIAWAI', 'PIAWAIAN', 'PIDATO', 'PIHAK', 'PILIH',
-    'PILIHAN', 'PILIHANRAYA', 'PIMPIN', 'PIMPINAN', 'PINANG', 'PINDAH', 'PINDAHAN',
+    'PILIHAN', 'PIMPIN', 'PIMPINAN', 'PINANG', 'PINDAH', 'PINDAHAN',
     'PINDA', 'PINDAAN', 'PINGAT', 'PINGGIR', 'PINJAM', 'PINJAMAN', 'PINTAR', 'PINTU',
     'PISAH', 'PISAU', 'PLAN', 'PLATFORM', 'PLENO', 'POLIS', 'POLISI', 'POLITEKNIK',
     'POLITIK', 'PONDOK', 'POPULASI', 'POPULAR', 'PORTAL', 'POS', 'POSITIF', 'POSTER',
@@ -1133,7 +1133,7 @@
     'RANGSANG', 'RANGSANGAN', 'RANTAI', 'RANTAIAN', 'RANTAU', 'RAPI', 'RAPAT', 'RASA',
     'RASMI', 'RASIONAL', 'RASUAH', 'RATA', 'RATUS', 'RAWAT', 'RAWATAN', 'RAYA', 'RAYU',
     'RAYUAN', 'REAKSI', 'REALITI', 'REBAH', 'REBUT', 'REDA', 'REFORMASI', 'REHAT',
-    'REKA', 'REKAAN', 'REKABENTUK', 'REKOD', 'REKREASI', 'RELA', 'RELEVAN', 'REMAJA',
+    'REKA', 'REKAAN', 'REKOD', 'REKREASI', 'RELA', 'RELEVAN', 'REMAJA',
     'REMBIA', 'REMPAH', 'RENDAH', 'RENDAM', 'RENCANA', 'RENTAS', 'RENTETAN', 'REPUTASI',
     'RESIT', 'RESMI', 'RESOLUSI', 'RESPON', 'RESPONS', 'RESTORAN', 'RETAK', 'RIADAH',
     'RIBU', 'RIBUT', 'RINGAN', 'RINGGIT', 'RINGKAS', 'RINGKASAN', 'RINTANG', 'RINTANGAN',
@@ -1153,7 +1153,7 @@
     'SAYAP', 'SAYEMBARA', 'SAYUR', 'SEBAB', 'SEBAGAI', 'SEBAGAIMANA', 'SEBAHAGIAN',
     'SEBAIK', 'SEBALIK', 'SEBALIKNYA', 'SEBANG', 'SEBAR', 'SEBARAN', 'SEBARANG',
     'SEBELAH', 'SEBELAS', 'SEBELUM', 'SEBELUMNYA', 'SEBENAR', 'SEBENARNYA', 'SEBERANG',
-    'SEBUT', 'SEBUTAN', 'SEBUTHARGA', 'SECARA', 'SEDANG', 'SEDANGKAN', 'SEDAR',
+    'SEBUT', 'SEBUTAN', 'SECARA', 'SEDANG', 'SEDANGKAN', 'SEDAR',
     'SEDEKAH', 'SEDERHANA', 'SEDIA', 'SEDIAAN', 'SEDIH', 'SEDIKIT', 'SEDUT', 'SEGALA',
     'SEGAR', 'SEGERA', 'SEGI', 'SEHARI', 'SEHARIAN', 'SEHARUSNYA', 'SEHAT', 'SEHINGGA',
     'SEIMBANG', 'SEIRING', 'SEJAHTERA', 'SEJAK', 'SEJARAH', 'SEJUK', 'SEKAT', 'SEKATAN',
@@ -1230,10 +1230,10 @@
     'TUDUH', 'TUDUHAN', 'TUGAS', 'TUGASAN', 'TUHAN', 'TUJU', 'TUJUAN', 'TUJUH',
     'TUKAR', 'TUKARAN', 'TULANG', 'TULEN', 'TULIS', 'TULISAN', 'TULUS', 'TUMBUH',
     'TUMBUHAN', 'TUMPANG', 'TUMPU', 'TUMPUAN', 'TUNAI', 'TUNAS', 'TUNDA', 'TUNDUK',
-    'TUNGGAK', 'TUNGGAL', 'TUNGGU', 'TUNJANG', 'TUNJUK', 'TUNJUKAJAR', 'TUNTUT',
+    'TUNGGAK', 'TUNGGAL', 'TUNGGU', 'TUNJANG', 'TUNJUK', 'TUNTUT',
     'TUNTUTAN', 'TURUN', 'TURUT', 'TURUTAN', 'TUTUP', 'TUTUPAN', 'UBAH', 'UBAHAN',
-    'UBAHSUAI', 'UBAT', 'UBATAN', 'UCAP', 'UCAPAN', 'UDANG', 'UDARA', 'UFUK', 'UGUT',
-    'UGUTAN', 'UJI', 'UJIAN', 'UJIKAJI', 'UKIR', 'UKIRAN', 'UKUR', 'UKURAN', 'ULAMA',
+    'UBAT', 'UBATAN', 'UCAP', 'UCAPAN', 'UDANG', 'UDARA', 'UFUK', 'UGUT',
+    'UGUTAN', 'UJI', 'UJIAN', 'UKIR', 'UKIRAN', 'UKUR', 'UKURAN', 'ULAMA',
     'ULANG', 'ULANGAN', 'ULANGKAJI', 'ULAS', 'ULASAN', 'ULUNG', 'UMAT', 'UMRAH',
     'UMUM', 'UMUR', 'UNDANG', 'UNDANGAN', 'UNDI', 'UNDIAN', 'UNDUR', 'UNGGUL',
     'UNGKAP', 'UNGKAPAN', 'UNIK', 'UNIT', 'UNIVERSITI', 'UNJUR', 'UNJURAN', 'UNSUR',
@@ -1246,7 +1246,21 @@
     'WARTAWAN', 'WASIT', 'WASPADA', 'WATAK', 'WATAN', 'WAWASAN', 'WAWANCARA', 'WAYANG',
     'WEB', 'WENANG', 'WIBAWA', 'WILAYAH', 'WIRA', 'WIRAWATI', 'WUJUD', 'YAHUDI',
     'YAKIN', 'YAKNI', 'YANG', 'YATIM', 'YAYASAN', 'YURAN', 'ZAHIR', 'ZAKAT', 'ZAMAN',
-    'ZIARAH', 'ZIKIR', 'ZON', 'ZUHUR'
+    'ZIARAH', 'ZIKIR', 'ZON', 'ZUHUR',
+    'ADA', 'AKU', 'APA', 'API', 'APRESIASI', 'ASA', 'AYU', 'BAK', 'BAN', 'BAT', 'BAU',
+    'BEG', 'BESTARI', 'BIN', 'BOM', 'BOR', 'BOS', 'BOT', 'CAT', 'CEK', 'CIK', 'DIA',
+    'DOA', 'DOS', 'DUA', 'EJA', 'ELA', 'ELU', 'ERA', 'ESA', 'GAS', 'GEL', 'GEN', 'GOL',
+    'GUA', 'GUGUSAN', 'HAD', 'HAI', 'HAK', 'HAL', 'IBU', 'INI', 'INSANIAH', 'ITU', 'JAM',
+    'JOM', 'JUS', 'KAD', 'KAH', 'KAK', 'KARAMAH', 'KAU', 'KEK', 'KEM', 'KES', 'KIT',
+    'KOD', 'KOS', 'KRU', 'LAH', 'LAP', 'LOK', 'LOT', 'MAK', 'MAS', 'MEI', 'MEL', 'MIN',
+    'MOD', 'NAK', 'NIL', 'NYA', 'OK', 'PAK', 'PAM', 'PAS', 'PAU', 'PEK', 'PEL', 'PEMBUDAYAAN',
+    'PEMERKASAAN', 'PEN', 'PENATARAN', 'PENGUPAYAAN', 'PIL', 'PIN', 'POS', 'PRA', 'PRO',
+    'PUN', 'RAK', 'RAM', 'REL', 'REM', 'ROD', 'ROH', 'ROK', 'ROS', 'ROT', 'RUH', 'RUM',
+    'SAH', 'SAP', 'SAT', 'SE', 'SEL', 'SEN', 'SET', 'SIA', 'SIM', 'SOP', 'SOS', 'SUB',
+    'SULUNG', 'SUP', 'SYOR', 'TAK', 'TAM', 'TAN', 'TAP', 'TAS', 'TAU', 'TEH', 'TEK', 'TEL',
+    'TERBILANG', 'TIN', 'TIP', 'TOK', 'TOL', 'TON', 'TOP', 'TUA', 'UBI', 'UJI', 'ULI',
+    'ULU', 'UMI', 'UNI', 'VALIDASI', 'VERIFIKASI', 'WAH', 'WAK', 'WAN', 'WAP', 'WAU',
+    'WEB', 'WEBINAR', 'WOK', 'WOL', 'YAH', 'YAK', 'YAM', 'YEN', 'YUK', 'ZAT', 'ZIP', 'ZOO'
   ];
 
   const EN_ROOT_WORDS = [
@@ -1411,7 +1425,16 @@
     'PRIORITISE', 'PRIORITIZE', 'PSYCHOLOGY', 'RECOGNISE', 'RECOGNIZE', 'RESPECT',
     'ROBOT', 'SEAM', 'SPECIALISE', 'SPECIALIZE', 'STANDARDISE', 'STANDARDIZE', 'STEM',
     'SUMMARISE', 'SUMMARIZE', 'SYNCHRONISE', 'SYNCHRONIZE', 'THEATER', 'THEATRE', 'THERAPY',
-    'THOUGHT', 'TOURISM', 'UTILISE', 'UTILIZE', 'VICTORY', 'WIRE', 'WONDER', 'WORTH'
+    'THOUGHT', 'TOURISM', 'UTILISE', 'UTILIZE', 'VICTORY', 'WIRE', 'WONDER', 'WORTH',
+    'ACT', 'AGE', 'AGO', 'ARE', 'ARM', 'ASK', 'BAD', 'BAN', 'BAR', 'BED', 'BIG', 'BIT',
+    'BOX', 'BOY', 'BUS', 'BUY', 'CAR', 'CAT', 'CUP', 'CUT', 'DID', 'EAR', 'ERA', 'EYE',
+    'FAR', 'FEW', 'FIT', 'FIX', 'FLY', 'FUN', 'GAP', 'GET', 'GOD', 'GOT', 'GUN', 'HAD',
+    'HAS', 'HER', 'HIM', 'HIS', 'HIT', 'HOT', 'ICE', 'ILL', 'KID', 'LAY', 'LED', 'LEG',
+    'LET', 'LIE', 'LOT', 'MAN', 'MAP', 'MEN', 'MET', 'MIX', 'NET', 'NOR', 'NOW', 'OLD',
+    'OUR', 'OWN', 'PAY', 'PEN', 'PET', 'PIN', 'PRO', 'PUT', 'RAW', 'RED', 'RID', 'ROW',
+    'RUN', 'SAD', 'SAT', 'SAW', 'SAY', 'SEA', 'SEE', 'SHE', 'SIT', 'SIX', 'SKY', 'SON',
+    'SUB', 'SUM', 'SUN', 'TEN', 'TIE', 'TIP', 'TOO', 'TOP', 'TRY', 'TWO', 'VAN', 'WAR',
+    'WAS', 'WET', 'WIN', 'WON', 'YET'
   ];
 
   const WHITELIST_TERMS = new Set([
@@ -1562,12 +1585,61 @@
     'REGISTRATON': 'REGISTRATION',
     'PARTICIPATON': 'PARTICIPATION',
     'COORDINATON': 'COORDINATION',
-    'IMPLEMENTATON': 'IMPLEMENTATION'
+    'IMPLEMENTATON': 'IMPLEMENTATION',
+    'BERKERJA': 'BEKERJA',
+    'IBUBAPA': 'IBU BAPA',
+    'PILIHANRAYA': 'PILIHAN RAYA',
+    'ATURCARA': 'ATUR CARA',
+    'REKABENTUK': 'REKA BENTUK',
+    'UBAHSUAI': 'UBAH SUAI',
+    'SEBUTHARGA': 'SEBUT HARGA',
+    'MENGENALPASTI': 'MENGENAL PASTI',
+    'UJIKAJI': 'UJI KAJI',
+    'TUNJUKAJAR': 'TUNJUK AJAR',
+    'KUATKUASA': 'KUAT KUASA',
+    'LANTIKN': 'LANTIKAN',
+    'MESYUART': 'MESYUARAT',
+    'PENGURSN': 'PENGURUSAN',
+    'PELAKSAN': 'PELAKSANAAN',
+    'KEMASKIN': 'KEMASKINI',
+    'PROGRAMN': 'PROGRAM',
+    'CADANGN': 'CADANGAN',
+    'RUJUKN': 'RUJUKAN',
+    'EDARN': 'EDARAN',
+    'HEBAHN': 'HEBAHAN',
+    'AGIHN': 'AGIHAN',
+    'LATIHN': 'LATIHAN',
+    'SEMAKN': 'SEMAKAN',
+    'SRT': 'SURAT',
+    'TJK': 'TAJUK',
+    'TRK': 'TARIKH',
+    'YNG': 'YANG',
+    'DGN': 'DENGAN',
+    'UTK': 'UNTUK',
+    'KPD': 'KEPADA',
+    'DRP': 'DARIPADA',
+    'BGI': 'BAGI',
+    'SLA': 'SILA',
+    'HRI': 'HARI',
+    'UNT': 'UNIT',
+    'FIL': 'FAIL',
+    'KRS': 'KURSUS',
+    'BNGKL': 'BENGKEL',
+    'PRGRM': 'PROGRAM',
+    'MSYRT': 'MESYUARAT',
+    'LPRN': 'LAPORAN',
+    'JMTN': 'JEMPUTAN',
+    'TNDKN': 'TINDAKAN',
+    'PRKRA': 'PERKARA',
+    'SKLH': 'SEKOLAH',
+    'PGWAI': 'PEGAWAI',
+    'KMTN': 'KEMENTERIAN',
+    'JBTN': 'JABATAN'
   };
 
   const BM_SET = new Set(BM_ROOT_WORDS.map(w => w.toUpperCase()));
   const EN_SET = new Set(EN_ROOT_WORDS.map(w => w.toUpperCase()));
-  const ALL_DICT_WORDS = Array.from(new Set([...BM_SET, ...EN_SET]));
+  const ALL_DICT_WORDS = Array.from(new Set([...BM_SET, ...EN_SET, ...WHITELIST_TERMS]));
 
   const MALAYSIAN_GIVEN_NAMES = new Set([
     'MUHAMMAD', 'MOHAMAD', 'MOHD', 'MUHAMAD', 'AHMAD', 'ABDUL', 'ABDULLAH', 'ABU', 'ADAM',
@@ -1978,18 +2050,6 @@
       }
     }
 
-    if (/^[A-Z]{2,3}$/.test(upper)) {
-      return true;
-    }
-
-    if (/^[BCDFGHJKLMNPQRSTVWXYZ]{2,8}$/.test(upper)) {
-      return true;
-    }
-
-    if (/^[A-Z]{2,8}$/.test(upper) && /[BCDFGHJKLMNPQRSTVWXYZ]{3,}/.test(upper) && !/(STR|SCR|SPR|SPL|SCH|THR|NGK|NGG|MPR|MBR|NDR|NTR)/.test(upper)) {
-      return true;
-    }
-
     return false;
   }
 
@@ -2088,9 +2148,12 @@
 
     const maxDist = upper.length <= 4 ? 1 : 2;
     const scored = [];
+    const candidatePool = customDictWords.size > 0
+      ? Array.from(new Set([...ALL_DICT_WORDS, ...customDictWords]))
+      : ALL_DICT_WORDS;
 
-    for (let i = 0; i < ALL_DICT_WORDS.length; i++) {
-      const candidate = ALL_DICT_WORDS[i];
+    for (let i = 0; i < candidatePool.length; i++) {
+      const candidate = candidatePool[i];
       if (seen.has(candidate)) continue;
       if (Math.abs(candidate.length - upper.length) > maxDist) continue;
       if (candidate[0] !== upper[0] && candidate[candidate.length - 1] !== upper[upper.length - 1]) {
@@ -2298,7 +2361,11 @@
       const coveredByPhrase = issues.some(existing => item.start >= existing.start && item.end <= existing.end);
       if (coveredByPhrase) continue;
 
-      if (token.includes('/')) continue;
+      if (token.includes('/')) {
+        if (/\d/.test(token) || PERSON_RELATION_MARKERS.has(item.cleanAlpha)) continue;
+        const slashParts = item.cleanAlpha.split('/').filter(Boolean);
+        if (slashParts.length > 1 && slashParts.every(part => isKnownWord(part, activeDict, contextInfo))) continue;
+      }
       if (token.includes('.')) {
         if (isAcronymToken(token, contextInfo) || /^[A-Za-z0-9.-]+$/.test(token)) continue;
       }

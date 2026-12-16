@@ -94,7 +94,7 @@ function setupEventListeners() {
       evaluatePublicTajukSpelling();
     });
     tajukInput.addEventListener('blur', () => {
-      evaluatePublicTajukSpelling();
+      evaluatePublicTajukSpelling(true);
     });
   }
   window.addEventListener('spellcheckDictionaryUpdated', () => {
@@ -759,6 +759,50 @@ async function handleFormSubmit(e) {
   if (!currentFileUrl) return showMessage("Pautan fail tidak dijumpai. Sila muat naik dokumen semula.", "error");
   if (globalSelected.size === 0) return showMessage("Sila pilih sekurang-kurangnya 1 penerima.", "error");
 
+  const tajukInputEl = document.getElementById('tajukProgram');
+  const tajukRawVal = tajukInputEl ? String(tajukInputEl.value || '').trim() : '';
+  if (tajukRawVal && window.SpellcheckEngine && typeof window.SpellcheckEngine.analyzeText === 'function') {
+    if (typeof window.SpellcheckEngine.ensureReady === 'function') {
+      await window.SpellcheckEngine.ensureReady();
+    }
+    evaluatePublicTajukSpelling(true);
+    const unresolvedIssues = window.SpellcheckEngine
+      .analyzeText(tajukRawVal, { preserveOriginalCase: false })
+      .filter(item => !publicSpellSessionIgnored.has(item.word));
+
+    if (unresolvedIssues.length > 0 && typeof window.Swal !== 'undefined' && typeof window.Swal.fire === 'function') {
+      const flaggedList = unresolvedIssues
+        .map(item => {
+          const topSug = Array.isArray(item.suggestions) && item.suggestions.length > 0
+            ? ` (Cadangan: ${item.suggestions.slice(0, 2).map(s => s.word).join(' / ')})`
+            : '';
+          return `• ${item.word}${topSug}`;
+        })
+        .join('\n');
+
+      const confirmSpell = await window.Swal.fire({
+        title: 'Semakan Ejaan Tajuk Surat',
+        text: `Sistem mengesan ${unresolvedIssues.length} perkataan disyaki salah eja pada Perkara / Tajuk Surat:\n\n${flaggedList}\n\nAdakah anda pasti mahu meneruskan penghantaran tanpa membetulkan ejaan tersebut?`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#4f46e5',
+        cancelButtonColor: '#ef4444',
+        confirmButtonText: 'Teruskan Hantar',
+        cancelButtonText: 'Semak & Betulkan',
+        customClass: {
+          popup: 'rounded-2xl',
+          confirmButton: 'text-sm font-bold',
+          cancelButton: 'text-sm font-bold'
+        }
+      });
+
+      if (!confirmSpell || !confirmSpell.isConfirmed) {
+        if (tajukInputEl) tajukInputEl.focus();
+        return;
+      }
+    }
+  }
+
   isSubmittingForm = true;
   setLoading(true, "Mengesahkan Sambungan & Hierarki...");
 
@@ -1076,7 +1120,7 @@ function applyPublicTajukSuggestion(startIdx, endIdx, replacementWord, appendSpa
   evaluatePublicTajukSpelling();
 }
 
-function evaluatePublicTajukSpelling() {
+function evaluatePublicTajukSpelling(isBlurred = false) {
   const tajukInput = document.getElementById('tajukProgram');
   const container = getPublicSpellcheckContainer();
   const tabDaftar = document.getElementById('tabDaftar');
@@ -1093,8 +1137,10 @@ function evaluatePublicTajukSpelling() {
     return;
   }
 
+  const isFieldFocused = !isBlurred && document.activeElement === tajukInput;
   const activeCtx = getActiveWordContextAtCursor(tajukInput);
   const completionSuggestions = (
+    isFieldFocused &&
     activeCtx.upperWord.length >= 2 &&
     typeof window.SpellcheckEngine.suggestCompletions === 'function'
   )
@@ -1104,7 +1150,7 @@ function evaluatePublicTajukSpelling() {
   const allIssues = typeof window.SpellcheckEngine.analyzeText === 'function'
     ? window.SpellcheckEngine.analyzeText(rawText, { preserveOriginalCase: false })
     : [];
-  const isCaretAtWordEnd = activeCtx.caretPos === activeCtx.end && activeCtx.upperWord.length >= 2;
+  const isCaretAtWordEnd = isFieldFocused && activeCtx.caretPos === activeCtx.end && activeCtx.upperWord.length >= 2;
   const issues = allIssues.filter(item => {
     if (publicSpellSessionIgnored.has(item.word)) return false;
     if (
