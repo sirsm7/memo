@@ -16,6 +16,8 @@
   const savingSpellMemoIds = new Set();
   let activeInlineDictKey = null;
   const inlineDictDraftValues = new Map();
+  let activeFullTitleEditMemoId = null;
+  const fullTitleEditDrafts = new Map();
   let hasCompletedInitialSpellScan = false;
   const customDictWords = new Set();
   let customDictRows = [];
@@ -2809,9 +2811,109 @@
       const tdTitle = document.createElement('td');
       tdTitle.className = 'p-3 border-b align-top space-y-2';
 
-      tdTitle.appendChild(buildHighlightedTitleNode(item.currentTitle, item.issues));
+      const isFullTitleEditing = activeFullTitleEditMemoId === m.id;
+      const isSavingMemo = savingSpellMemoIds.has(m.id);
 
-      if (savingSpellMemoIds.has(m.id)) {
+      if (isFullTitleEditing) {
+        const titleTextarea = document.createElement('textarea');
+        titleTextarea.id = `spellFullTitleInput_${m.id}`;
+        titleTextarea.rows = 3;
+        titleTextarea.disabled = isSavingMemo;
+        titleTextarea.value = fullTitleEditDrafts.has(m.id)
+          ? fullTitleEditDrafts.get(m.id)
+          : item.currentTitle;
+        titleTextarea.className = 'w-full text-xs font-semibold text-slate-800 leading-relaxed bg-amber-50/40 p-2.5 rounded-lg border-2 border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-300 uppercase resize-y';
+        titleTextarea.addEventListener('input', function() {
+          const selStart = this.selectionStart;
+          const selEnd = this.selectionEnd;
+          const upperVal = this.value.toUpperCase();
+          if (this.value !== upperVal) {
+            this.value = upperVal;
+            if (typeof this.setSelectionRange === 'function') {
+              this.setSelectionRange(selStart, selEnd);
+            }
+          }
+          fullTitleEditDrafts.set(m.id, upperVal);
+        });
+        titleTextarea.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' && !ev.shiftKey) {
+            ev.preventDefault();
+            window.saveFullTitleEdit(m.id);
+          } else if (ev.key === 'Escape') {
+            ev.preventDefault();
+            window.cancelFullTitleEdit(m.id);
+          }
+        });
+        tdTitle.appendChild(titleTextarea);
+      } else {
+        tdTitle.appendChild(buildHighlightedTitleNode(item.currentTitle, item.issues));
+      }
+
+      const titleActionsRow = document.createElement('div');
+      titleActionsRow.className = 'flex flex-wrap items-center gap-2';
+
+      const rawFileUrl = String(m.file_url || '').trim();
+      const hasValidFileUrl = /^https?:\/\//i.test(rawFileUrl);
+
+      if (hasValidFileUrl) {
+        const btnOpenLetter = document.createElement('a');
+        btnOpenLetter.href = rawFileUrl;
+        btnOpenLetter.target = '_blank';
+        btnOpenLetter.rel = 'noopener noreferrer';
+        btnOpenLetter.className = 'min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 inline-flex items-center gap-1.5 transition-colors shadow-xs';
+        btnOpenLetter.title = 'Buka salinan surat rasmi dalam tab baharu';
+        btnOpenLetter.appendChild(createSpellSvg('M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14', 'w-3.5 h-3.5'));
+        btnOpenLetter.appendChild(document.createTextNode('Buka Surat'));
+        titleActionsRow.appendChild(btnOpenLetter);
+      } else {
+        const btnNoLetter = document.createElement('button');
+        btnNoLetter.type = 'button';
+        btnNoLetter.disabled = true;
+        btnNoLetter.className = 'min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-400 border border-slate-200 inline-flex items-center gap-1.5 cursor-not-allowed';
+        btnNoLetter.appendChild(createSpellSvg('M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14', 'w-3.5 h-3.5'));
+        btnNoLetter.appendChild(document.createTextNode('Tiada Fail Surat'));
+        titleActionsRow.appendChild(btnNoLetter);
+      }
+
+      if (isFullTitleEditing) {
+        const btnSaveFullTitle = document.createElement('button');
+        btnSaveFullTitle.type = 'button';
+        btnSaveFullTitle.disabled = isSavingMemo;
+        btnSaveFullTitle.className = 'min-h-[32px] px-3 py-1 rounded-lg text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 transition-colors shadow-xs disabled:opacity-50 disabled:cursor-not-allowed';
+        btnSaveFullTitle.appendChild(createSpellSvg('M5 13l4 4L19 7', 'w-3.5 h-3.5'));
+        btnSaveFullTitle.appendChild(document.createTextNode('Simpan Tajuk'));
+        btnSaveFullTitle.addEventListener('click', () => {
+          window.saveFullTitleEdit(m.id);
+        });
+
+        const btnCancelFullTitle = document.createElement('button');
+        btnCancelFullTitle.type = 'button';
+        btnCancelFullTitle.disabled = isSavingMemo;
+        btnCancelFullTitle.className = 'min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-200 hover:bg-slate-300 text-slate-700 inline-flex items-center transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
+        btnCancelFullTitle.textContent = 'Batal';
+        btnCancelFullTitle.addEventListener('click', () => {
+          window.cancelFullTitleEdit(m.id);
+        });
+
+        titleActionsRow.appendChild(btnSaveFullTitle);
+        titleActionsRow.appendChild(btnCancelFullTitle);
+      } else {
+        const btnEditFullTitle = document.createElement('button');
+        btnEditFullTitle.type = 'button';
+        btnEditFullTitle.disabled = isSavingMemo;
+        btnEditFullTitle.className = 'min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 inline-flex items-center gap-1.5 transition-colors shadow-xs disabled:opacity-50 disabled:cursor-not-allowed';
+        btnEditFullTitle.title = 'Sunting keseluruhan tajuk surat secara terus';
+        btnEditFullTitle.appendChild(createSpellSvg('M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z', 'w-3.5 h-3.5'));
+        btnEditFullTitle.appendChild(document.createTextNode('Edit Tajuk Penuh'));
+        btnEditFullTitle.addEventListener('click', () => {
+          window.startFullTitleEdit(m.id);
+        });
+        titleActionsRow.appendChild(btnEditFullTitle);
+      }
+
+      tdTitle.appendChild(titleActionsRow);
+
+      if (isSavingMemo) {
         const savingBadge = document.createElement('div');
         savingBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-md bg-indigo-50 border border-indigo-200 text-[11px] font-bold text-indigo-700';
         savingBadge.textContent = 'Menyimpan kemaskini tajuk...';
@@ -3078,6 +3180,10 @@
 
     activeInlineDictKey = null;
     inlineDictDraftValues.clear();
+    if (activeFullTitleEditMemoId === memoId) {
+      activeFullTitleEditMemoId = null;
+      fullTitleEditDrafts.delete(memoId);
+    }
     spellcheckDraftEdits.set(memoId, updatedText);
 
     const previousTitle = item ? item.originalTitle : '';
@@ -3328,6 +3434,10 @@
 
       activeInlineDictKey = null;
       inlineDictDraftValues.delete(inlineKey);
+      if (activeFullTitleEditMemoId === memoId) {
+        activeFullTitleEditMemoId = null;
+        fullTitleEditDrafts.delete(memoId);
+      }
 
       if (cleanCorrected === issue.word) {
         uniqueTokens.forEach(w => applyDictionaryWordAddedLocally(w));
@@ -4293,6 +4403,70 @@
     }
   }
 
+  window.startFullTitleEdit = function(memoId) {
+    if (savingSpellMemoIds.has(memoId)) return;
+    const item = spellcheckIssuesCache.find(x => x.memo.id === memoId);
+    if (!item) return;
+
+    activeInlineDictKey = null;
+    activeFullTitleEditMemoId = memoId;
+    if (!fullTitleEditDrafts.has(memoId)) {
+      fullTitleEditDrafts.set(memoId, item.currentTitle);
+    }
+    renderSpellcheckTable(true);
+    requestAnimationFrame(() => {
+      const textareaEl = document.getElementById(`spellFullTitleInput_${memoId}`);
+      if (textareaEl) {
+        textareaEl.focus();
+        if (typeof textareaEl.setSelectionRange === 'function') {
+          const endPos = textareaEl.value.length;
+          textareaEl.setSelectionRange(endPos, endPos);
+        }
+      }
+    });
+  };
+
+  window.cancelFullTitleEdit = function(memoId) {
+    if (activeFullTitleEditMemoId === memoId) {
+      activeFullTitleEditMemoId = null;
+    }
+    fullTitleEditDrafts.delete(memoId);
+    renderSpellcheckTable(true);
+  };
+
+  window.saveFullTitleEdit = async function(memoId) {
+    if (savingSpellMemoIds.has(memoId)) return;
+    const item = spellcheckIssuesCache.find(x => x.memo.id === memoId);
+    const inputEl = document.getElementById(`spellFullTitleInput_${memoId}`);
+    const rawVal = inputEl
+      ? inputEl.value
+      : (fullTitleEditDrafts.has(memoId) ? fullTitleEditDrafts.get(memoId) : (item ? item.currentTitle : ''));
+    const cleanTitle = String(rawVal || '').replace(/\s+/g, ' ').trim().toUpperCase();
+
+    if (!cleanTitle) {
+      if (typeof window.showMessage === 'function') {
+        window.showMessage('Perkara / Tajuk Surat tidak boleh dibiarkan kosong.', 'error');
+      }
+      if (inputEl) inputEl.focus();
+      return;
+    }
+
+    activeFullTitleEditMemoId = null;
+    fullTitleEditDrafts.delete(memoId);
+
+    if (item && cleanTitle === item.originalTitle) {
+      renderSpellcheckTable(true);
+      showSpellcheckInfoToast('Tiada perubahan pada tajuk surat.');
+      return;
+    }
+
+    await persistCorrectedMemoTitle(
+      memoId,
+      cleanTitle,
+      `Tajuk surat #${memoId} berjaya dikemaskini.`
+    );
+  };
+
   window.saveSingleSpellFix = async function(memoId) {
     const cachedItem = spellcheckIssuesCache.find(x => x.memo.id === memoId);
     const targetTitle = cachedItem ? cachedItem.currentTitle : (spellcheckDraftEdits.get(memoId) || '');
@@ -4436,7 +4610,15 @@
     if (isSpellcheckSectionVisible()) {
       buildSpellcheckShellIfNeeded();
       updateSummaryStats();
-      applySpellcheckFilterAndRender(preserveScroll);
+      const activeEl = document.activeElement;
+      const isEditingFullTitle = Boolean(
+        activeFullTitleEditMemoId !== null &&
+        activeEl &&
+        activeEl.id === `spellFullTitleInput_${activeFullTitleEditMemoId}`
+      );
+      if (!isEditingFullTitle) {
+        applySpellcheckFilterAndRender(preserveScroll);
+      }
     }
   };
 
