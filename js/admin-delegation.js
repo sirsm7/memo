@@ -5,6 +5,158 @@ var managerMemoData = typeof managerMemoData !== 'undefined' ? managerMemoData :
 var managerSelected = typeof managerSelected !== 'undefined' ? managerSelected : new Map();
 var managerSelectedMemos = typeof managerSelectedMemos !== 'undefined' ? managerSelectedMemos : new Set();
 var isProcessingTppdBatch = false;
+var activeManagerAsalKey = '';
+
+function isSuperAdminDelegationUser() {
+  const activeAdmin = window.currentAdmin || (typeof currentAdmin !== 'undefined' ? currentAdmin : null);
+  return Boolean(activeAdmin && String(activeAdmin.role || '').trim().toUpperCase() === 'SUPER ADMIN');
+}
+
+function extractPenerimaAsalDisplay(row) {
+  if (!row || !row.nama_penerima) return '';
+  return String(row.nama_penerima).split(',')[0].trim().replace(/\s+/g, ' ');
+}
+
+function extractPenerimaAsalKey(row) {
+  const display = extractPenerimaAsalDisplay(row);
+  return display ? display.toUpperCase() : '';
+}
+
+function bindManagerAsalControls() {
+  const selectEl = document.getElementById('tppdSelectByAsal');
+  const clearBtn = document.getElementById('btnTppdClearAsal');
+
+  if (selectEl && !selectEl.dataset.bound) {
+    selectEl.dataset.bound = 'true';
+    selectEl.addEventListener('change', function() {
+      window.selectManagerMemosByAsal(this.value);
+    });
+  }
+
+  if (clearBtn && !clearBtn.dataset.bound) {
+    clearBtn.dataset.bound = 'true';
+    clearBtn.addEventListener('click', () => {
+      window.clearManagerMemoSelection();
+    });
+  }
+}
+
+function syncManagerCheckAllState(pageRecords) {
+  const checkAllBox = document.getElementById('tppdCheckAll');
+  if (!checkAllBox) return;
+
+  const list = Array.isArray(pageRecords) ? pageRecords : [];
+  if (list.length === 0) {
+    checkAllBox.checked = false;
+    checkAllBox.indeterminate = false;
+    checkAllBox.disabled = true;
+    return;
+  }
+
+  checkAllBox.disabled = false;
+  const selectedCount = list.filter(r => managerSelectedMemos.has(r.id)).length;
+  checkAllBox.checked = selectedCount === list.length;
+  checkAllBox.indeterminate = selectedCount > 0 && selectedCount < list.length;
+}
+
+function syncManagerAsalStatusUI() {
+  const infoEl = document.getElementById('tppdSelectByAsalInfo');
+  const clearBtn = document.getElementById('btnTppdClearAsal');
+  const selectEl = document.getElementById('tppdSelectByAsal');
+
+  if (!isSuperAdminDelegationUser()) {
+    if (infoEl) {
+      infoEl.textContent = '';
+      infoEl.classList.add('hidden');
+    }
+    if (clearBtn) {
+      clearBtn.classList.add('hidden');
+    }
+    return;
+  }
+
+  const selectedCount = managerSelectedMemos.size;
+  if (infoEl) {
+    if (selectedCount > 0) {
+      infoEl.textContent = activeManagerAsalKey
+        ? `${selectedCount} surat sepadan ditanda`
+        : `${selectedCount} surat ditanda`;
+      infoEl.classList.remove('hidden');
+    } else {
+      infoEl.textContent = '';
+      infoEl.classList.add('hidden');
+    }
+  }
+
+  if (clearBtn) {
+    clearBtn.classList.toggle('hidden', selectedCount === 0);
+  }
+
+  if (selectEl && selectEl.value !== activeManagerAsalKey) {
+    const hasOption = Array.from(selectEl.options).some(opt => opt.value === activeManagerAsalKey);
+    selectEl.value = hasOption ? activeManagerAsalKey : '';
+  }
+}
+
+function populateManagerAsalDropdown(data) {
+  const bar = document.getElementById('tppdAsalFilterBar');
+  const selectEl = document.getElementById('tppdSelectByAsal');
+  if (!bar || !selectEl) return;
+
+  if (!isSuperAdminDelegationUser()) {
+    bar.classList.add('hidden');
+    activeManagerAsalKey = '';
+    selectEl.textContent = '';
+    const hiddenOpt = document.createElement('option');
+    hiddenOpt.value = '';
+    hiddenOpt.textContent = '-- Pilih Nama Asal untuk Tanda Pukal --';
+    selectEl.appendChild(hiddenOpt);
+    syncManagerAsalStatusUI();
+    return;
+  }
+
+  bindManagerAsalControls();
+  bar.classList.remove('hidden');
+
+  const list = Array.isArray(data) ? data : [];
+  const countsMap = new Map();
+
+  list.forEach(row => {
+    const asalKey = extractPenerimaAsalKey(row);
+    if (!asalKey) return;
+    const existing = countsMap.get(asalKey);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      countsMap.set(asalKey, { label: asalKey, count: 1 });
+    }
+  });
+
+  const sortedEntries = Array.from(countsMap.entries()).sort((a, b) => a[1].label.localeCompare(b[1].label));
+
+  selectEl.textContent = '';
+  const defaultOpt = document.createElement('option');
+  defaultOpt.value = '';
+  defaultOpt.textContent = sortedEntries.length > 0
+    ? '-- Pilih Nama Asal untuk Tanda Pukal --'
+    : '-- Tiada Rekod Menunggu --';
+  selectEl.appendChild(defaultOpt);
+
+  sortedEntries.forEach(([key, meta]) => {
+    const opt = document.createElement('option');
+    opt.value = key;
+    opt.textContent = `${meta.label} (${meta.count} surat)`;
+    selectEl.appendChild(opt);
+  });
+
+  selectEl.disabled = sortedEntries.length === 0;
+
+  if (activeManagerAsalKey && !countsMap.has(activeManagerAsalKey)) {
+    activeManagerAsalKey = '';
+  }
+  selectEl.value = activeManagerAsalKey;
+  syncManagerAsalStatusUI();
+}
 
 function createDelegationSvgIcon(pathD, svgClass = 'w-3.5 h-3.5 mr-1') {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -96,6 +248,7 @@ async function loadManagerMemo() {
         managerSelectedMemos.delete(selectedId);
       }
     });
+    populateManagerAsalDropdown(managerMemoData);
     updateTppdBulkButton();
 
     renderManagerTable(managerMemoData);
@@ -130,6 +283,10 @@ async function loadManagerMemo() {
   } catch (error) {
     window.showMessage("Gagal memuatkan rekod delegasi: " + error.message, "error");
     managerMemoData = [];
+    managerSelectedMemos.clear();
+    activeManagerAsalKey = '';
+    populateManagerAsalDropdown(managerMemoData);
+    updateTppdBulkButton();
     renderManagerTable(managerMemoData);
   }
 }
@@ -148,6 +305,7 @@ function renderManagerTable(data) {
     emptyTd.textContent = 'Tiada rekod senarai menunggu dipaparkan.';
     emptyTr.appendChild(emptyTd);
     tbody.appendChild(emptyTr);
+    syncManagerCheckAllState([]);
     renderManagerMemoPagination(0);
     return;
   }
@@ -165,10 +323,12 @@ function renderManagerTable(data) {
 
   pageRecords.forEach(row => {
     const isChecked = managerSelectedMemos.has(row.id);
-    const penerimaAsal = row.nama_penerima ? row.nama_penerima.split(',')[0].trim() : '-';
+    const penerimaAsal = extractPenerimaAsalDisplay(row) || '-';
 
     const tr = document.createElement('tr');
-    tr.className = 'hover:bg-indigo-50/30 transition-colors';
+    tr.className = isChecked
+      ? 'bg-indigo-50/70 hover:bg-indigo-50 transition-colors'
+      : 'hover:bg-indigo-50/30 transition-colors';
 
     const tdCheck = document.createElement('td');
     tdCheck.className = 'p-4 border-b text-center align-top';
@@ -179,6 +339,9 @@ function renderManagerTable(data) {
     chk.className = 'tppd-memo-checkbox w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500 cursor-pointer transition-colors border-slate-300';
     chk.addEventListener('change', function() {
       toggleManagerMemoSelection(row.id, this.checked);
+      tr.className = this.checked
+        ? 'bg-indigo-50/70 hover:bg-indigo-50 transition-colors'
+        : 'hover:bg-indigo-50/30 transition-colors';
     });
     tdCheck.appendChild(chk);
     tr.appendChild(tdCheck);
@@ -250,11 +413,7 @@ function renderManagerTable(data) {
 
   tbody.appendChild(fragment);
 
-  const checkAllBox = document.getElementById('tppdCheckAll');
-  if (checkAllBox) {
-    const allPageSelected = pageRecords.length > 0 && pageRecords.every(r => managerSelectedMemos.has(r.id));
-    checkAllBox.checked = allPageSelected;
-  }
+  syncManagerCheckAllState(pageRecords);
 
   renderManagerMemoPagination(totalRecords);
 }
@@ -336,19 +495,20 @@ window.changeManagerMemoPage = function(targetPage) {
 window.toggleManagerMemoSelection = function(id, isChecked) {
   if (isChecked) managerSelectedMemos.add(id);
   else managerSelectedMemos.delete(id);
+
+  activeManagerAsalKey = '';
   updateTppdBulkButton();
 
-  const checkAllBox = document.getElementById('tppdCheckAll');
-  if (checkAllBox) {
-    const startIndex = (managerMemoCurrentPage - 1) * MANAGER_MEMO_PAGE_SIZE;
-    const pageRecords = managerMemoData.slice(startIndex, startIndex + MANAGER_MEMO_PAGE_SIZE);
-    checkAllBox.checked = pageRecords.length > 0 && pageRecords.every(r => managerSelectedMemos.has(r.id));
-  }
+  const startIndex = (managerMemoCurrentPage - 1) * MANAGER_MEMO_PAGE_SIZE;
+  const pageRecords = managerMemoData.slice(startIndex, startIndex + MANAGER_MEMO_PAGE_SIZE);
+  syncManagerCheckAllState(pageRecords);
 };
 
 window.toggleAllManagerMemos = function(isChecked) {
   const startIndex = (managerMemoCurrentPage - 1) * MANAGER_MEMO_PAGE_SIZE;
   const pageRecords = managerMemoData.slice(startIndex, startIndex + MANAGER_MEMO_PAGE_SIZE);
+
+  activeManagerAsalKey = '';
 
   pageRecords.forEach(r => {
     if (isChecked) managerSelectedMemos.add(r.id);
@@ -358,22 +518,78 @@ window.toggleAllManagerMemos = function(isChecked) {
   const checkboxes = document.querySelectorAll('.tppd-memo-checkbox');
   checkboxes.forEach(cb => {
     cb.checked = isChecked;
+    const rowEl = cb.closest('tr');
+    if (rowEl) {
+      rowEl.className = isChecked
+        ? 'bg-indigo-50/70 hover:bg-indigo-50 transition-colors'
+        : 'hover:bg-indigo-50/30 transition-colors';
+    }
   });
 
+  syncManagerCheckAllState(pageRecords);
   updateTppdBulkButton();
+};
+
+window.selectManagerMemosByAsal = function(asalKey) {
+  if (!isSuperAdminDelegationUser()) return;
+
+  const normalizedKey = String(asalKey || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  activeManagerAsalKey = normalizedKey;
+  managerSelectedMemos.clear();
+
+  if (normalizedKey) {
+    let firstMatchIndex = -1;
+    managerMemoData.forEach((row, idx) => {
+      if (extractPenerimaAsalKey(row) === normalizedKey) {
+        managerSelectedMemos.add(row.id);
+        if (firstMatchIndex === -1) {
+          firstMatchIndex = idx;
+        }
+      }
+    });
+
+    if (firstMatchIndex !== -1) {
+      const startIndex = (managerMemoCurrentPage - 1) * MANAGER_MEMO_PAGE_SIZE;
+      const endIndex = startIndex + MANAGER_MEMO_PAGE_SIZE;
+      const currentPageHasMatch = managerMemoData
+        .slice(startIndex, endIndex)
+        .some(row => extractPenerimaAsalKey(row) === normalizedKey);
+      if (!currentPageHasMatch) {
+        managerMemoCurrentPage = Math.floor(firstMatchIndex / MANAGER_MEMO_PAGE_SIZE) + 1;
+      }
+    } else {
+      activeManagerAsalKey = '';
+    }
+  }
+
+  updateTppdBulkButton();
+  renderManagerTable(managerMemoData);
+};
+
+window.clearManagerMemoSelection = function() {
+  activeManagerAsalKey = '';
+  managerSelectedMemos.clear();
+  const selectEl = document.getElementById('tppdSelectByAsal');
+  if (selectEl) selectEl.value = '';
+  updateTppdBulkButton();
+  renderManagerTable(managerMemoData);
 };
 
 function updateTppdBulkButton() {
   const btn = document.getElementById('btnPukalTppdAssign');
   const countSpan = document.getElementById('countPukalTppd');
-  if (!btn || !countSpan) return;
 
-  if (managerSelectedMemos.size > 0) {
-    btn.classList.remove('hidden');
-    countSpan.textContent = managerSelectedMemos.size;
-  } else {
-    btn.classList.add('hidden');
+  if (btn && countSpan) {
+    if (managerSelectedMemos.size > 0) {
+      btn.classList.remove('hidden');
+      countSpan.textContent = String(managerSelectedMemos.size);
+    } else {
+      countSpan.textContent = '0';
+      btn.classList.add('hidden');
+    }
   }
+
+  syncManagerAsalStatusUI();
 }
 
 function updateTppdBatchProgressUI(current, total, text) {

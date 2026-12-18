@@ -630,6 +630,24 @@
                     </div>
                     
                     <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                        <div id="tppdAsalFilterBar" class="hidden p-4 border-b border-slate-200 bg-slate-50">
+                            <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                                <div class="flex-1 min-w-0">
+                                    <label for="tppdSelectByAsal" class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                                        Tanda Automatik Mengikut Nama Asal (Super Admin)
+                                    </label>
+                                    <select id="tppdSelectByAsal" class="w-full sm:max-w-lg min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-medium text-slate-700 bg-white">
+                                        <option value="">-- Pilih Nama Asal untuk Tanda Pukal --</option>
+                                    </select>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span id="tppdSelectByAsalInfo" class="hidden text-xs font-bold text-indigo-700 bg-indigo-100 border border-indigo-200 px-3 py-2 rounded-lg whitespace-nowrap"></span>
+                                    <button type="button" id="btnTppdClearAsal" class="hidden min-h-[44px] px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold rounded-lg transition-colors text-xs whitespace-nowrap">
+                                        Nyahpilih Semua
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
                         <div class="overflow-x-auto overflow-y-auto max-h-[500px] custom-scrollbar relative">
                             <table class="w-full text-left border-collapse min-w-[850px]">
                                 <thead class="sticky top-0 bg-slate-100 z-10 shadow-sm text-slate-600 text-[11px] uppercase tracking-wider font-bold">
@@ -985,7 +1003,7 @@
     <script defer src="js/app-public.js?v=14"></script>
     <script defer src="js/app-analytics.js?v=4"></script>
     <script defer src="js/admin-core.js?v=10"></script>
-    <script defer src="js/admin-delegation.js?v=4"></script>
+    <script defer src="js/admin-delegation.js?v=5"></script>
     <script defer src="js/admin-crud.js?v=5"></script>
     <script defer src="js/admin-calendar.js?v=2"></script>
 
