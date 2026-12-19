@@ -7,6 +7,8 @@
   const LEGACY_DICT_STORAGE_KEY = 'memo_ag_custom_spell_dict_v1';
   const SPELLCHECK_PAGE_SIZE = 20;
 
+  let activeSpellScope = 'TAJUK';
+  let lastSpellScanWasSuperAdmin = false;
   let spellcheckCurrentPage = 1;
   let spellcheckIssuesCache = [];
   let spellcheckFilteredIssues = [];
@@ -18,6 +20,16 @@
   const inlineDictDraftValues = new Map();
   let activeFullTitleEditMemoId = null;
   const fullTitleEditDrafts = new Map();
+  let dariCurrentPage = 1;
+  let dariIssuesCache = [];
+  let dariFilteredIssues = [];
+  const dariDraftEdits = new Map();
+  const processedSpellDariValues = new Map();
+  const savingSpellDariMemoIds = new Set();
+  let activeDariInlineDictKey = null;
+  const dariInlineDictDraftValues = new Map();
+  let activeFullDariEditMemoId = null;
+  const fullDariEditDrafts = new Map();
   let hasCompletedInitialSpellScan = false;
   const customDictWords = new Set();
   let customDictRows = [];
@@ -87,6 +99,157 @@
     if (session.isSystemAdmin === true) return true;
     const role = String(session.role || '').trim().toUpperCase();
     return role === 'ADMIN' || role === 'SUPER ADMIN';
+  }
+
+  function isSuperAdminActive() {
+    const session = getActiveStaffSession();
+    if (!session) return false;
+    const role = String(session.role || '').trim().toUpperCase();
+    return role === 'SUPER ADMIN';
+  }
+
+  function normalizeSpellScope(scope) {
+    return String(scope || '').trim().toUpperCase() === 'DARI' ? 'DARI' : 'TAJUK';
+  }
+
+  function getEffectiveScope(scope) {
+    const target = normalizeSpellScope(scope);
+    if (target === 'DARI' && !isSuperAdminActive()) {
+      return 'TAJUK';
+    }
+    return target;
+  }
+
+  function getScopeMeta(scope = activeSpellScope) {
+    const target = getEffectiveScope(scope);
+    if (target === 'DARI') {
+      return {
+        scope: 'DARI',
+        dbField: 'dari',
+        label: 'Daripada Siapa',
+        itemLabel: 'pengirim',
+        fullEditBtnLabel: 'Edit Pengirim Penuh',
+        fullEditBtnTitle: 'Sunting keseluruhan ruang Daripada Siapa secara terus',
+        saveBtnLabel: 'Simpan Pengirim',
+        savingBadgeText: 'Menyimpan kemaskini pengirim...',
+        dictInputPrefix: 'spellDariDictInput_',
+        fullInputPrefix: 'spellFullDariInput_',
+        btnConfirmPrefix: 'btnConfirmDariDict_',
+        emptyErrorMsg: 'Ruang Daripada Siapa tidak boleh dibiarkan kosong.',
+        cleanMsg: 'Semua ruang Daripada Siapa mematuhi kamus Bahasa Melayu dan Bahasa Inggeris.'
+      };
+    }
+    return {
+      scope: 'TAJUK',
+      dbField: 'tajuk_program',
+      label: 'Tajuk Surat',
+      itemLabel: 'tajuk surat',
+      fullEditBtnLabel: 'Edit Tajuk Penuh',
+      fullEditBtnTitle: 'Sunting keseluruhan tajuk surat secara terus',
+      saveBtnLabel: 'Simpan Tajuk',
+      savingBadgeText: 'Menyimpan kemaskini tajuk...',
+      dictInputPrefix: 'spellDictInput_',
+      fullInputPrefix: 'spellFullTitleInput_',
+      btnConfirmPrefix: 'btnConfirmDict_',
+      emptyErrorMsg: 'Perkara / Tajuk Surat tidak boleh dibiarkan kosong.',
+      cleanMsg: 'Semua Perkara / Tajuk Surat mematuhi kamus Bahasa Melayu dan Bahasa Inggeris.'
+    };
+  }
+
+  function getScopeState(scope = activeSpellScope) {
+    const target = normalizeSpellScope(scope);
+    if (target === 'DARI') {
+      return {
+        get currentPage() { return dariCurrentPage; },
+        set currentPage(val) { dariCurrentPage = val; },
+        get issuesCache() { return dariIssuesCache; },
+        set issuesCache(val) { dariIssuesCache = val; },
+        get filteredIssues() { return dariFilteredIssues; },
+        set filteredIssues(val) { dariFilteredIssues = val; },
+        draftEdits: dariDraftEdits,
+        processedMap: processedSpellDariValues,
+        savingIds: savingSpellDariMemoIds,
+        get activeInlineDictKey() { return activeDariInlineDictKey; },
+        set activeInlineDictKey(val) { activeDariInlineDictKey = val; },
+        inlineDictDraftValues: dariInlineDictDraftValues,
+        get activeFullEditMemoId() { return activeFullDariEditMemoId; },
+        set activeFullEditMemoId(val) { activeFullDariEditMemoId = val; },
+        fullEditDrafts: fullDariEditDrafts
+      };
+    }
+    return {
+      get currentPage() { return spellcheckCurrentPage; },
+      set currentPage(val) { spellcheckCurrentPage = val; },
+      get issuesCache() { return spellcheckIssuesCache; },
+      set issuesCache(val) { spellcheckIssuesCache = val; },
+      get filteredIssues() { return spellcheckFilteredIssues; },
+      set filteredIssues(val) { spellcheckFilteredIssues = val; },
+      draftEdits: spellcheckDraftEdits,
+      processedMap: processedSpellMemoTitles,
+      savingIds: savingSpellMemoIds,
+      get activeInlineDictKey() { return activeInlineDictKey; },
+      set activeInlineDictKey(val) { activeInlineDictKey = val; },
+      inlineDictDraftValues: inlineDictDraftValues,
+      get activeFullEditMemoId() { return activeFullTitleEditMemoId; },
+      set activeFullEditMemoId(val) { activeFullTitleEditMemoId = val; },
+      fullEditDrafts: fullTitleEditDrafts
+    };
+  }
+
+  function syncSpellcheckRoleUI() {
+    const superAllowed = isSuperAdminActive();
+    if (!superAllowed) {
+      activeSpellScope = 'TAJUK';
+    }
+    const effective = getEffectiveScope(activeSpellScope);
+
+    const scopeBar = document.getElementById('spellcheckScopeBar');
+    if (scopeBar) {
+      scopeBar.classList.toggle('hidden', !superAllowed);
+    }
+
+    const btnTajuk = document.getElementById('btnSpellScopeTajuk');
+    const btnDari = document.getElementById('btnSpellScopeDari');
+    if (btnTajuk) {
+      btnTajuk.className = effective === 'TAJUK'
+        ? 'min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white shadow-sm inline-flex items-center transition-colors cursor-pointer'
+        : 'min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-600 border border-slate-300 hover:bg-slate-100 inline-flex items-center transition-colors cursor-pointer';
+    }
+    if (btnDari) {
+      btnDari.className = effective === 'DARI'
+        ? 'min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white shadow-sm inline-flex items-center transition-colors cursor-pointer'
+        : 'min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-600 border border-slate-300 hover:bg-slate-100 inline-flex items-center transition-colors cursor-pointer';
+    }
+
+    const titleText = document.getElementById('spellcheckShellTitleText');
+    if (titleText) {
+      titleText.textContent = effective === 'DARI'
+        ? 'Utiliti Semakan & Pembetulan Ejaan Daripada Siapa (BM & EN)'
+        : 'Utiliti Semakan & Pembetulan Ejaan Tajuk Surat (BM & EN)';
+    }
+
+    const descText = document.getElementById('spellcheckShellDescText');
+    if (descText) {
+      descText.textContent = effective === 'DARI'
+        ? 'Mengesan kesilapan menaip pada ruang Daripada Siapa (khusus SUPER ADMIN). Klik cadangan pembetulan atau tekan + Kamus untuk menyunting dan merekod terus ke kamus tanpa butang Simpan.'
+        : 'Mengesan kesilapan menaip pada Perkara / Tajuk Surat. Klik cadangan pembetulan atau tekan + Kamus untuk menyunting dan merekod terus ke kamus tanpa butang Simpan.';
+    }
+
+    const searchInput = document.getElementById('spellcheckSearchInput');
+    if (searchInput) {
+      searchInput.placeholder = effective === 'DARI'
+        ? 'Cari No. Rujukan, Pengirim, Tajuk, atau Perkataan...'
+        : 'Cari No. Rujukan, Tajuk, atau Perkataan...';
+    }
+
+    const colHeader = document.getElementById('spellcheckFieldColHeader');
+    if (colHeader) {
+      colHeader.textContent = effective === 'DARI'
+        ? 'Daripada Siapa & Sorotan Ejaan'
+        : 'Tajuk Surat & Sorotan Ejaan';
+    }
+
+    updateSpellcheckTabBadge();
   }
 
   function isSpellcheckSectionVisible() {
@@ -1478,7 +1641,11 @@
     'SAMB', 'TNB', 'TM', 'UNIFI', 'SSM', 'MOF', 'MOE', 'MOH', 'KDN', 'KKDW', 'KPKT', 'KBS',
     'KPWKM', 'MOT', 'MOST', 'MOSTI', 'NRES', 'PETRA', 'KUSKOP', 'KPDN', 'MITI', 'MINDEF',
     'KLN', 'JPM', 'ICU', 'EPU', 'INTAN', 'IKIM', 'BAITULMAL', 'ZAKAT', 'PPZ', 'LZS', 'MAIS',
-    'JAIN', 'UPEN', 'SUK', 'YBRS', 'PROF', 'MADYA', 'UST', 'USTZ', 'EN', 'PN', 'TN'
+    'JAIN', 'UPEN', 'SUK', 'YBRS', 'PROF', 'MADYA', 'UST', 'USTZ', 'EN', 'PN', 'TN',
+    'SDN', 'BHD', 'BERHAD', 'PLT', 'LLP', 'LTD', 'INC', 'ENTERPRISE', 'TRADING', 'HOLDINGS',
+    'RESOURCES', 'SOLUTIONS', 'SERVICES', 'TECHNOLOGIES', 'CONSULTANCY', 'VENTURES',
+    'SRJK', 'SMJK', 'SJK', 'SM', 'SMA', 'SMAP', 'SRA', 'SRIA', 'SRK', 'SRAI', 'SRKA',
+    'TABIKA', 'KEMAS', 'PERPADUAN', 'JKNM', 'JKN', 'PKD', 'MKN'
   ]);
 
   const COMMON_TYPO_MAP = {
@@ -2441,7 +2608,9 @@
   async function scanAllMemosForSpellingAsync(scanToken) {
     const memos = getActiveMemoList();
     const customDict = getCustomDictionary();
-    const results = [];
+    const includeDari = isSuperAdminActive();
+    const titleResults = [];
+    const dariResults = [];
     const chunkSize = 40;
 
     for (let i = 0; i < memos.length; i++) {
@@ -2452,27 +2621,63 @@
       const m = memos[i];
       if (m && m.tajuk_program) {
         const normalizedDbTitle = String(m.tajuk_program || '').replace(/\s+/g, ' ').trim().toUpperCase();
+        let skipTitle = false;
         if (processedSpellMemoTitles.has(m.id) && !spellcheckDraftEdits.has(m.id)) {
           if (processedSpellMemoTitles.get(m.id) === normalizedDbTitle) {
-            continue;
+            skipTitle = true;
+          } else {
+            processedSpellMemoTitles.delete(m.id);
           }
-          processedSpellMemoTitles.delete(m.id);
         }
 
-        const currentTitle = spellcheckDraftEdits.has(m.id)
-          ? spellcheckDraftEdits.get(m.id)
-          : normalizedDbTitle;
+        if (!skipTitle) {
+          const currentTitle = spellcheckDraftEdits.has(m.id)
+            ? spellcheckDraftEdits.get(m.id)
+            : normalizedDbTitle;
 
-        const issues = analyzeTitleSpelling(currentTitle, customDict);
-        if (issues.length > 0) {
-          const hasHighConfidence = issues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
-          results.push({
-            memo: m,
-            currentTitle: currentTitle,
-            originalTitle: normalizedDbTitle,
-            issues: issues,
-            hasHighConfidence: hasHighConfidence
-          });
+          const issues = analyzeTitleSpelling(currentTitle, customDict);
+          if (issues.length > 0) {
+            const hasHighConfidence = issues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
+            titleResults.push({
+              memo: m,
+              currentTitle: currentTitle,
+              originalTitle: normalizedDbTitle,
+              issues: issues,
+              hasHighConfidence: hasHighConfidence
+            });
+          }
+        }
+      }
+
+      if (includeDari && m && m.dari !== null && m.dari !== undefined) {
+        const normalizedDbDari = String(m.dari || '').replace(/\s+/g, ' ').trim().toUpperCase();
+        if (normalizedDbDari) {
+          let skipDari = false;
+          if (processedSpellDariValues.has(m.id) && !dariDraftEdits.has(m.id)) {
+            if (processedSpellDariValues.get(m.id) === normalizedDbDari) {
+              skipDari = true;
+            } else {
+              processedSpellDariValues.delete(m.id);
+            }
+          }
+
+          if (!skipDari) {
+            const currentDari = dariDraftEdits.has(m.id)
+              ? dariDraftEdits.get(m.id)
+              : normalizedDbDari;
+
+            const dariIssues = analyzeTitleSpelling(currentDari, customDict);
+            if (dariIssues.length > 0) {
+              const hasHighConfDari = dariIssues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
+              dariResults.push({
+                memo: m,
+                currentTitle: currentDari,
+                originalTitle: normalizedDbDari,
+                issues: dariIssues,
+                hasHighConfidence: hasHighConfDari
+              });
+            }
+          }
         }
       }
 
@@ -2487,17 +2692,58 @@
     if (memos.length > 0) {
       hasCompletedInitialSpellScan = true;
     }
-    spellcheckIssuesCache = results;
-    updateSpellcheckTabBadge(results.length);
-    return results;
+    spellcheckIssuesCache = titleResults;
+    if (includeDari) {
+      dariIssuesCache = dariResults;
+    } else {
+      dariIssuesCache = [];
+      dariFilteredIssues = [];
+      activeDariInlineDictKey = null;
+      activeFullDariEditMemoId = null;
+      activeSpellScope = 'TAJUK';
+    }
+    lastSpellScanWasSuperAdmin = includeDari;
+    updateSpellcheckTabBadge();
+    return { tajuk: titleResults, dari: dariResults };
   }
 
-  function updateSpellcheckTabBadge(count) {
+  function updateSpellcheckTabBadge() {
+    const superAllowed = isSuperAdminActive();
+    const tajukCount = spellcheckIssuesCache.length;
+    const dariCount = superAllowed ? dariIssuesCache.length : 0;
+    const totalCount = tajukCount + dariCount;
+
+    const subTabBtn = document.getElementById('subTabBtnEjaan');
+    if (subTabBtn) {
+      const labelSpan = subTabBtn.querySelector('span:not(#badgeSpellcheckCount)');
+      if (labelSpan) {
+        labelSpan.textContent = superAllowed
+          ? 'Semak Ejaan (Tajuk & Pengirim)'
+          : 'Semak Ejaan Tajuk';
+      }
+    }
+
+    const badgeTajuk = document.getElementById('badgeSpellScopeTajuk');
+    if (badgeTajuk) {
+      badgeTajuk.textContent = String(tajukCount);
+      badgeTajuk.className = tajukCount > 0
+        ? 'ml-1.5 px-2 py-0.5 text-[10px] font-extrabold rounded-full bg-red-100 text-red-700'
+        : 'ml-1.5 px-2 py-0.5 text-[10px] font-extrabold rounded-full bg-emerald-100 text-emerald-700';
+    }
+
+    const badgeDari = document.getElementById('badgeSpellScopeDari');
+    if (badgeDari) {
+      badgeDari.textContent = String(dariCount);
+      badgeDari.className = dariCount > 0
+        ? 'ml-1.5 px-2 py-0.5 text-[10px] font-extrabold rounded-full bg-red-100 text-red-700'
+        : 'ml-1.5 px-2 py-0.5 text-[10px] font-extrabold rounded-full bg-emerald-100 text-emerald-700';
+    }
+
     const badge = document.getElementById('badgeSpellcheckCount');
     if (!badge) return;
 
-    if (count > 0) {
-      badge.textContent = String(count);
+    if (totalCount > 0) {
+      badge.textContent = String(totalCount);
       badge.classList.remove('hidden');
     } else {
       badge.textContent = '0';
@@ -2536,10 +2782,14 @@
     const h3 = document.createElement('h3');
     h3.className = 'font-bold text-slate-800 text-base flex items-center';
     const icon = createSpellSvg('M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z', 'w-5 h-5 mr-2 text-indigo-600');
+    const titleSpan = document.createElement('span');
+    titleSpan.id = 'spellcheckShellTitleText';
+    titleSpan.textContent = 'Utiliti Semakan & Pembetulan Ejaan Tajuk Surat (BM & EN)';
     h3.appendChild(icon);
-    h3.appendChild(document.createTextNode('Utiliti Semakan & Pembetulan Ejaan Tajuk Surat (BM & EN)'));
+    h3.appendChild(titleSpan);
 
     const subP = document.createElement('p');
+    subP.id = 'spellcheckShellDescText';
     subP.className = 'text-xs text-slate-500 mt-1';
     subP.textContent = 'Mengesan kesilapan menaip pada Perkara / Tajuk Surat. Klik cadangan pembetulan atau tekan + Kamus untuk menyunting dan merekod terus ke kamus tanpa butang Simpan.';
 
@@ -2571,6 +2821,48 @@
     headerBar.appendChild(titleWrap);
     headerBar.appendChild(actionsWrap);
     container.appendChild(headerBar);
+
+    const scopeBar = document.createElement('div');
+    scopeBar.id = 'spellcheckScopeBar';
+    scopeBar.className = 'hidden px-4 py-3 bg-indigo-50/70 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-2';
+
+    const scopeBtnsWrap = document.createElement('div');
+    scopeBtnsWrap.className = 'flex flex-wrap items-center gap-2';
+
+    const btnScopeTajuk = document.createElement('button');
+    btnScopeTajuk.type = 'button';
+    btnScopeTajuk.id = 'btnSpellScopeTajuk';
+    btnScopeTajuk.className = 'min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white shadow-sm inline-flex items-center transition-colors cursor-pointer';
+    btnScopeTajuk.appendChild(document.createTextNode('Tajuk Surat'));
+    const badgeScopeTajuk = document.createElement('span');
+    badgeScopeTajuk.id = 'badgeSpellScopeTajuk';
+    badgeScopeTajuk.className = 'ml-1.5 px-2 py-0.5 text-[10px] font-extrabold rounded-full bg-emerald-100 text-emerald-700';
+    badgeScopeTajuk.textContent = '0';
+    btnScopeTajuk.appendChild(badgeScopeTajuk);
+    btnScopeTajuk.addEventListener('click', () => window.switchSpellcheckScope('TAJUK'));
+
+    const btnScopeDari = document.createElement('button');
+    btnScopeDari.type = 'button';
+    btnScopeDari.id = 'btnSpellScopeDari';
+    btnScopeDari.className = 'min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-600 border border-slate-300 hover:bg-slate-100 inline-flex items-center transition-colors cursor-pointer';
+    btnScopeDari.appendChild(document.createTextNode('Daripada Siapa'));
+    const badgeScopeDari = document.createElement('span');
+    badgeScopeDari.id = 'badgeSpellScopeDari';
+    badgeScopeDari.className = 'ml-1.5 px-2 py-0.5 text-[10px] font-extrabold rounded-full bg-emerald-100 text-emerald-700';
+    badgeScopeDari.textContent = '0';
+    btnScopeDari.appendChild(badgeScopeDari);
+    btnScopeDari.addEventListener('click', () => window.switchSpellcheckScope('DARI'));
+
+    scopeBtnsWrap.appendChild(btnScopeTajuk);
+    scopeBtnsWrap.appendChild(btnScopeDari);
+
+    const roleNote = document.createElement('span');
+    roleNote.className = 'text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-purple-100 text-purple-700 border border-purple-200 whitespace-nowrap';
+    roleNote.textContent = 'Akses Khas: SUPER ADMIN';
+
+    scopeBar.appendChild(scopeBtnsWrap);
+    scopeBar.appendChild(roleNote);
+    container.appendChild(scopeBar);
 
     const statsBar = document.createElement('div');
     statsBar.className = 'grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 bg-white border-b border-slate-200';
@@ -2606,7 +2898,8 @@
     searchInput.placeholder = 'Cari No. Rujukan, Tajuk, atau Perkataan...';
     searchInput.className = 'w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white';
     searchInput.addEventListener('input', () => {
-      spellcheckCurrentPage = 1;
+      const state = getScopeState(getEffectiveScope(activeSpellScope));
+      state.currentPage = 1;
       applySpellcheckFilterAndRender();
     });
     const searchIcon = createSpellSvg('M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z', 'w-4 h-4 text-slate-400 absolute left-3 top-2.5');
@@ -2629,7 +2922,8 @@
       langSelect.appendChild(opt);
     });
     langSelect.addEventListener('change', () => {
-      spellcheckCurrentPage = 1;
+      const state = getScopeState(getEffectiveScope(activeSpellScope));
+      state.currentPage = 1;
       applySpellcheckFilterAndRender();
     });
 
@@ -2648,11 +2942,12 @@
     const headRow = document.createElement('tr');
     const headers = [
       { text: 'ID & Rujukan', cls: 'p-3 border-b border-slate-200 w-44' },
-      { text: 'Tajuk Surat & Sorotan Ejaan', cls: 'p-3 border-b border-slate-200' },
+      { text: 'Tajuk Surat & Sorotan Ejaan', cls: 'p-3 border-b border-slate-200', id: 'spellcheckFieldColHeader' },
       { text: 'Cadangan Pembetulan & Kamus', cls: 'p-3 border-b border-slate-200 w-80' }
     ];
     headers.forEach(h => {
       const th = document.createElement('th');
+      if (h.id) th.id = h.id;
       th.className = h.cls;
       th.textContent = h.text;
       headRow.appendChild(th);
@@ -2675,16 +2970,18 @@
   }
 
   function updateSummaryStats() {
+    const targetScope = getEffectiveScope(activeSpellScope);
+    const state = getScopeState(targetScope);
     const elIssues = document.getElementById('spellcheckSummaryIssues');
     const elWords = document.getElementById('spellcheckSummaryWords');
     const elHigh = document.getElementById('spellcheckSummaryHighConf');
     const btnBulk = document.getElementById('btnSpellcheckBulkFix');
 
-    const totalIssues = spellcheckIssuesCache.length;
+    const totalIssues = state.issuesCache.length;
     let totalWords = 0;
     let highConfMemos = 0;
 
-    spellcheckIssuesCache.forEach(item => {
+    state.issuesCache.forEach(item => {
       totalWords += item.issues.length;
       if (item.hasHighConfidence) highConfMemos++;
     });
@@ -2696,10 +2993,12 @@
   }
 
   function applySpellcheckFilterAndRender(preserveScroll = false) {
+    const targetScope = getEffectiveScope(activeSpellScope);
+    const state = getScopeState(targetScope);
     const query = (document.getElementById('spellcheckSearchInput')?.value || '').trim().toLowerCase();
     const filterMode = document.getElementById('spellcheckFilterLang')?.value || 'ALL';
 
-    spellcheckFilteredIssues = spellcheckIssuesCache.filter(item => {
+    state.filteredIssues = state.issuesCache.filter(item => {
       if (filterMode === 'BM') {
         if (!item.issues.some(i => i.lang === 'BM' || i.lang === 'BM/EN')) return false;
       } else if (filterMode === 'EN') {
@@ -2711,9 +3010,10 @@
       if (!query) return true;
 
       const rujMatch = String(item.memo.no_rujukan || '').toLowerCase().includes(query);
-      const titleMatch = item.currentTitle.toLowerCase().includes(query);
+      const fieldMatch = item.currentTitle.toLowerCase().includes(query);
+      const extraTitleMatch = targetScope === 'DARI' && String(item.memo.tajuk_program || '').toLowerCase().includes(query);
       const wordMatch = item.issues.some(i => i.word.toLowerCase().includes(query));
-      return rujMatch || titleMatch || wordMatch;
+      return rujMatch || fieldMatch || extraTitleMatch || wordMatch;
     });
 
     renderSpellcheckTable(preserveScroll);
@@ -2756,11 +3056,15 @@
     const tbody = document.getElementById('spellcheckTableBody');
     if (!tbody) return;
 
+    const targetScope = getEffectiveScope(activeSpellScope);
+    const state = getScopeState(targetScope);
+    const meta = getScopeMeta(targetScope);
+
     const tableWrap = tbody.closest('.overflow-x-auto');
     const prevScrollTop = preserveScroll && tableWrap ? tableWrap.scrollTop : 0;
     tbody.textContent = '';
 
-    if (spellcheckFilteredIssues.length === 0) {
+    if (state.filteredIssues.length === 0) {
       const tr = document.createElement('tr');
       const td = document.createElement('td');
       td.colSpan = 3;
@@ -2774,7 +3078,7 @@
       title.textContent = 'Tiada kesalahan ejaan dikesan.';
       const desc = document.createElement('p');
       desc.className = 'text-xs text-slate-400 mt-1';
-      desc.textContent = 'Semua Perkara / Tajuk Surat mematuhi kamus Bahasa Melayu dan Bahasa Inggeris.';
+      desc.textContent = meta.cleanMsg;
 
       wrap.appendChild(checkCircle);
       wrap.appendChild(title);
@@ -2787,13 +3091,13 @@
       return;
     }
 
-    const totalRecords = spellcheckFilteredIssues.length;
+    const totalRecords = state.filteredIssues.length;
     const totalPages = Math.ceil(totalRecords / SPELLCHECK_PAGE_SIZE) || 1;
-    if (spellcheckCurrentPage > totalPages) spellcheckCurrentPage = totalPages;
-    if (spellcheckCurrentPage < 1) spellcheckCurrentPage = 1;
+    if (state.currentPage > totalPages) state.currentPage = totalPages;
+    if (state.currentPage < 1) state.currentPage = 1;
 
-    const startIndex = (spellcheckCurrentPage - 1) * SPELLCHECK_PAGE_SIZE;
-    const pageItems = spellcheckFilteredIssues.slice(startIndex, startIndex + SPELLCHECK_PAGE_SIZE);
+    const startIndex = (state.currentPage - 1) * SPELLCHECK_PAGE_SIZE;
+    const pageItems = state.filteredIssues.slice(startIndex, startIndex + SPELLCHECK_PAGE_SIZE);
 
     const fragment = document.createDocumentFragment();
 
@@ -2822,22 +3126,22 @@
       tdRef.appendChild(divDate);
       tr.appendChild(tdRef);
 
-      const tdTitle = document.createElement('td');
-      tdTitle.className = 'p-3 border-b align-top space-y-2';
+      const tdField = document.createElement('td');
+      tdField.className = 'p-3 border-b align-top space-y-2';
 
-      const isFullTitleEditing = activeFullTitleEditMemoId === m.id;
-      const isSavingMemo = savingSpellMemoIds.has(m.id);
+      const isFullEditing = state.activeFullEditMemoId === m.id;
+      const isSavingMemo = state.savingIds.has(m.id);
 
-      if (isFullTitleEditing) {
-        const titleTextarea = document.createElement('textarea');
-        titleTextarea.id = `spellFullTitleInput_${m.id}`;
-        titleTextarea.rows = 3;
-        titleTextarea.disabled = isSavingMemo;
-        titleTextarea.value = fullTitleEditDrafts.has(m.id)
-          ? fullTitleEditDrafts.get(m.id)
+      if (isFullEditing) {
+        const fieldTextarea = document.createElement('textarea');
+        fieldTextarea.id = `${meta.fullInputPrefix}${m.id}`;
+        fieldTextarea.rows = 3;
+        fieldTextarea.disabled = isSavingMemo;
+        fieldTextarea.value = state.fullEditDrafts.has(m.id)
+          ? state.fullEditDrafts.get(m.id)
           : item.currentTitle;
-        titleTextarea.className = 'w-full text-xs font-semibold text-slate-800 leading-relaxed bg-amber-50/40 p-2.5 rounded-lg border-2 border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-300 uppercase resize-y';
-        titleTextarea.addEventListener('input', function() {
+        fieldTextarea.className = 'w-full text-xs font-semibold text-slate-800 leading-relaxed bg-amber-50/40 p-2.5 rounded-lg border-2 border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-300 uppercase resize-y';
+        fieldTextarea.addEventListener('input', function() {
           const selStart = this.selectionStart;
           const selEnd = this.selectionEnd;
           const upperVal = this.value.toUpperCase();
@@ -2847,24 +3151,35 @@
               this.setSelectionRange(selStart, selEnd);
             }
           }
-          fullTitleEditDrafts.set(m.id, upperVal);
+          state.fullEditDrafts.set(m.id, upperVal);
         });
-        titleTextarea.addEventListener('keydown', (ev) => {
+        fieldTextarea.addEventListener('keydown', (ev) => {
           if (ev.key === 'Enter' && !ev.shiftKey) {
             ev.preventDefault();
-            window.saveFullTitleEdit(m.id);
+            window.saveFullTitleEdit(m.id, targetScope);
           } else if (ev.key === 'Escape') {
             ev.preventDefault();
-            window.cancelFullTitleEdit(m.id);
+            window.cancelFullTitleEdit(m.id, targetScope);
           }
         });
-        tdTitle.appendChild(titleTextarea);
+        tdField.appendChild(fieldTextarea);
       } else {
-        tdTitle.appendChild(buildHighlightedTitleNode(item.currentTitle, item.issues));
+        tdField.appendChild(buildHighlightedTitleNode(item.currentTitle, item.issues));
       }
 
-      const titleActionsRow = document.createElement('div');
-      titleActionsRow.className = 'flex flex-wrap items-center gap-2';
+      if (targetScope === 'DARI' && m.tajuk_program) {
+        const ctxDiv = document.createElement('div');
+        ctxDiv.className = 'text-[10px] text-slate-500 bg-slate-50 border border-slate-200/80 px-2 py-1 rounded-md break-words uppercase';
+        const ctxLabel = document.createElement('span');
+        ctxLabel.className = 'font-bold text-slate-600';
+        ctxLabel.textContent = 'Perkara: ';
+        ctxDiv.appendChild(ctxLabel);
+        ctxDiv.appendChild(document.createTextNode(String(m.tajuk_program || '')));
+        tdField.appendChild(ctxDiv);
+      }
+
+      const actionsRow = document.createElement('div');
+      actionsRow.className = 'flex flex-wrap items-center gap-2';
 
       const rawFileUrl = String(m.file_url || '').trim();
       const hasValidFileUrl = /^https?:\/\//i.test(rawFileUrl);
@@ -2878,7 +3193,7 @@
         btnOpenLetter.title = 'Buka salinan surat rasmi dalam tab baharu';
         btnOpenLetter.appendChild(createSpellSvg('M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14', 'w-3.5 h-3.5'));
         btnOpenLetter.appendChild(document.createTextNode('Buka Surat'));
-        titleActionsRow.appendChild(btnOpenLetter);
+        actionsRow.appendChild(btnOpenLetter);
       } else {
         const btnNoLetter = document.createElement('button');
         btnNoLetter.type = 'button';
@@ -2886,55 +3201,55 @@
         btnNoLetter.className = 'min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-400 border border-slate-200 inline-flex items-center gap-1.5 cursor-not-allowed';
         btnNoLetter.appendChild(createSpellSvg('M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14', 'w-3.5 h-3.5'));
         btnNoLetter.appendChild(document.createTextNode('Tiada Fail Surat'));
-        titleActionsRow.appendChild(btnNoLetter);
+        actionsRow.appendChild(btnNoLetter);
       }
 
-      if (isFullTitleEditing) {
-        const btnSaveFullTitle = document.createElement('button');
-        btnSaveFullTitle.type = 'button';
-        btnSaveFullTitle.disabled = isSavingMemo;
-        btnSaveFullTitle.className = 'min-h-[32px] px-3 py-1 rounded-lg text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 transition-colors shadow-xs disabled:opacity-50 disabled:cursor-not-allowed';
-        btnSaveFullTitle.appendChild(createSpellSvg('M5 13l4 4L19 7', 'w-3.5 h-3.5'));
-        btnSaveFullTitle.appendChild(document.createTextNode('Simpan Tajuk'));
-        btnSaveFullTitle.addEventListener('click', () => {
-          window.saveFullTitleEdit(m.id);
+      if (isFullEditing) {
+        const btnSaveFull = document.createElement('button');
+        btnSaveFull.type = 'button';
+        btnSaveFull.disabled = isSavingMemo;
+        btnSaveFull.className = 'min-h-[32px] px-3 py-1 rounded-lg text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 transition-colors shadow-xs disabled:opacity-50 disabled:cursor-not-allowed';
+        btnSaveFull.appendChild(createSpellSvg('M5 13l4 4L19 7', 'w-3.5 h-3.5'));
+        btnSaveFull.appendChild(document.createTextNode(meta.saveBtnLabel));
+        btnSaveFull.addEventListener('click', () => {
+          window.saveFullTitleEdit(m.id, targetScope);
         });
 
-        const btnCancelFullTitle = document.createElement('button');
-        btnCancelFullTitle.type = 'button';
-        btnCancelFullTitle.disabled = isSavingMemo;
-        btnCancelFullTitle.className = 'min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-200 hover:bg-slate-300 text-slate-700 inline-flex items-center transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
-        btnCancelFullTitle.textContent = 'Batal';
-        btnCancelFullTitle.addEventListener('click', () => {
-          window.cancelFullTitleEdit(m.id);
+        const btnCancelFull = document.createElement('button');
+        btnCancelFull.type = 'button';
+        btnCancelFull.disabled = isSavingMemo;
+        btnCancelFull.className = 'min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-200 hover:bg-slate-300 text-slate-700 inline-flex items-center transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
+        btnCancelFull.textContent = 'Batal';
+        btnCancelFull.addEventListener('click', () => {
+          window.cancelFullTitleEdit(m.id, targetScope);
         });
 
-        titleActionsRow.appendChild(btnSaveFullTitle);
-        titleActionsRow.appendChild(btnCancelFullTitle);
+        actionsRow.appendChild(btnSaveFull);
+        actionsRow.appendChild(btnCancelFull);
       } else {
-        const btnEditFullTitle = document.createElement('button');
-        btnEditFullTitle.type = 'button';
-        btnEditFullTitle.disabled = isSavingMemo;
-        btnEditFullTitle.className = 'min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 inline-flex items-center gap-1.5 transition-colors shadow-xs disabled:opacity-50 disabled:cursor-not-allowed';
-        btnEditFullTitle.title = 'Sunting keseluruhan tajuk surat secara terus';
-        btnEditFullTitle.appendChild(createSpellSvg('M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z', 'w-3.5 h-3.5'));
-        btnEditFullTitle.appendChild(document.createTextNode('Edit Tajuk Penuh'));
-        btnEditFullTitle.addEventListener('click', () => {
-          window.startFullTitleEdit(m.id);
+        const btnEditFull = document.createElement('button');
+        btnEditFull.type = 'button';
+        btnEditFull.disabled = isSavingMemo;
+        btnEditFull.className = 'min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 inline-flex items-center gap-1.5 transition-colors shadow-xs disabled:opacity-50 disabled:cursor-not-allowed';
+        btnEditFull.title = meta.fullEditBtnTitle;
+        btnEditFull.appendChild(createSpellSvg('M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z', 'w-3.5 h-3.5'));
+        btnEditFull.appendChild(document.createTextNode(meta.fullEditBtnLabel));
+        btnEditFull.addEventListener('click', () => {
+          window.startFullTitleEdit(m.id, targetScope);
         });
-        titleActionsRow.appendChild(btnEditFullTitle);
+        actionsRow.appendChild(btnEditFull);
       }
 
-      tdTitle.appendChild(titleActionsRow);
+      tdField.appendChild(actionsRow);
 
       if (isSavingMemo) {
         const savingBadge = document.createElement('div');
         savingBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-md bg-indigo-50 border border-indigo-200 text-[11px] font-bold text-indigo-700';
-        savingBadge.textContent = 'Menyimpan kemaskini tajuk...';
-        tdTitle.appendChild(savingBadge);
+        savingBadge.textContent = meta.savingBadgeText;
+        tdField.appendChild(savingBadge);
       }
 
-      tr.appendChild(tdTitle);
+      tr.appendChild(tdField);
 
       const tdSug = document.createElement('td');
       tdSug.className = 'p-3 border-b align-top space-y-2.5';
@@ -2947,8 +3262,8 @@
       }
 
       item.issues.forEach((issue, issueIdx) => {
-        const inlineKey = `${m.id}_${issueIdx}_${issue.word}`;
-        const isInlineOpen = activeInlineDictKey === inlineKey;
+        const inlineKey = `${targetScope}_${m.id}_${issueIdx}_${issue.word}`;
+        const isInlineOpen = state.activeInlineDictKey === inlineKey;
 
         const block = document.createElement('div');
         block.className = 'p-2 rounded-lg bg-slate-50 border border-slate-200';
@@ -2981,7 +3296,7 @@
             btnSug.textContent = sug.word;
             btnSug.title = `Klik untuk ganti "${issue.word}" dengan "${sug.word}"`;
             btnSug.addEventListener('click', () => {
-              window.applySpellSuggestion(m.id, issue.start, issue.end, sug.word);
+              window.applySpellSuggestion(m.id, issue.start, issue.end, sug.word, targetScope);
             });
             chipsWrap.appendChild(btnSug);
           });
@@ -2997,20 +3312,20 @@
           const btnIgnore = document.createElement('button');
           btnIgnore.type = 'button';
           btnIgnore.setAttribute('data-dict-word', issue.word);
-          btnIgnore.disabled = isWordPending || savingSpellMemoIds.has(m.id);
+          btnIgnore.disabled = isWordPending || state.savingIds.has(m.id);
           btnIgnore.className = isWordPending
             ? 'spell-ignore-btn px-2 py-1 rounded text-[10px] font-bold bg-indigo-50 text-indigo-600 border border-indigo-200 opacity-60 cursor-not-allowed transition-colors'
             : 'spell-ignore-btn px-2 py-1 rounded text-[10px] font-bold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-300 transition-colors';
           btnIgnore.textContent = isWordPending ? 'Merekod...' : '+ Kamus';
           btnIgnore.title = `Buka kotak input untuk sahkan atau betulkan "${issue.word}" terus ke Kamus`;
           btnIgnore.addEventListener('click', () => {
-            activeInlineDictKey = inlineKey;
-            if (!inlineDictDraftValues.has(inlineKey)) {
-              inlineDictDraftValues.set(inlineKey, issue.word);
+            state.activeInlineDictKey = inlineKey;
+            if (!state.inlineDictDraftValues.has(inlineKey)) {
+              state.inlineDictDraftValues.set(inlineKey, issue.word);
             }
             renderSpellcheckTable(true);
             requestAnimationFrame(() => {
-              const targetInput = document.getElementById(`spellDictInput_${m.id}_${issueIdx}`);
+              const targetInput = document.getElementById(`${meta.dictInputPrefix}${m.id}_${issueIdx}`);
               if (targetInput) {
                 targetInput.focus();
                 targetInput.select();
@@ -3036,31 +3351,31 @@
 
           const dictInput = document.createElement('input');
           dictInput.type = 'text';
-          dictInput.id = `spellDictInput_${m.id}_${issueIdx}`;
-          dictInput.value = inlineDictDraftValues.get(inlineKey) || issue.word;
+          dictInput.id = `${meta.dictInputPrefix}${m.id}_${issueIdx}`;
+          dictInput.value = state.inlineDictDraftValues.get(inlineKey) || issue.word;
           dictInput.className = 'flex-1 min-w-0 px-2.5 py-1.5 border border-indigo-400 rounded-md text-xs font-extrabold uppercase text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500';
           dictInput.addEventListener('input', function() {
-            inlineDictDraftValues.set(inlineKey, this.value.toUpperCase());
+            state.inlineDictDraftValues.set(inlineKey, this.value.toUpperCase());
           });
           dictInput.addEventListener('keydown', (ev) => {
             if (ev.key === 'Enter') {
               ev.preventDefault();
-              window.confirmInlineDictWord(m.id, issueIdx);
+              window.confirmInlineDictWord(m.id, issueIdx, targetScope);
             } else if (ev.key === 'Escape') {
               ev.preventDefault();
-              activeInlineDictKey = null;
-              inlineDictDraftValues.delete(inlineKey);
+              state.activeInlineDictKey = null;
+              state.inlineDictDraftValues.delete(inlineKey);
               renderSpellcheckTable(true);
             }
           });
 
           const btnConfirmDict = document.createElement('button');
           btnConfirmDict.type = 'button';
-          btnConfirmDict.id = `btnConfirmDict_${m.id}_${issueIdx}`;
+          btnConfirmDict.id = `${meta.btnConfirmPrefix}${m.id}_${issueIdx}`;
           btnConfirmDict.className = 'px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-sm transition-colors whitespace-nowrap disabled:opacity-50';
           btnConfirmDict.textContent = 'Rekod';
           btnConfirmDict.addEventListener('click', () => {
-            window.confirmInlineDictWord(m.id, issueIdx);
+            window.confirmInlineDictWord(m.id, issueIdx, targetScope);
           });
 
           const btnCancelDict = document.createElement('button');
@@ -3068,8 +3383,8 @@
           btnCancelDict.className = 'px-2 py-1.5 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-bold transition-colors whitespace-nowrap';
           btnCancelDict.textContent = 'Batal';
           btnCancelDict.addEventListener('click', () => {
-            activeInlineDictKey = null;
-            inlineDictDraftValues.delete(inlineKey);
+            state.activeInlineDictKey = null;
+            state.inlineDictDraftValues.delete(inlineKey);
             renderSpellcheckTable(true);
           });
 
@@ -3105,16 +3420,17 @@
       return;
     }
 
+    const state = getScopeState(getEffectiveScope(activeSpellScope));
     container.classList.remove('hidden');
     container.textContent = '';
 
     const totalPages = Math.ceil(totalRecords / SPELLCHECK_PAGE_SIZE) || 1;
-    const startRecord = (spellcheckCurrentPage - 1) * SPELLCHECK_PAGE_SIZE + 1;
-    const endRecord = Math.min(spellcheckCurrentPage * SPELLCHECK_PAGE_SIZE, totalRecords);
+    const startRecord = (state.currentPage - 1) * SPELLCHECK_PAGE_SIZE + 1;
+    const endRecord = Math.min(state.currentPage * SPELLCHECK_PAGE_SIZE, totalRecords);
 
     const infoDiv = document.createElement('div');
     infoDiv.className = 'text-slate-500 font-medium';
-    infoDiv.textContent = `Menunjukkan ${startRecord} - ${endRecord} daripada ${totalRecords} rekod (Halaman ${spellcheckCurrentPage}/${totalPages})`;
+    infoDiv.textContent = `Menunjukkan ${startRecord} - ${endRecord} daripada ${totalRecords} rekod (Halaman ${state.currentPage}/${totalPages})`;
 
     const navDiv = document.createElement('div');
     navDiv.className = 'flex items-center space-x-2';
@@ -3122,11 +3438,11 @@
     const btnPrev = document.createElement('button');
     btnPrev.type = 'button';
     btnPrev.className = 'px-3 py-1.5 rounded-lg border border-slate-300 font-semibold text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed';
-    btnPrev.disabled = spellcheckCurrentPage <= 1;
+    btnPrev.disabled = state.currentPage <= 1;
     btnPrev.textContent = 'Sebelumnya';
     btnPrev.addEventListener('click', () => {
-      if (spellcheckCurrentPage > 1) {
-        spellcheckCurrentPage--;
+      if (state.currentPage > 1) {
+        state.currentPage -= 1;
         renderSpellcheckTable();
       }
     });
@@ -3134,11 +3450,11 @@
     const btnNext = document.createElement('button');
     btnNext.type = 'button';
     btnNext.className = 'px-3 py-1.5 rounded-lg border border-slate-300 font-semibold text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed';
-    btnNext.disabled = spellcheckCurrentPage >= totalPages;
+    btnNext.disabled = state.currentPage >= totalPages;
     btnNext.textContent = 'Seterusnya';
     btnNext.addEventListener('click', () => {
-      if (spellcheckCurrentPage < totalPages) {
-        spellcheckCurrentPage++;
+      if (state.currentPage < totalPages) {
+        state.currentPage += 1;
         renderSpellcheckTable();
       }
     });
@@ -3150,11 +3466,18 @@
     container.appendChild(navDiv);
   }
 
-  window.applySpellSuggestion = function(memoId, startIdx, endIdx, replacementWord) {
-    const item = spellcheckIssuesCache.find(x => x.memo.id === memoId);
+  window.applySpellSuggestion = function(memoId, startIdx, endIdx, replacementWord, scopeOverride) {
+    const rawScope = normalizeSpellScope(scopeOverride || activeSpellScope);
+    if (rawScope === 'DARI' && !isSuperAdminActive()) {
+      return;
+    }
+
+    const state = getScopeState(rawScope);
+    const meta = getScopeMeta(rawScope);
+    const item = state.issuesCache.find(x => x.memo.id === memoId);
     const currentText = item
       ? String(item.currentTitle || '').toUpperCase()
-      : (spellcheckDraftEdits.get(memoId) || '');
+      : (state.draftEdits.get(memoId) || '');
 
     if (!currentText) return;
 
@@ -3175,11 +3498,19 @@
             notifyDictionaryUpdated();
             const customDict = getCustomDictionary();
             spellcheckIssuesCache.forEach(cached => {
-              if (cached.memo.id !== memoId) {
+              if (rawScope !== 'TAJUK' || cached.memo.id !== memoId) {
                 cached.issues = analyzeTitleSpelling(cached.currentTitle, customDict);
                 cached.hasHighConfidence = cached.issues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
               }
             });
+            if (isSuperAdminActive()) {
+              dariIssuesCache.forEach(cached => {
+                if (rawScope !== 'DARI' || cached.memo.id !== memoId) {
+                  cached.issues = analyzeTitleSpelling(cached.currentTitle, customDict);
+                  cached.hasHighConfidence = cached.issues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
+                }
+              });
+            }
             updateSummaryStats();
             if (isSpellcheckSectionVisible()) {
               applySpellcheckFilterAndRender(true);
@@ -3192,31 +3523,31 @@
         });
     }
 
-    activeInlineDictKey = null;
-    inlineDictDraftValues.clear();
-    if (activeFullTitleEditMemoId === memoId) {
-      activeFullTitleEditMemoId = null;
-      fullTitleEditDrafts.delete(memoId);
+    state.activeInlineDictKey = null;
+    state.inlineDictDraftValues.clear();
+    if (state.activeFullEditMemoId === memoId) {
+      state.activeFullEditMemoId = null;
+      state.fullEditDrafts.delete(memoId);
     }
-    spellcheckDraftEdits.set(memoId, updatedText);
+    state.draftEdits.set(memoId, updatedText);
 
-    const previousTitle = item ? item.originalTitle : '';
+    const previousText = item ? item.originalTitle : '';
     if (item) {
       const customDict = getCustomDictionary();
       item.currentTitle = updatedText;
       item.issues = analyzeTitleSpelling(updatedText, customDict);
       item.hasHighConfidence = item.issues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
-      if (item.issues.length === 0 && updatedText === previousTitle) {
-        spellcheckIssuesCache = spellcheckIssuesCache.filter(x => x.memo.id !== memoId);
-        updateSpellcheckTabBadge(spellcheckIssuesCache.length);
+      if (item.issues.length === 0 && updatedText === previousText) {
+        state.issuesCache = state.issuesCache.filter(x => x.memo.id !== memoId);
+        updateSpellcheckTabBadge();
       }
     }
 
     updateSummaryStats();
     renderSpellcheckTable(true);
 
-    if (updatedText !== previousTitle) {
-      persistCorrectedMemoTitle(memoId, updatedText, `Tajuk surat #${memoId} dikemaskini secara automatik.`);
+    if (updatedText !== previousText) {
+      persistCorrectedMemoField(memoId, updatedText, `${meta.label} #${memoId} dikemaskini secara automatik.`, rawScope);
     }
   };
 
@@ -3305,43 +3636,50 @@
 
   function applyDictionaryWordAddedLocally(cleanWord) {
     const customDict = getCustomDictionary();
-    const nextIssuesCache = [];
-    const autoSaveIds = [];
+    const autoSaveJobs = [];
 
-    for (let i = 0; i < spellcheckIssuesCache.length; i++) {
-      const item = spellcheckIssuesCache[i];
-      const hadWord = item.issues.some(iss => iss.word === cleanWord);
-      if (!hadWord) {
-        nextIssuesCache.push(item);
-        continue;
-      }
+    const pruneScopeCache = (scope) => {
+      const state = getScopeState(scope);
+      const nextIssuesCache = [];
+      for (let i = 0; i < state.issuesCache.length; i++) {
+        const item = state.issuesCache[i];
+        const hadWord = item.issues.some(iss => iss.word === cleanWord);
+        if (!hadWord) {
+          nextIssuesCache.push(item);
+          continue;
+        }
 
-      const updatedIssues = analyzeTitleSpelling(item.currentTitle, customDict);
-      if (updatedIssues.length > 0) {
-        item.issues = updatedIssues;
-        item.hasHighConfidence = updatedIssues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
-        nextIssuesCache.push(item);
-      } else {
-        if (item.currentTitle !== item.originalTitle) {
+        const updatedIssues = analyzeTitleSpelling(item.currentTitle, customDict);
+        if (updatedIssues.length > 0) {
+          item.issues = updatedIssues;
+          item.hasHighConfidence = updatedIssues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
+          nextIssuesCache.push(item);
+        } else if (item.currentTitle !== item.originalTitle) {
           item.issues = [];
           item.hasHighConfidence = false;
           nextIssuesCache.push(item);
-          autoSaveIds.push(item.memo.id);
+          autoSaveJobs.push({ memoId: item.memo.id, scope: scope });
         }
       }
+      state.issuesCache = nextIssuesCache;
+    };
+
+    pruneScopeCache('TAJUK');
+    if (isSuperAdminActive()) {
+      pruneScopeCache('DARI');
     }
 
-    spellcheckIssuesCache = nextIssuesCache;
-    updateSpellcheckTabBadge(spellcheckIssuesCache.length);
+    updateSpellcheckTabBadge();
 
     if (isSpellcheckSectionVisible()) {
       buildSpellcheckShellIfNeeded();
+      syncSpellcheckRoleUI();
       updateSummaryStats();
       applySpellcheckFilterAndRender(true);
     }
 
-    autoSaveIds.forEach(memoId => {
-      window.saveSingleSpellFix(memoId, { isAutoSave: true });
+    autoSaveJobs.forEach(job => {
+      window.saveSingleSpellFix(job.memoId, { isAutoSave: true, scope: job.scope });
     });
   }
 
@@ -3385,20 +3723,27 @@
     }
   };
 
-  window.confirmInlineDictWord = async function(memoId, issueIdx) {
-    if (savingSpellMemoIds.has(memoId)) return;
+  window.confirmInlineDictWord = async function(memoId, issueIdx, scopeOverride) {
+    const rawScope = normalizeSpellScope(scopeOverride || activeSpellScope);
+    if (rawScope === 'DARI' && !isSuperAdminActive()) {
+      return;
+    }
 
-    const item = spellcheckIssuesCache.find(x => x.memo.id === memoId);
+    const state = getScopeState(rawScope);
+    const meta = getScopeMeta(rawScope);
+    if (state.savingIds.has(memoId)) return;
+
+    const item = state.issuesCache.find(x => x.memo.id === memoId);
     if (!item || !Array.isArray(item.issues) || !item.issues[issueIdx]) return;
 
     const issue = item.issues[issueIdx];
-    const inlineKey = `${memoId}_${issueIdx}_${issue.word}`;
-    const inputEl = document.getElementById(`spellDictInput_${memoId}_${issueIdx}`);
-    const btnConfirm = document.getElementById(`btnConfirmDict_${memoId}_${issueIdx}`);
+    const inlineKey = `${rawScope}_${memoId}_${issueIdx}_${issue.word}`;
+    const inputEl = document.getElementById(`${meta.dictInputPrefix}${memoId}_${issueIdx}`);
+    const btnConfirm = document.getElementById(`${meta.btnConfirmPrefix}${memoId}_${issueIdx}`);
 
     const rawInput = inputEl
       ? inputEl.value
-      : (inlineDictDraftValues.get(inlineKey) || issue.word);
+      : (state.inlineDictDraftValues.get(inlineKey) || issue.word);
     const cleanCorrected = normalizeSpellPhrase(rawInput);
 
     if (!cleanCorrected) {
@@ -3446,11 +3791,11 @@
       }
       closeDictionaryProcessingToast();
 
-      activeInlineDictKey = null;
-      inlineDictDraftValues.delete(inlineKey);
-      if (activeFullTitleEditMemoId === memoId) {
-        activeFullTitleEditMemoId = null;
-        fullTitleEditDrafts.delete(memoId);
+      state.activeInlineDictKey = null;
+      state.inlineDictDraftValues.delete(inlineKey);
+      if (state.activeFullEditMemoId === memoId) {
+        state.activeFullEditMemoId = null;
+        state.fullEditDrafts.delete(memoId);
       }
 
       if (cleanCorrected === issue.word) {
@@ -3468,24 +3813,25 @@
 
         uniqueTokens.forEach(w => applyDictionaryWordAddedLocally(w));
 
-        const updatedTitle = (
+        const updatedText = (
           item.currentTitle.slice(0, issue.start) +
           cleanCorrected +
           item.currentTitle.slice(issue.end)
         ).replace(/\s+/g, ' ').trim().toUpperCase();
 
         const successMsg = (newlyInsertedCount > 0 || (typoSaveRes && typoSaveRes.inserted))
-          ? `"${issue.word}" -> "${cleanCorrected}" direkod ke Kamus & tajuk #${memoId} dikemaskini.`
-          : `"${cleanCorrected}" sudah wujud dalam kamus. Tajuk #${memoId} dikemaskini.`;
+          ? `"${issue.word}" -> "${cleanCorrected}" direkod ke Kamus & ${meta.itemLabel} #${memoId} dikemaskini.`
+          : `"${cleanCorrected}" sudah wujud dalam kamus. ${meta.label} #${memoId} dikemaskini.`;
 
         if (typoSaveRes && typoSaveRes.inserted) {
           notifyDictionaryUpdated();
         }
 
-        await persistCorrectedMemoTitle(
+        await persistCorrectedMemoField(
           memoId,
-          updatedTitle,
-          successMsg
+          updatedText,
+          successMsg,
+          rawScope
         );
       }
     } catch (err) {
@@ -4320,8 +4666,19 @@
     });
   }
 
-  async function persistCorrectedMemoTitle(memoId, newTitle, customSuccessMessage = '') {
-    if (savingSpellMemoIds.has(memoId)) {
+  async function persistCorrectedMemoField(memoId, newValue, customSuccessMessage = '', scopeOverride = 'TAJUK') {
+    const rawScope = normalizeSpellScope(scopeOverride || activeSpellScope);
+    if (rawScope === 'DARI' && !isSuperAdminActive()) {
+      if (typeof window.showMessage === 'function') {
+        window.showMessage('Akses Ditolak: Pembetulan ruang Daripada Siapa terhad kepada SUPER ADMIN sahaja.', 'error');
+      }
+      return;
+    }
+
+    const state = getScopeState(rawScope);
+    const meta = getScopeMeta(rawScope);
+
+    if (state.savingIds.has(memoId)) {
       return;
     }
 
@@ -4332,15 +4689,15 @@
       return;
     }
 
-    const cleanTitle = String(newTitle || '').replace(/\s+/g, ' ').trim().toUpperCase();
-    if (!cleanTitle) {
+    const cleanValue = String(newValue || '').replace(/\s+/g, ' ').trim().toUpperCase();
+    if (!cleanValue) {
       if (typeof window.showMessage === 'function') {
-        window.showMessage('Perkara / Tajuk Surat tidak boleh dibiarkan kosong.', 'error');
+        window.showMessage(meta.emptyErrorMsg, 'error');
       }
       return;
     }
 
-    savingSpellMemoIds.add(memoId);
+    state.savingIds.add(memoId);
     if (isSpellcheckSectionVisible()) {
       renderSpellcheckTable(true);
     }
@@ -4353,40 +4710,45 @@
       const client = window._supabase;
       if (!client) throw new Error('Klien Supabase belum sedia.');
 
+      const updatePayload = {};
+      updatePayload[meta.dbField] = cleanValue;
+
       const { error } = await client
         .from('memo_rekod')
-        .update({ tajuk_program: cleanTitle })
+        .update(updatePayload)
         .eq('id', memoId);
 
       if (error) throw error;
 
       if (typeof adminMemoData !== 'undefined' && Array.isArray(adminMemoData)) {
         const target = adminMemoData.find(x => x.id === memoId);
-        if (target) target.tajuk_program = cleanTitle;
+        if (target) target[meta.dbField] = cleanValue;
       }
       if (typeof allRecords !== 'undefined' && Array.isArray(allRecords)) {
         const targetPublic = allRecords.find(x => x.id === memoId);
-        if (targetPublic) targetPublic.tajuk_program = cleanTitle;
+        if (targetPublic) targetPublic[meta.dbField] = cleanValue;
       }
 
       const customDict = getCustomDictionary();
-      const remainingIssues = analyzeTitleSpelling(cleanTitle, customDict);
-      const cachedItem = spellcheckIssuesCache.find(x => x.memo.id === memoId);
+      const remainingIssues = analyzeTitleSpelling(cleanValue, customDict);
+      const cachedItem = state.issuesCache.find(x => x.memo.id === memoId);
 
       if (remainingIssues.length === 0) {
-        spellcheckDraftEdits.delete(memoId);
-        processedSpellMemoTitles.set(memoId, cleanTitle);
-        spellcheckIssuesCache = spellcheckIssuesCache.filter(x => x.memo.id !== memoId);
+        state.draftEdits.delete(memoId);
+        state.processedMap.set(memoId, cleanValue);
+        state.issuesCache = state.issuesCache.filter(x => x.memo.id !== memoId);
       } else if (cachedItem) {
-        cachedItem.currentTitle = cleanTitle;
-        cachedItem.originalTitle = cleanTitle;
+        state.processedMap.delete(memoId);
+        cachedItem.currentTitle = cleanValue;
+        cachedItem.originalTitle = cleanValue;
         cachedItem.issues = remainingIssues;
         cachedItem.hasHighConfidence = remainingIssues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
-        spellcheckDraftEdits.set(memoId, cleanTitle);
+        state.draftEdits.set(memoId, cleanValue);
       }
 
-      updateSpellcheckTabBadge(spellcheckIssuesCache.length);
+      updateSpellcheckTabBadge();
       if (isSpellcheckSectionVisible()) {
+        syncSpellcheckRoleUI();
         updateSummaryStats();
         applySpellcheckFilterAndRender(true);
       }
@@ -4403,33 +4765,38 @@
       }
 
       showSpellcheckSuccessToast(
-        customSuccessMessage || `Tajuk surat #${memoId} berjaya dikemaskini secara automatik.`
+        customSuccessMessage || `${meta.label} #${memoId} berjaya dikemaskini secara automatik.`
       );
     } catch (err) {
       if (typeof window.showMessage === 'function') {
         window.showMessage('Gagal menyimpan pembetulan ejaan: ' + err.message, 'error');
       }
     } finally {
-      savingSpellMemoIds.delete(memoId);
+      state.savingIds.delete(memoId);
       if (isSpellcheckSectionVisible()) {
         renderSpellcheckTable(true);
       }
     }
   }
 
-  window.startFullTitleEdit = function(memoId) {
-    if (savingSpellMemoIds.has(memoId)) return;
-    const item = spellcheckIssuesCache.find(x => x.memo.id === memoId);
+  window.startFullTitleEdit = function(memoId, scopeOverride) {
+    const rawScope = normalizeSpellScope(scopeOverride || activeSpellScope);
+    if (rawScope === 'DARI' && !isSuperAdminActive()) return;
+
+    const state = getScopeState(rawScope);
+    const meta = getScopeMeta(rawScope);
+    if (state.savingIds.has(memoId)) return;
+    const item = state.issuesCache.find(x => x.memo.id === memoId);
     if (!item) return;
 
-    activeInlineDictKey = null;
-    activeFullTitleEditMemoId = memoId;
-    if (!fullTitleEditDrafts.has(memoId)) {
-      fullTitleEditDrafts.set(memoId, item.currentTitle);
+    state.activeInlineDictKey = null;
+    state.activeFullEditMemoId = memoId;
+    if (!state.fullEditDrafts.has(memoId)) {
+      state.fullEditDrafts.set(memoId, item.currentTitle);
     }
     renderSpellcheckTable(true);
     requestAnimationFrame(() => {
-      const textareaEl = document.getElementById(`spellFullTitleInput_${memoId}`);
+      const textareaEl = document.getElementById(`${meta.fullInputPrefix}${memoId}`);
       if (textareaEl) {
         textareaEl.focus();
         if (typeof textareaEl.setSelectionRange === 'function') {
@@ -4440,58 +4807,80 @@
     });
   };
 
-  window.cancelFullTitleEdit = function(memoId) {
-    if (activeFullTitleEditMemoId === memoId) {
-      activeFullTitleEditMemoId = null;
+  window.cancelFullTitleEdit = function(memoId, scopeOverride) {
+    const rawScope = normalizeSpellScope(scopeOverride || activeSpellScope);
+    if (rawScope === 'DARI' && !isSuperAdminActive()) return;
+
+    const state = getScopeState(rawScope);
+    if (state.activeFullEditMemoId === memoId) {
+      state.activeFullEditMemoId = null;
     }
-    fullTitleEditDrafts.delete(memoId);
+    state.fullEditDrafts.delete(memoId);
     renderSpellcheckTable(true);
   };
 
-  window.saveFullTitleEdit = async function(memoId) {
-    if (savingSpellMemoIds.has(memoId)) return;
-    const item = spellcheckIssuesCache.find(x => x.memo.id === memoId);
-    const inputEl = document.getElementById(`spellFullTitleInput_${memoId}`);
+  window.saveFullTitleEdit = async function(memoId, scopeOverride) {
+    const rawScope = normalizeSpellScope(scopeOverride || activeSpellScope);
+    if (rawScope === 'DARI' && !isSuperAdminActive()) return;
+
+    const state = getScopeState(rawScope);
+    const meta = getScopeMeta(rawScope);
+    if (state.savingIds.has(memoId)) return;
+    const item = state.issuesCache.find(x => x.memo.id === memoId);
+    const inputEl = document.getElementById(`${meta.fullInputPrefix}${memoId}`);
     const rawVal = inputEl
       ? inputEl.value
-      : (fullTitleEditDrafts.has(memoId) ? fullTitleEditDrafts.get(memoId) : (item ? item.currentTitle : ''));
-    const cleanTitle = String(rawVal || '').replace(/\s+/g, ' ').trim().toUpperCase();
+      : (state.fullEditDrafts.has(memoId) ? state.fullEditDrafts.get(memoId) : (item ? item.currentTitle : ''));
+    const cleanValue = String(rawVal || '').replace(/\s+/g, ' ').trim().toUpperCase();
 
-    if (!cleanTitle) {
+    if (!cleanValue) {
       if (typeof window.showMessage === 'function') {
-        window.showMessage('Perkara / Tajuk Surat tidak boleh dibiarkan kosong.', 'error');
+        window.showMessage(meta.emptyErrorMsg, 'error');
       }
       if (inputEl) inputEl.focus();
       return;
     }
 
-    activeFullTitleEditMemoId = null;
-    fullTitleEditDrafts.delete(memoId);
+    state.activeFullEditMemoId = null;
+    state.fullEditDrafts.delete(memoId);
 
-    if (item && cleanTitle === item.originalTitle) {
+    if (item && cleanValue === item.originalTitle) {
       renderSpellcheckTable(true);
-      showSpellcheckInfoToast('Tiada perubahan pada tajuk surat.');
+      showSpellcheckInfoToast(`Tiada perubahan pada ${meta.itemLabel}.`);
       return;
     }
 
-    await persistCorrectedMemoTitle(
+    await persistCorrectedMemoField(
       memoId,
-      cleanTitle,
-      `Tajuk surat #${memoId} berjaya dikemaskini.`
+      cleanValue,
+      `${meta.label} #${memoId} berjaya dikemaskini.`,
+      rawScope
     );
   };
 
-  window.saveSingleSpellFix = async function(memoId) {
-    const cachedItem = spellcheckIssuesCache.find(x => x.memo.id === memoId);
-    const targetTitle = cachedItem ? cachedItem.currentTitle : (spellcheckDraftEdits.get(memoId) || '');
-    if (!targetTitle) return;
-    await persistCorrectedMemoTitle(memoId, targetTitle);
+  window.saveSingleSpellFix = async function(memoId, optionsOrScope = null) {
+    const requestedScope = typeof optionsOrScope === 'string'
+      ? optionsOrScope
+      : (optionsOrScope && optionsOrScope.scope ? optionsOrScope.scope : activeSpellScope);
+    const rawScope = normalizeSpellScope(requestedScope);
+    if (rawScope === 'DARI' && !isSuperAdminActive()) return;
+
+    const state = getScopeState(rawScope);
+    const cachedItem = state.issuesCache.find(x => x.memo.id === memoId);
+    const targetValue = cachedItem ? cachedItem.currentTitle : (state.draftEdits.get(memoId) || '');
+    if (!targetValue) return;
+    await persistCorrectedMemoField(memoId, targetValue, '', rawScope);
   };
 
-  window.applyBulkSpellFixes = async function() {
+  window.applyBulkSpellFixes = async function(scopeOverride) {
     if (window.DB_CONNECTED !== true) return;
 
-    const candidates = spellcheckIssuesCache.filter(item => item.hasHighConfidence);
+    const rawScope = normalizeSpellScope(scopeOverride || activeSpellScope);
+    if (rawScope === 'DARI' && !isSuperAdminActive()) return;
+
+    const state = getScopeState(rawScope);
+    const meta = getScopeMeta(rawScope);
+    const candidates = state.issuesCache.filter(item => item.hasHighConfidence);
     if (candidates.length === 0) {
       if (typeof window.showMessage === 'function') {
         window.showMessage('Tiada cadangan ejaan berkeyakinan tinggi untuk pembaikan pukal.', 'info');
@@ -4502,7 +4891,7 @@
     if (typeof window.Swal !== 'undefined') {
       const confirmRes = await window.Swal.fire({
         title: 'Baiki Ejaan Secara Pukal',
-        text: `Sistem akan membetulkan ${candidates.length} rekod tajuk surat menggunakan cadangan ejaan tepat secara automatik. Teruskan?`,
+        text: `Sistem akan membetulkan ${candidates.length} rekod ${meta.itemLabel} menggunakan cadangan ejaan tepat secara automatik. Teruskan?`,
         icon: 'question',
         showCancelButton: true,
         confirmButtonColor: '#059669',
@@ -4523,6 +4912,7 @@
 
     let successCount = 0;
     let failCount = 0;
+    const clearedIds = new Set();
 
     try {
       if (window.appConfigReady && typeof window.appConfigReady.then === 'function') {
@@ -4531,6 +4921,8 @@
 
       const client = window._supabase;
       if (!client) throw new Error('Klien Supabase belum sedia.');
+
+      const customDict = getCustomDictionary();
 
       for (let i = 0; i < candidates.length; i++) {
         const item = candidates[i];
@@ -4546,31 +4938,47 @@
         text = text.replace(/\s+/g, ' ').trim().toUpperCase();
         if (text === item.originalTitle) continue;
 
+        const updatePayload = {};
+        updatePayload[meta.dbField] = text;
+
         const { error } = await client
           .from('memo_rekod')
-          .update({ tajuk_program: text })
+          .update(updatePayload)
           .eq('id', item.memo.id);
 
         if (!error) {
           successCount++;
-          spellcheckDraftEdits.delete(item.memo.id);
-          processedSpellMemoTitles.set(item.memo.id, text);
           if (typeof adminMemoData !== 'undefined' && Array.isArray(adminMemoData)) {
             const target = adminMemoData.find(x => x.id === item.memo.id);
-            if (target) target.tajuk_program = text;
+            if (target) target[meta.dbField] = text;
           }
           if (typeof allRecords !== 'undefined' && Array.isArray(allRecords)) {
             const targetPublic = allRecords.find(x => x.id === item.memo.id);
-            if (targetPublic) targetPublic.tajuk_program = text;
+            if (targetPublic) targetPublic[meta.dbField] = text;
+          }
+
+          const remainingIssues = analyzeTitleSpelling(text, customDict);
+          if (remainingIssues.length === 0) {
+            state.draftEdits.delete(item.memo.id);
+            state.processedMap.set(item.memo.id, text);
+            clearedIds.add(item.memo.id);
+          } else {
+            state.processedMap.delete(item.memo.id);
+            state.draftEdits.set(item.memo.id, text);
+            item.currentTitle = text;
+            item.originalTitle = text;
+            item.issues = remainingIssues;
+            item.hasHighConfidence = remainingIssues.some(iss => iss.suggestions.length > 0 && iss.suggestions[0].confidence === 'HIGH');
           }
         } else {
           failCount++;
         }
       }
 
-      spellcheckIssuesCache = spellcheckIssuesCache.filter(x => !processedSpellMemoTitles.has(x.memo.id));
-      updateSpellcheckTabBadge(spellcheckIssuesCache.length);
+      state.issuesCache = state.issuesCache.filter(x => !clearedIds.has(x.memo.id));
+      updateSpellcheckTabBadge();
       if (isSpellcheckSectionVisible()) {
+        syncSpellcheckRoleUI();
         updateSummaryStats();
         applySpellcheckFilterAndRender(true);
       }
@@ -4586,22 +4994,43 @@
       }
 
       if (typeof window.showMessage === 'function') {
-        window.showMessage(`Baiki pukal selesai. Berjaya: ${successCount}, Gagal: ${failCount}.`, successCount > 0 ? 'success' : 'error');
+        window.showMessage(`Baiki pukal (${meta.label}) selesai. Berjaya: ${successCount}, Gagal: ${failCount}.`, successCount > 0 ? 'success' : 'error');
       }
     } catch (err) {
       if (typeof window.showMessage === 'function') {
         window.showMessage('Ralat operasi baiki pukal: ' + err.message, 'error');
       }
     } finally {
+      const currentState = getScopeState(getEffectiveScope(activeSpellScope));
       if (btnBulk) {
         btnBulk.textContent = 'Baiki Pukal (Cadangan Tepat)';
-        btnBulk.disabled = spellcheckIssuesCache.filter(x => x.hasHighConfidence).length === 0;
+        btnBulk.disabled = currentState.issuesCache.filter(x => x.hasHighConfidence).length === 0;
       }
     }
   };
 
-  window.getSpellcheckIssueCount = function() {
-    return spellcheckIssuesCache.length;
+  window.switchSpellcheckScope = function(scope) {
+    const requested = normalizeSpellScope(scope);
+    if (requested === 'DARI' && !isSuperAdminActive()) {
+      return;
+    }
+    activeSpellScope = requested;
+    const state = getScopeState(requested);
+    state.currentPage = 1;
+    syncSpellcheckRoleUI();
+    updateSummaryStats();
+    applySpellcheckFilterAndRender(false);
+  };
+
+  window.getSpellcheckIssueCount = function(scope) {
+    if (scope) {
+      const target = normalizeSpellScope(scope);
+      if (target === 'DARI') {
+        return isSuperAdminActive() ? dariIssuesCache.length : 0;
+      }
+      return spellcheckIssuesCache.length;
+    }
+    return spellcheckIssuesCache.length + (isSuperAdminActive() ? dariIssuesCache.length : 0);
   };
 
   window.refreshSpellcheckAdmin = async function(skipRemoteFetch = false, preserveScroll = true) {
@@ -4623,14 +5052,18 @@
     }
     if (isSpellcheckSectionVisible()) {
       buildSpellcheckShellIfNeeded();
+      syncSpellcheckRoleUI();
       updateSummaryStats();
+      const effectiveScope = getEffectiveScope(activeSpellScope);
+      const state = getScopeState(effectiveScope);
+      const meta = getScopeMeta(effectiveScope);
       const activeEl = document.activeElement;
-      const isEditingFullTitle = Boolean(
-        activeFullTitleEditMemoId !== null &&
+      const isEditingFullField = Boolean(
+        state.activeFullEditMemoId !== null &&
         activeEl &&
-        activeEl.id === `spellFullTitleInput_${activeFullTitleEditMemoId}`
+        activeEl.id === `${meta.fullInputPrefix}${state.activeFullEditMemoId}`
       );
-      if (!isEditingFullTitle) {
+      if (!isEditingFullField) {
         applySpellcheckFilterAndRender(preserveScroll);
       }
     }
@@ -4646,7 +5079,9 @@
     }
     subscribeCustomDictionaryRealtime(false);
     subscribeCustomCorrectionsRealtime(false);
-    if (!hasCompletedInitialSpellScan) {
+    syncSpellcheckRoleUI();
+    const needsScan = !hasCompletedInitialSpellScan || (isSuperAdminActive() !== lastSpellScanWasSuperAdmin);
+    if (needsScan) {
       await window.refreshSpellcheckAdmin(true, false);
     } else {
       updateSummaryStats();
@@ -4712,6 +5147,9 @@
     isDictionaryLoaded: function() {
       return customDictLoaded && customTypoLoaded;
     },
+    isSuperAdminAllowed: function() {
+      return isSuperAdminActive();
+    },
     getCustomWords: function() {
       return Array.from(customDictWords).sort();
     },
@@ -4762,6 +5200,8 @@
       }
     } else {
       activeSpellScanToken += 1;
+      lastSpellScanWasSuperAdmin = false;
+      activeSpellScope = 'TAJUK';
       cleanupCustomDictionaryRealtime(true);
       cleanupCustomCorrectionsRealtime(true);
     }

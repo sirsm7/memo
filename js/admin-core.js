@@ -49,7 +49,11 @@ function scheduleSpellcheckRefresh(delayMs = 350) {
     spellcheckRefreshTimer = null;
     if (window.DB_CONNECTED === true && typeof window.refreshSpellcheckAdmin === 'function') {
       const activeEl = document.activeElement;
-      if (activeEl && activeEl.id && activeEl.id.startsWith('spellDictInput_')) {
+      if (
+        activeEl &&
+        activeEl.id &&
+        (activeEl.id.startsWith('spellDictInput_') || activeEl.id.startsWith('spellDariDictInput_'))
+      ) {
         scheduleSpellcheckRefresh(600);
         return;
       }
@@ -645,15 +649,25 @@ function loadAdminMemo() {
 
   window.CacheService.fetchSWR('memo_rekod', 'created_at', false, (data) => {
     if (window.DB_CONNECTED !== true || !data) return;
-    const prevTitleMap = new Map();
+    const prevFieldMap = new Map();
     adminMemoData.forEach(m => {
       if (m && m.id !== undefined) {
-        prevTitleMap.set(m.id, String(m.tajuk_program || ''));
+        prevFieldMap.set(m.id, {
+          tajuk: String(m.tajuk_program || ''),
+          dari: String(m.dari || '')
+        });
       }
     });
-    const hasTitleOrCountChange =
-      data.length !== prevTitleMap.size ||
-      data.some(m => !prevTitleMap.has(m.id) || prevTitleMap.get(m.id) !== String(m.tajuk_program || ''));
+    const hasSpellFieldOrCountChange =
+      data.length !== prevFieldMap.size ||
+      data.some(m => {
+        const prev = prevFieldMap.get(m.id);
+        return (
+          !prev ||
+          prev.tajuk !== String(m.tajuk_program || '') ||
+          prev.dari !== String(m.dari || '')
+        );
+      });
 
     adminMemoData = data;
 
@@ -661,7 +675,7 @@ function loadAdminMemo() {
 
     filterAdminTable('memo', document.getElementById('adminSearchMemo')?.value || '');
     updateSortIcons('memo');
-    if (hasTitleOrCountChange) {
+    if (hasSpellFieldOrCountChange) {
       scheduleSpellcheckRefresh(350);
     }
   });
@@ -1306,18 +1320,20 @@ window.handleAdminRealtimeUpdate = function(tableName, payload) {
     if (payload.eventType === 'INSERT' && payload.new) {
       if (!adminMemoData.some(m => m.id === payload.new.id)) {
         adminMemoData.unshift(payload.new);
-        shouldRefreshSpellcheck = Boolean(payload.new.tajuk_program);
+        shouldRefreshSpellcheck = Boolean(payload.new.tajuk_program || payload.new.dari);
       }
     } else if (payload.eventType === 'UPDATE' && payload.new) {
       const idx = adminMemoData.findIndex(m => m.id === payload.new.id);
       if (idx !== -1) {
         const prevTitle = String(adminMemoData[idx].tajuk_program || '');
         const nextTitle = String(payload.new.tajuk_program || '');
+        const prevDari = String(adminMemoData[idx].dari || '');
+        const nextDari = String(payload.new.dari || '');
         adminMemoData[idx] = payload.new;
-        shouldRefreshSpellcheck = prevTitle !== nextTitle;
+        shouldRefreshSpellcheck = prevTitle !== nextTitle || prevDari !== nextDari;
       } else {
         adminMemoData.unshift(payload.new);
-        shouldRefreshSpellcheck = Boolean(payload.new.tajuk_program);
+        shouldRefreshSpellcheck = Boolean(payload.new.tajuk_program || payload.new.dari);
       }
     } else if (payload.eventType === 'DELETE') {
       const targetId = payload.old ? payload.old.id : payload.id;
