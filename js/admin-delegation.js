@@ -22,6 +22,70 @@ function extractPenerimaAsalKey(row) {
   return display ? display.toUpperCase() : '';
 }
 
+function extractPenerimaAsalEmail(row) {
+  if (!row || !row.emel_penerima) return '';
+  return String(row.emel_penerima).split(',')[0].trim();
+}
+
+function resolveManagerAsalRecipient(asalKey) {
+  const normalizedKey = String(asalKey || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  if (!normalizedKey) return null;
+
+  const matchedMemos = managerMemoData.filter(row =>
+    row && managerSelectedMemos.has(row.id) && extractPenerimaAsalKey(row) === normalizedKey
+  );
+  if (matchedMemos.length === 0) return null;
+
+  const pegawaiSource = (typeof adminPegawaiData !== 'undefined' && Array.isArray(adminPegawaiData) && adminPegawaiData.length > 0)
+    ? adminPegawaiData
+    : (Array.isArray(window.globalPegawaiFlat) ? window.globalPegawaiFlat : []);
+
+  for (let i = 0; i < matchedMemos.length; i++) {
+    const emailAsal = extractPenerimaAsalEmail(matchedMemos[i]).toLowerCase();
+    if (!emailAsal || !emailAsal.includes('@')) continue;
+
+    const foundByEmail = pegawaiSource.find(p =>
+      p && p.emel_rasmi && String(p.emel_rasmi).trim().toLowerCase() === emailAsal
+    );
+    if (foundByEmail) {
+      return {
+        emel: foundByEmail.emel_rasmi,
+        nama: foundByEmail.nama || extractPenerimaAsalDisplay(matchedMemos[i]) || normalizedKey,
+        sektor: foundByEmail.sektor || '',
+        unit: foundByEmail.unit || '',
+        source: 'email'
+      };
+    }
+  }
+
+  const normalizeName = (val) => String(val || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  const foundByName = pegawaiSource.find(p =>
+    p && p.emel_rasmi && normalizeName(p.nama) === normalizedKey
+  );
+  if (foundByName) {
+    return {
+      emel: foundByName.emel_rasmi,
+      nama: foundByName.nama,
+      sektor: foundByName.sektor || '',
+      unit: foundByName.unit || '',
+      source: 'name'
+    };
+  }
+
+  const fallbackMemo = matchedMemos.find(row => extractPenerimaAsalEmail(row).includes('@'));
+  if (fallbackMemo) {
+    return {
+      emel: extractPenerimaAsalEmail(fallbackMemo),
+      nama: extractPenerimaAsalDisplay(fallbackMemo) || normalizedKey,
+      sektor: fallbackMemo.sektor || '',
+      unit: fallbackMemo.unit || '',
+      source: 'memo'
+    };
+  }
+
+  return null;
+}
+
 function bindManagerAsalControls() {
   const selectEl = document.getElementById('tppdSelectByAsal');
   const clearBtn = document.getElementById('btnTppdClearAsal');
@@ -641,6 +705,10 @@ window.openManagerAssignModal = function(id = null, isBulk = false) {
     carianInput.placeholder = (isRoleTPPD || isGlobalAdmin) ? "Akses Global: Carian Rentas Sektor..." : "Taip nama pegawai seliaan anda...";
   }
 
+  const isSuperAdminBulkByAsal = isBulk && isSuperAdminDelegationUser() && Boolean(activeManagerAsalKey);
+  const preselectedAsal = isSuperAdminBulkByAsal ? resolveManagerAsalRecipient(activeManagerAsalKey) : null;
+  let preselectedSektorUnitReady = false;
+
   const sSelect = document.getElementById('tppdSektorSelect');
   if (sSelect) {
     sSelect.textContent = '';
@@ -668,7 +736,31 @@ window.openManagerAssignModal = function(id = null, isBulk = false) {
     const uSelect = document.getElementById('tppdUnitSelect');
     const nc = document.getElementById('tppdNamaContainer');
 
-    if (!(isRoleTPPD || isGlobalAdmin) && unikSektor.length === 1) {
+    if (preselectedAsal && preselectedAsal.emel) {
+      managerSelected.set(preselectedAsal.emel, preselectedAsal.nama);
+      renderManagerTags();
+    }
+
+    const hasAutoSektor = Boolean(
+      preselectedAsal &&
+      preselectedAsal.sektor &&
+      Array.from(sSelect.options).some(opt => opt.value === preselectedAsal.sektor)
+    );
+
+    if (hasAutoSektor) {
+      sSelect.value = preselectedAsal.sektor;
+      window.populateManagerUnit();
+      const hasAutoUnit = Boolean(
+        preselectedAsal.unit &&
+        uSelect &&
+        Array.from(uSelect.options).some(opt => opt.value === preselectedAsal.unit)
+      );
+      if (hasAutoUnit) {
+        uSelect.value = preselectedAsal.unit;
+        populateManagerNama();
+        preselectedSektorUnitReady = true;
+      }
+    } else if (!(isRoleTPPD || isGlobalAdmin) && unikSektor.length === 1) {
       sSelect.value = unikSektor[0];
       window.populateManagerUnit();
     } else {
@@ -703,6 +795,24 @@ window.openManagerAssignModal = function(id = null, isBulk = false) {
       bulkSpan.textContent = `Mod Pukal: ${managerSelectedMemos.size} Surat dipilih untuk penugasan serentak.`;
       bulkDiv.appendChild(bulkSpan);
       infoContainer.appendChild(bulkDiv);
+
+      if (preselectedAsal && preselectedAsal.emel) {
+        const autoBadge = document.createElement('div');
+        autoBadge.className = preselectedSektorUnitReady && preselectedAsal.source !== 'memo'
+          ? 'text-[11px] font-semibold text-emerald-700 bg-emerald-50 p-2 rounded border border-emerald-200 mt-2'
+          : 'text-[11px] font-semibold text-amber-800 bg-amber-50 p-2 rounded border border-amber-200 mt-2';
+        if (preselectedAsal.source === 'memo' || !preselectedSektorUnitReady) {
+          autoBadge.textContent = `Auto-pilih PIC Asal (Super Admin): ${preselectedAsal.nama} (${preselectedAsal.emel}). Sila sahkan pilihan Sektor & Unit sebelum hantar.`;
+        } else {
+          autoBadge.textContent = `Auto-pilih PIC Asal (Super Admin): ${preselectedAsal.nama} (${preselectedAsal.emel})`;
+        }
+        infoContainer.appendChild(autoBadge);
+      } else if (isSuperAdminBulkByAsal) {
+        const missBadge = document.createElement('div');
+        missBadge.className = 'text-[11px] font-semibold text-amber-800 bg-amber-50 p-2 rounded border border-amber-200 mt-2';
+        missBadge.textContent = `Emel bagi "${activeManagerAsalKey}" tidak dijumpai dalam rekod. Sila pilih penerima secara manual.`;
+        infoContainer.appendChild(missBadge);
+      }
     } else {
       const m = managerMemoData.find(x => x.id === id);
       if (!m) return;
