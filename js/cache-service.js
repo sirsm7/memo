@@ -365,28 +365,95 @@ const CacheService = {
 
       const maxAttempts = 2;
       const attemptTimeoutMs = 20000;
+      const pageSize = 500;
       let lastError = null;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        const controller = new AbortController();
-        const timerId = setTimeout(() => {
-          controller.abort();
-        }, attemptTimeoutMs);
-
         try {
-          let query = client
-            .from(tableName)
-            .select('*')
-            .order(orderCol, { ascending: ascending });
+          const dedupMap = new Map();
+          const noIdRows = [];
+          let from = 0;
+          let totalCount = null;
 
-          if (typeof query.abortSignal === 'function') {
-            query = query.abortSignal(controller.signal);
+          while (true) {
+            const controller = new AbortController();
+            const timerId = setTimeout(() => {
+              controller.abort();
+            }, attemptTimeoutMs);
+
+            let batch = [];
+            let count = null;
+            let rangeExhausted = false;
+
+            try {
+              let query = (from === 0
+                ? client.from(tableName).select('*', { count: 'exact' })
+                : client.from(tableName).select('*'))
+                .order(orderCol, { ascending: ascending });
+
+              if (orderCol !== 'id') {
+                query = query.order('id', { ascending: ascending });
+              }
+
+              query = query.range(from, from + pageSize - 1);
+
+              if (typeof query.abortSignal === 'function') {
+                query = query.abortSignal(controller.signal);
+              }
+
+              const result = await query;
+              if (result.error) {
+                if (from > 0 && String(result.error.code || '') === 'PGRST103') {
+                  rangeExhausted = true;
+                } else {
+                  throw result.error;
+                }
+              } else {
+                batch = Array.isArray(result.data) ? result.data : [];
+                count = result.count;
+              }
+            } finally {
+              clearTimeout(timerId);
+            }
+
+            if (from === 0 && typeof count === 'number' && Number.isFinite(count)) {
+              totalCount = count;
+            }
+
+            if (rangeExhausted || batch.length === 0) {
+              break;
+            }
+
+            let newRowsCount = 0;
+            for (let i = 0; i < batch.length; i++) {
+              const row = batch[i];
+              if (row && row.id !== undefined && row.id !== null) {
+                if (!dedupMap.has(row.id)) {
+                  newRowsCount += 1;
+                }
+                dedupMap.set(row.id, row);
+              } else if (row) {
+                noIdRows.push(row);
+                newRowsCount += 1;
+              }
+            }
+
+            if (from > 0 && newRowsCount === 0) {
+              break;
+            }
+
+            from += batch.length;
+
+            if (totalCount !== null) {
+              if (from >= totalCount) {
+                break;
+              }
+            } else if (batch.length < pageSize) {
+              break;
+            }
           }
 
-          const { data, error } = await query;
-          if (error) throw error;
-
-          const freshData = data || [];
+          const freshData = Array.from(dedupMap.values()).concat(noIdRows);
           await this.setAll(tableName, freshData).catch(() => {});
           return freshData;
         } catch (attemptErr) {
@@ -397,8 +464,6 @@ const CacheService = {
           if (attempt < maxAttempts) {
             await new Promise(resolve => setTimeout(resolve, 800 * attempt));
           }
-        } finally {
-          clearTimeout(timerId);
         }
       }
 

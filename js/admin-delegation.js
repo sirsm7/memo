@@ -6,6 +6,7 @@ var managerSelected = typeof managerSelected !== 'undefined' ? managerSelected :
 var managerSelectedMemos = typeof managerSelectedMemos !== 'undefined' ? managerSelectedMemos : new Set();
 var isProcessingTppdBatch = false;
 var activeManagerAsalKey = '';
+var manualDeselectedAsalIds = typeof manualDeselectedAsalIds !== 'undefined' ? manualDeselectedAsalIds : new Set();
 
 function isSuperAdminDelegationUser() {
   const activeAdmin = window.currentAdmin || (typeof currentAdmin !== 'undefined' ? currentAdmin : null);
@@ -27,13 +28,17 @@ function extractPenerimaAsalEmail(row) {
   return String(row.emel_penerima).split(',')[0].trim();
 }
 
-function resolveManagerAsalRecipient(asalKey) {
+function resolveManagerAsalRecipient(asalKey, targetMemo = null) {
   const normalizedKey = String(asalKey || '').trim().replace(/\s+/g, ' ').toUpperCase();
-  if (!normalizedKey) return null;
+  const effectiveKey = normalizedKey || (targetMemo ? extractPenerimaAsalKey(targetMemo) : '');
 
-  const matchedMemos = managerMemoData.filter(row =>
-    row && managerSelectedMemos.has(row.id) && extractPenerimaAsalKey(row) === normalizedKey
-  );
+  const matchedMemos = targetMemo
+    ? [targetMemo]
+    : (effectiveKey
+      ? managerMemoData.filter(row =>
+        row && managerSelectedMemos.has(row.id) && extractPenerimaAsalKey(row) === effectiveKey
+      )
+      : []);
   if (matchedMemos.length === 0) return null;
 
   const pegawaiSource = (typeof adminPegawaiData !== 'undefined' && Array.isArray(adminPegawaiData) && adminPegawaiData.length > 0)
@@ -50,7 +55,7 @@ function resolveManagerAsalRecipient(asalKey) {
     if (foundByEmail) {
       return {
         emel: foundByEmail.emel_rasmi,
-        nama: foundByEmail.nama || extractPenerimaAsalDisplay(matchedMemos[i]) || normalizedKey,
+        nama: foundByEmail.nama || extractPenerimaAsalDisplay(matchedMemos[i]) || effectiveKey || emailAsal,
         sektor: foundByEmail.sektor || '',
         unit: foundByEmail.unit || '',
         source: 'email'
@@ -58,31 +63,63 @@ function resolveManagerAsalRecipient(asalKey) {
     }
   }
 
-  const normalizeName = (val) => String(val || '').trim().replace(/\s+/g, ' ').toUpperCase();
-  const foundByName = pegawaiSource.find(p =>
-    p && p.emel_rasmi && normalizeName(p.nama) === normalizedKey
-  );
-  if (foundByName) {
-    return {
-      emel: foundByName.emel_rasmi,
-      nama: foundByName.nama,
-      sektor: foundByName.sektor || '',
-      unit: foundByName.unit || '',
-      source: 'name'
-    };
+  if (effectiveKey) {
+    const normalizeName = (val) => String(val || '').trim().replace(/\s+/g, ' ').toUpperCase();
+    const foundByName = pegawaiSource.find(p =>
+      p && p.emel_rasmi && normalizeName(p.nama) === effectiveKey
+    );
+    if (foundByName) {
+      return {
+        emel: foundByName.emel_rasmi,
+        nama: foundByName.nama,
+        sektor: foundByName.sektor || '',
+        unit: foundByName.unit || '',
+        source: 'name'
+      };
+    }
   }
 
   const fallbackMemo = matchedMemos.find(row => extractPenerimaAsalEmail(row).includes('@'));
   if (fallbackMemo) {
+    const fallbackEmail = extractPenerimaAsalEmail(fallbackMemo);
     return {
-      emel: extractPenerimaAsalEmail(fallbackMemo),
-      nama: extractPenerimaAsalDisplay(fallbackMemo) || normalizedKey,
+      emel: fallbackEmail,
+      nama: extractPenerimaAsalDisplay(fallbackMemo) || effectiveKey || fallbackEmail,
       sektor: fallbackMemo.sektor || '',
       unit: fallbackMemo.unit || '',
       source: 'memo'
     };
   }
 
+  return null;
+}
+
+function getVisibleManagerMemos() {
+  if (!isSuperAdminDelegationUser() || !activeManagerAsalKey) {
+    return managerMemoData;
+  }
+  return managerMemoData.filter(row => extractPenerimaAsalKey(row) === activeManagerAsalKey);
+}
+
+function createAutoSelectBadge(preselectedAsal, preselectedSektorUnitReady, missingLabel) {
+  if (preselectedAsal && preselectedAsal.emel) {
+    const autoBadge = document.createElement('div');
+    autoBadge.className = preselectedSektorUnitReady && preselectedAsal.source !== 'memo'
+      ? 'text-[11px] font-semibold text-emerald-700 bg-emerald-50 p-2 rounded border border-emerald-200 mt-2'
+      : 'text-[11px] font-semibold text-amber-800 bg-amber-50 p-2 rounded border border-amber-200 mt-2';
+    if (preselectedAsal.source === 'memo' || !preselectedSektorUnitReady) {
+      autoBadge.textContent = `Auto-pilih PIC Asal (Super Admin): ${preselectedAsal.nama} (${preselectedAsal.emel}). Sila sahkan pilihan Sektor & Unit sebelum hantar.`;
+    } else {
+      autoBadge.textContent = `Auto-pilih PIC Asal (Super Admin): ${preselectedAsal.nama} (${preselectedAsal.emel})`;
+    }
+    return autoBadge;
+  }
+  if (missingLabel) {
+    const missBadge = document.createElement('div');
+    missBadge.className = 'text-[11px] font-semibold text-amber-800 bg-amber-50 p-2 rounded border border-amber-200 mt-2';
+    missBadge.textContent = `Emel bagi "${missingLabel}" tidak dijumpai dalam rekod. Sila pilih penerima secara manual.`;
+    return missBadge;
+  }
   return null;
 }
 
@@ -140,11 +177,15 @@ function syncManagerAsalStatusUI() {
   }
 
   const selectedCount = managerSelectedMemos.size;
+  const hasAsalFilter = Boolean(activeManagerAsalKey);
   if (infoEl) {
-    if (selectedCount > 0) {
-      infoEl.textContent = activeManagerAsalKey
-        ? `${selectedCount} surat sepadan ditanda`
-        : `${selectedCount} surat ditanda`;
+    if (hasAsalFilter) {
+      const visibleMatching = getVisibleManagerMemos();
+      const matchedSelectedCount = visibleMatching.filter(r => managerSelectedMemos.has(r.id)).length;
+      infoEl.textContent = `${matchedSelectedCount}/${visibleMatching.length} surat sepadan ditanda (semua halaman)`;
+      infoEl.classList.remove('hidden');
+    } else if (selectedCount > 0) {
+      infoEl.textContent = `${selectedCount} surat ditanda`;
       infoEl.classList.remove('hidden');
     } else {
       infoEl.textContent = '';
@@ -153,7 +194,7 @@ function syncManagerAsalStatusUI() {
   }
 
   if (clearBtn) {
-    clearBtn.classList.toggle('hidden', selectedCount === 0);
+    clearBtn.classList.toggle('hidden', selectedCount === 0 && !hasAsalFilter);
   }
 
   if (selectEl && selectEl.value !== activeManagerAsalKey) {
@@ -170,6 +211,7 @@ function populateManagerAsalDropdown(data) {
   if (!isSuperAdminDelegationUser()) {
     bar.classList.add('hidden');
     activeManagerAsalKey = '';
+    manualDeselectedAsalIds.clear();
     selectEl.textContent = '';
     const hiddenOpt = document.createElement('option');
     hiddenOpt.value = '';
@@ -217,6 +259,7 @@ function populateManagerAsalDropdown(data) {
 
   if (activeManagerAsalKey && !countsMap.has(activeManagerAsalKey)) {
     activeManagerAsalKey = '';
+    manualDeselectedAsalIds.clear();
   }
   selectEl.value = activeManagerAsalKey;
   syncManagerAsalStatusUI();
@@ -312,10 +355,30 @@ async function loadManagerMemo() {
         managerSelectedMemos.delete(selectedId);
       }
     });
+    Array.from(manualDeselectedAsalIds).forEach(deselectedId => {
+      if (!validPendingIds.has(deselectedId)) {
+        manualDeselectedAsalIds.delete(deselectedId);
+      }
+    });
+
+    if (isSuperAdminDelegationUser() && activeManagerAsalKey) {
+      const hasAnyMatch = managerMemoData.some(row => extractPenerimaAsalKey(row) === activeManagerAsalKey);
+      if (hasAnyMatch) {
+        managerMemoData.forEach(row => {
+          if (extractPenerimaAsalKey(row) === activeManagerAsalKey && !manualDeselectedAsalIds.has(row.id)) {
+            managerSelectedMemos.add(row.id);
+          }
+        });
+      } else {
+        activeManagerAsalKey = '';
+        manualDeselectedAsalIds.clear();
+      }
+    }
+
     populateManagerAsalDropdown(managerMemoData);
     updateTppdBulkButton();
 
-    renderManagerTable(managerMemoData);
+    renderManagerTable(getVisibleManagerMemos());
   };
 
   try {
@@ -336,18 +399,71 @@ async function loadManagerMemo() {
       throw new Error("Klien Supabase belum sedia.");
     }
 
-    const { data, error } = await client
-      .from('memo_rekod')
-      .select('*')
-      .order('created_at', { ascending: false });
+    const pageSize = 500;
+    const dedupMap = new Map();
+    const noIdRows = [];
+    let from = 0;
+    let totalCount = null;
 
-    if (error) throw error;
+    while (true) {
+      const query = (from === 0
+        ? client.from('memo_rekod').select('*', { count: 'exact' })
+        : client.from('memo_rekod').select('*'))
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, from + pageSize - 1);
 
-    applyFilteredData(data || []);
+      const result = await query;
+      if (result.error) {
+        if (from > 0 && String(result.error.code || '') === 'PGRST103') {
+          break;
+        }
+        throw result.error;
+      }
+
+      const batch = Array.isArray(result.data) ? result.data : [];
+      if (from === 0 && typeof result.count === 'number' && Number.isFinite(result.count)) {
+        totalCount = result.count;
+      }
+      if (batch.length === 0) {
+        break;
+      }
+
+      let newRowsCount = 0;
+      for (let i = 0; i < batch.length; i++) {
+        const row = batch[i];
+        if (row && row.id !== undefined && row.id !== null) {
+          if (!dedupMap.has(row.id)) {
+            newRowsCount += 1;
+          }
+          dedupMap.set(row.id, row);
+        } else if (row) {
+          noIdRows.push(row);
+          newRowsCount += 1;
+        }
+      }
+
+      if (from > 0 && newRowsCount === 0) {
+        break;
+      }
+
+      from += batch.length;
+
+      if (totalCount !== null) {
+        if (from >= totalCount) {
+          break;
+        }
+      } else if (batch.length < pageSize) {
+        break;
+      }
+    }
+
+    applyFilteredData(Array.from(dedupMap.values()).concat(noIdRows));
   } catch (error) {
     window.showMessage("Gagal memuatkan rekod delegasi: " + error.message, "error");
     managerMemoData = [];
     managerSelectedMemos.clear();
+    manualDeselectedAsalIds.clear();
     activeManagerAsalKey = '';
     populateManagerAsalDropdown(managerMemoData);
     updateTppdBulkButton();
@@ -477,7 +593,8 @@ function renderManagerTable(data) {
 
   tbody.appendChild(fragment);
 
-  syncManagerCheckAllState(pageRecords);
+  const checkAllTarget = (isSuperAdminDelegationUser() && activeManagerAsalKey) ? data : pageRecords;
+  syncManagerCheckAllState(checkAllTarget);
 
   renderManagerMemoPagination(totalRecords);
 }
@@ -544,10 +661,11 @@ function renderManagerMemoPagination(totalRecords) {
 }
 
 window.changeManagerMemoPage = function(targetPage) {
-  const totalPages = Math.ceil(managerMemoData.length / MANAGER_MEMO_PAGE_SIZE) || 1;
+  const visibleRecords = getVisibleManagerMemos();
+  const totalPages = Math.ceil(visibleRecords.length / MANAGER_MEMO_PAGE_SIZE) || 1;
   if (targetPage < 1 || targetPage > totalPages) return;
   managerMemoCurrentPage = targetPage;
-  renderManagerTable(managerMemoData);
+  renderManagerTable(visibleRecords);
 
   const tbody = document.getElementById('tppdTableBody');
   if (tbody) {
@@ -557,26 +675,39 @@ window.changeManagerMemoPage = function(targetPage) {
 };
 
 window.toggleManagerMemoSelection = function(id, isChecked) {
-  if (isChecked) managerSelectedMemos.add(id);
-  else managerSelectedMemos.delete(id);
+  const useFilteredAll = isSuperAdminDelegationUser() && Boolean(activeManagerAsalKey);
 
-  activeManagerAsalKey = '';
+  if (isChecked) {
+    managerSelectedMemos.add(id);
+    if (useFilteredAll) manualDeselectedAsalIds.delete(id);
+  } else {
+    managerSelectedMemos.delete(id);
+    if (useFilteredAll) manualDeselectedAsalIds.add(id);
+  }
+
   updateTppdBulkButton();
 
+  const visibleRecords = getVisibleManagerMemos();
   const startIndex = (managerMemoCurrentPage - 1) * MANAGER_MEMO_PAGE_SIZE;
-  const pageRecords = managerMemoData.slice(startIndex, startIndex + MANAGER_MEMO_PAGE_SIZE);
-  syncManagerCheckAllState(pageRecords);
+  const pageRecords = visibleRecords.slice(startIndex, startIndex + MANAGER_MEMO_PAGE_SIZE);
+  syncManagerCheckAllState(useFilteredAll ? visibleRecords : pageRecords);
 };
 
 window.toggleAllManagerMemos = function(isChecked) {
+  const useFilteredAll = isSuperAdminDelegationUser() && Boolean(activeManagerAsalKey);
+  const visibleRecords = getVisibleManagerMemos();
   const startIndex = (managerMemoCurrentPage - 1) * MANAGER_MEMO_PAGE_SIZE;
-  const pageRecords = managerMemoData.slice(startIndex, startIndex + MANAGER_MEMO_PAGE_SIZE);
+  const pageRecords = visibleRecords.slice(startIndex, startIndex + MANAGER_MEMO_PAGE_SIZE);
+  const targetRecords = useFilteredAll ? visibleRecords : pageRecords;
 
-  activeManagerAsalKey = '';
-
-  pageRecords.forEach(r => {
-    if (isChecked) managerSelectedMemos.add(r.id);
-    else managerSelectedMemos.delete(r.id);
+  targetRecords.forEach(r => {
+    if (isChecked) {
+      managerSelectedMemos.add(r.id);
+      if (useFilteredAll) manualDeselectedAsalIds.delete(r.id);
+    } else {
+      managerSelectedMemos.delete(r.id);
+      if (useFilteredAll) manualDeselectedAsalIds.add(r.id);
+    }
   });
 
   const checkboxes = document.querySelectorAll('.tppd-memo-checkbox');
@@ -590,7 +721,7 @@ window.toggleAllManagerMemos = function(isChecked) {
     }
   });
 
-  syncManagerCheckAllState(pageRecords);
+  syncManagerCheckAllState(targetRecords);
   updateTppdBulkButton();
 };
 
@@ -599,44 +730,37 @@ window.selectManagerMemosByAsal = function(asalKey) {
 
   const normalizedKey = String(asalKey || '').trim().replace(/\s+/g, ' ').toUpperCase();
   activeManagerAsalKey = normalizedKey;
+  manualDeselectedAsalIds.clear();
   managerSelectedMemos.clear();
+  managerMemoCurrentPage = 1;
 
   if (normalizedKey) {
-    let firstMatchIndex = -1;
-    managerMemoData.forEach((row, idx) => {
+    let matchCount = 0;
+    managerMemoData.forEach(row => {
       if (extractPenerimaAsalKey(row) === normalizedKey) {
         managerSelectedMemos.add(row.id);
-        if (firstMatchIndex === -1) {
-          firstMatchIndex = idx;
-        }
+        matchCount += 1;
       }
     });
 
-    if (firstMatchIndex !== -1) {
-      const startIndex = (managerMemoCurrentPage - 1) * MANAGER_MEMO_PAGE_SIZE;
-      const endIndex = startIndex + MANAGER_MEMO_PAGE_SIZE;
-      const currentPageHasMatch = managerMemoData
-        .slice(startIndex, endIndex)
-        .some(row => extractPenerimaAsalKey(row) === normalizedKey);
-      if (!currentPageHasMatch) {
-        managerMemoCurrentPage = Math.floor(firstMatchIndex / MANAGER_MEMO_PAGE_SIZE) + 1;
-      }
-    } else {
+    if (matchCount === 0) {
       activeManagerAsalKey = '';
     }
   }
 
   updateTppdBulkButton();
-  renderManagerTable(managerMemoData);
+  renderManagerTable(getVisibleManagerMemos());
 };
 
 window.clearManagerMemoSelection = function() {
   activeManagerAsalKey = '';
+  manualDeselectedAsalIds.clear();
   managerSelectedMemos.clear();
+  managerMemoCurrentPage = 1;
   const selectEl = document.getElementById('tppdSelectByAsal');
   if (selectEl) selectEl.value = '';
   updateTppdBulkButton();
-  renderManagerTable(managerMemoData);
+  renderManagerTable(getVisibleManagerMemos());
 };
 
 function updateTppdBulkButton() {
@@ -682,6 +806,9 @@ window.openManagerAssignModal = function(id = null, isBulk = false) {
     return window.showMessage("Sila pilih sekurang-kurangnya satu memo daripada jadual untuk tindakan pukal.", "error");
   }
 
+  const targetMemo = !isBulk ? managerMemoData.find(x => x.id === id) : null;
+  if (!isBulk && !targetMemo) return;
+
   const form = document.getElementById('formTppdAssign');
   if (form) form.reset();
 
@@ -706,7 +833,11 @@ window.openManagerAssignModal = function(id = null, isBulk = false) {
   }
 
   const isSuperAdminBulkByAsal = isBulk && isSuperAdminDelegationUser() && Boolean(activeManagerAsalKey);
-  const preselectedAsal = isSuperAdminBulkByAsal ? resolveManagerAsalRecipient(activeManagerAsalKey) : null;
+  const isSuperAdminSingleAsal = !isBulk && isSuperAdminDelegationUser() && Boolean(targetMemo);
+  const targetAsalKey = isSuperAdminSingleAsal ? extractPenerimaAsalKey(targetMemo) : activeManagerAsalKey;
+  const preselectedAsal = (isSuperAdminBulkByAsal || isSuperAdminSingleAsal)
+    ? resolveManagerAsalRecipient(targetAsalKey, targetMemo)
+    : null;
   let preselectedSektorUnitReady = false;
 
   const sSelect = document.getElementById('tppdSektorSelect');
@@ -796,26 +927,14 @@ window.openManagerAssignModal = function(id = null, isBulk = false) {
       bulkDiv.appendChild(bulkSpan);
       infoContainer.appendChild(bulkDiv);
 
-      if (preselectedAsal && preselectedAsal.emel) {
-        const autoBadge = document.createElement('div');
-        autoBadge.className = preselectedSektorUnitReady && preselectedAsal.source !== 'memo'
-          ? 'text-[11px] font-semibold text-emerald-700 bg-emerald-50 p-2 rounded border border-emerald-200 mt-2'
-          : 'text-[11px] font-semibold text-amber-800 bg-amber-50 p-2 rounded border border-amber-200 mt-2';
-        if (preselectedAsal.source === 'memo' || !preselectedSektorUnitReady) {
-          autoBadge.textContent = `Auto-pilih PIC Asal (Super Admin): ${preselectedAsal.nama} (${preselectedAsal.emel}). Sila sahkan pilihan Sektor & Unit sebelum hantar.`;
-        } else {
-          autoBadge.textContent = `Auto-pilih PIC Asal (Super Admin): ${preselectedAsal.nama} (${preselectedAsal.emel})`;
-        }
-        infoContainer.appendChild(autoBadge);
-      } else if (isSuperAdminBulkByAsal) {
-        const missBadge = document.createElement('div');
-        missBadge.className = 'text-[11px] font-semibold text-amber-800 bg-amber-50 p-2 rounded border border-amber-200 mt-2';
-        missBadge.textContent = `Emel bagi "${activeManagerAsalKey}" tidak dijumpai dalam rekod. Sila pilih penerima secara manual.`;
-        infoContainer.appendChild(missBadge);
-      }
+      const bulkBadge = createAutoSelectBadge(
+        preselectedAsal,
+        preselectedSektorUnitReady,
+        isSuperAdminBulkByAsal ? activeManagerAsalKey : ''
+      );
+      if (bulkBadge) infoContainer.appendChild(bulkBadge);
     } else {
-      const m = managerMemoData.find(x => x.id === id);
-      if (!m) return;
+      const m = targetMemo;
       const memoIdInput = document.getElementById('tppdMemoId');
       if (memoIdInput) memoIdInput.value = m.id;
 
@@ -839,6 +958,15 @@ window.openManagerAssignModal = function(id = null, isBulk = false) {
       infoContainer.appendChild(pTajuk);
       infoContainer.appendChild(pRujTitle);
       infoContainer.appendChild(pRuj);
+
+      if (isSuperAdminSingleAsal) {
+        const singleBadge = createAutoSelectBadge(
+          preselectedAsal,
+          preselectedSektorUnitReady,
+          targetAsalKey
+        );
+        if (singleBadge) infoContainer.appendChild(singleBadge);
+      }
     }
   }
 
