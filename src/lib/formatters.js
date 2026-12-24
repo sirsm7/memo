@@ -8,6 +8,8 @@ export const ALLOWED_STAFF_ROLES = Object.freeze([
 ]);
 
 export const ALLOWED_UPLOAD_EXTENSIONS = Object.freeze([
+  'doc',
+  'docx',
   'pdf',
   'jpg',
   'jpeg',
@@ -16,6 +18,8 @@ export const ALLOWED_UPLOAD_EXTENSIONS = Object.freeze([
 ]);
 
 export const ALLOWED_UPLOAD_MIME_TYPES = Object.freeze([
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/pdf',
   'image/jpeg',
   'image/png',

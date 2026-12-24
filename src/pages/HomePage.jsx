@@ -86,18 +86,6 @@ export function HomePage({
   if (!hasStaffSession) {
     cards.push(
       {
-        key: 'daftar',
-        title: 'Daftar Surat / Memo',
-        description:
-          'Pendaftaran surat rasmi baharu, muat naik salinan PDF/imej ke Google Drive, dan semakan ejaan BM/EN masa nyata.',
-        icon: FilePlus2,
-        accentClass: 'hover:border-indigo-300 dark:hover:border-indigo-700',
-        iconWrapClass:
-          'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-400',
-        badgeText: 'Pendaftaran',
-        onClick: () => handleSelectTab('daftar')
-      },
-      {
         key: 'analisis',
         title: 'Semakan & Analisis',
         description:
@@ -123,7 +111,7 @@ export function HomePage({
       }
     );
   } else {
-    if (canAccessTab('daftar', session)) {
+    if (session && canAccessTab('daftar', session)) {
       cards.push({
         key: 'daftar',
         title: 'Daftar Surat / Memo',
@@ -211,7 +199,7 @@ export function HomePage({
           <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
             {hasStaffSession
               ? `Peranan: ${session.role}${session.managerSektor ? ` • ${session.managerSektor}` : ''}`
-              : 'Pilih modul di bawah untuk mendaftar surat, menyemak analisis, atau melihat kalendar.'}
+              : 'Pilih modul di bawah untuk menyemak analisis atau melihat kalendar.'}
           </p>
         </div>
 
@@ -254,7 +242,9 @@ export function HomePage({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+      <div
+        className={`grid grid-cols-1 md:grid-cols-2 gap-5 ${cards.length === 2 ? '' : 'lg:grid-cols-3'}`}
+      >
         {cards.map((card) => (
           <MenuCard
             key={card.key}

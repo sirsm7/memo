@@ -6,12 +6,12 @@ import {
   CalendarDays,
   ClipboardList,
   FilePlus2,
+  HelpCircle,
   Home,
   Info,
   Loader2,
   LogIn,
   LogOut,
-  RefreshCw,
   ShieldCheck,
   Wifi,
   WifiOff
@@ -26,7 +26,6 @@ import {
   ThemeToggle
 } from './components/UiPrimitives.jsx';
 import { AdminPage } from './pages/AdminPage.jsx';
-import { AdminSpellcheckTab } from './pages/AdminSpellcheckTab.jsx';
 import { AnalyticsPage } from './pages/AnalyticsPage.jsx';
 import { CalendarPage } from './pages/CalendarPage.jsx';
 import { DelegationPage } from './pages/DelegationPage.jsx';
@@ -38,6 +37,7 @@ import {
   getDefaultTabForSession,
   getWelcomeMessage,
   hasDelegasiUrlAction,
+  isSuperAdminUser,
   isSystemAdminUser,
   logoutStaff,
   restoreStaffSession,
@@ -56,7 +56,9 @@ import { CacheService } from './lib/idb-cache.js';
 import { RealtimeService } from './lib/realtime.js';
 import {
   ensureSpellcheckReady,
+  scanMemosForSpelling,
   stopSpellcheckRealtime,
+  subscribeSpellcheckUpdates,
   syncSpellcheckOfficerNames
 } from './lib/spellcheck/service.js';
 
@@ -121,19 +123,66 @@ function AboutView({ onBack }) {
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        <article className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 space-y-2.5">
-          <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
-            Tujuan Portal
-          </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Memo@AG ialah platform pengurusan, pendaftaran, agihan, dan semakan memo serta surat rasmi rentas sektor bagi Pejabat Pendidikan Daerah (PPD) Alor Gajah.
-          </p>
-          <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Semua aliran kerja utama seperti semakan ejaan dwibahasa (BM &amp; EN), penugasan Pegawai Penerima (PIC), notifikasi e-mel, dan rekod kalendar diselaraskan secara berpusat.
+      <article className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 sm:p-6 space-y-2.5">
+        <h2 className="text-sm font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+          Objektif &amp; Latar Belakang
+        </h2>
+        <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+          Memo@AG ialah aplikasi web tunggal (Single Page Application, SPA) yang dibangunkan bagi memperkemas pendaftaran, agihan, pemantauan, dan semakan surat serta memo rasmi rentas sektor di Pejabat Pendidikan Daerah (PPD) Alor Gajah.
+        </p>
+        <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+          Sistem ini menggabungkan pengkalan data berpusat dengan automasi Google Workspace (Google Drive untuk simpanan salinan surat, Google Calendar untuk jadual tindakan, dan e-mel jemputan RSVP automatik) berserta semakan ejaan dwibahasa (BM &amp; EN).
+        </p>
+      </article>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <article className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-2.5 shadow-xs">
+          <div className="flex items-center gap-3">
+            <span className="w-8 h-8 rounded-full bg-indigo-600 text-white text-sm font-extrabold flex items-center justify-center shrink-0 tabular-nums">
+              1
+            </span>
+            <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
+              <FilePlus2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
+              <span>1 Pendaftaran Surat</span>
+            </h3>
+          </div>
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            Perakam memuat naik salinan surat rasmi ke Google Drive, memilih penerima rentas sektor, dan merekod butiran surat berserta semakan ejaan masa nyata.
           </p>
         </article>
 
+        <article className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-2.5 shadow-xs">
+          <div className="flex items-center gap-3">
+            <span className="w-8 h-8 rounded-full bg-emerald-600 text-white text-sm font-extrabold flex items-center justify-center shrink-0 tabular-nums">
+              2
+            </span>
+            <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
+              <BarChart3 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+              <span>2 Semakan &amp; Analisis</span>
+            </h3>
+          </div>
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            Pantau KPI surat harian, status tindakan pengurusan, tapisan mengikut sektor/unit/bulan/tarikh, pecahan carta, serta eksport laporan CSV.
+          </p>
+        </article>
+
+        <article className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-2.5 shadow-xs">
+          <div className="flex items-center gap-3">
+            <span className="w-8 h-8 rounded-full bg-amber-600 text-white text-sm font-extrabold flex items-center justify-center shrink-0 tabular-nums">
+              3
+            </span>
+            <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
+              <CalendarDays className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+              <span>3 RSVP &amp; Kalendar</span>
+            </h3>
+          </div>
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            Jemputan Google Calendar dan notifikasi e-mel RSVP dihantar secara automatik kepada PIC serta dipaparkan terus pada Kalendar Rasmi sistem.
+          </p>
+        </article>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         <article className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 space-y-2.5">
           <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
             Tahap Akses Pengguna
@@ -152,6 +201,26 @@ function AboutView({ onBack }) {
               <strong className="text-slate-800 dark:text-slate-100">Admin / Super Admin:</strong> Pengurusan direktori pegawai, kawalan akses, kamus khas, imbasan ejaan pukal, dan sandaran data.
             </li>
           </ul>
+        </article>
+
+        <article className="bg-slate-900 dark:bg-slate-800 text-white border border-slate-800 dark:border-slate-700 rounded-2xl p-5 space-y-3 flex flex-col justify-between">
+          <div className="space-y-2.5">
+            <h2 className="text-sm font-extrabold uppercase tracking-wider text-indigo-300 inline-flex items-center gap-2">
+              <HelpCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Sokongan &amp; Bantuan Teknikal</span>
+            </h2>
+            <p className="text-sm text-slate-200 leading-relaxed">
+              Sebarang isu teknikal, pelarasan akaun staf, direktori pegawai, atau penyegerakan kalendar boleh dirujuk terus kepada pasukan penyelenggaraan sistem.
+            </p>
+          </div>
+          <div className="pt-3 border-t border-slate-700/80">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Unit Penyelenggaraan
+            </p>
+            <p className="text-sm font-extrabold text-white mt-0.5">
+              Sektor Pengurusan (USTP) PPD Alor Gajah
+            </p>
+          </div>
         </article>
       </div>
     </section>
@@ -178,6 +247,11 @@ function MemoAppShell() {
   const [admins, setAdmins] = useState([]);
   const [isLoadingData, setIsLoadingData] = useState(false);
 
+  const [adminSection, setAdminSection] = useState('MEMO');
+  const [calendarRefreshKey, setCalendarRefreshKey] = useState(0);
+  const [spellcheckIssueCount, setSpellcheckIssueCount] = useState(0);
+  const [spellDictVersion, setSpellDictVersion] = useState(0);
+
   const [loginOpen, setLoginOpen] = useState(false);
   const [loginInfoMessage, setLoginInfoMessage] = useState('');
   const [pendingDelegasiRedirect, setPendingDelegasiRedirect] = useState(false);
@@ -185,6 +259,7 @@ function MemoAppShell() {
   const mountedRef = useRef(true);
   const sessionRef = useRef(null);
   const fetchSeqRef = useRef(0);
+  const spellScanSeqRef = useRef(0);
   const realtimeRefreshTimerRef = useRef(null);
 
   sessionRef.current = session;
@@ -208,6 +283,16 @@ function MemoAppShell() {
     }
   }, []);
 
+  const handleCalendarChanged = useCallback(() => {
+    if (!mountedRef.current) return;
+    setCalendarRefreshKey((prev) => prev + 1);
+  }, []);
+
+  const handleSpellcheckCountChange = useCallback((counts) => {
+    if (!mountedRef.current) return;
+    setSpellcheckIssueCount(Number(counts?.total) || 0);
+  }, []);
+
   const loadAllDatasets = useCallback(async (currentSession) => {
     fetchSeqRef.current += 1;
     const seq = fetchSeqRef.current;
@@ -228,7 +313,7 @@ function MemoAppShell() {
 
       const memoTask = CacheService.fetchSWR(
         'memo_rekod',
-        'id',
+        'created_at',
         false,
         (data) => {
           if (!mountedRef.current || seq !== fetchSeqRef.current) {
@@ -258,7 +343,6 @@ function MemoAppShell() {
       const adminTask = (async () => {
         if (
           !isSystemAdminUser(activeSess) ||
-          activeSess?.isSupabaseAuthSession !== true ||
           typeof client.rpc !== 'function'
         ) {
           if (mountedRef.current && seq === fetchSeqRef.current) {
@@ -405,9 +489,12 @@ function MemoAppShell() {
     const unsubSession = subscribeSessionInvalidated(() => {
       if (!mountedRef.current) return;
       fetchSeqRef.current += 1;
+      spellScanSeqRef.current += 1;
       clearPendingRealtimeRefresh();
       setSession(null);
       setAdmins([]);
+      setAdminSection('MEMO');
+      setSpellcheckIssueCount(0);
       setActiveTab('utama');
       CacheService.clearStore('memo_admin').catch(() => {});
       stopSpellcheckRealtime();
@@ -418,8 +505,7 @@ function MemoAppShell() {
       if (!mountedRef.current) return;
       if (
         eventDetail?.table === 'memo_admin' &&
-        (!isSystemAdminUser(sessionRef.current) ||
-          sessionRef.current?.isSupabaseAuthSession !== true)
+        !isSystemAdminUser(sessionRef.current)
       ) {
         return;
       }
@@ -433,6 +519,7 @@ function MemoAppShell() {
 
     return () => {
       cancelled = true;
+      spellScanSeqRef.current += 1;
       clearPendingRealtimeRefresh();
       unsubDb();
       unsubSession();
@@ -442,6 +529,65 @@ function MemoAppShell() {
       stopSpellcheckRealtime();
     };
   }, [clearPendingRealtimeRefresh, loadAllDatasets, scheduleDatasetsRefresh, showInfo]);
+
+  useEffect(() => {
+    if (!isSystemAdminUser(session)) {
+      return undefined;
+    }
+    const unsubscribe = subscribeSpellcheckUpdates(() => {
+      if (mountedRef.current) {
+        setSpellDictVersion((prev) => prev + 1);
+      }
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [session]);
+
+  useEffect(() => {
+    if (
+      !isSystemAdminUser(session) ||
+      !dbState.connected ||
+      !isDbConnected() ||
+      activeTab === 'admin'
+    ) {
+      return undefined;
+    }
+
+    spellScanSeqRef.current += 1;
+    const seq = spellScanSeqRef.current;
+    const includeDari = isSuperAdminUser(session);
+
+    const timerId = window.setTimeout(async () => {
+      try {
+        await ensureSpellcheckReady({
+          forceReload: false,
+          withRealtime: true,
+          session
+        });
+        if (!mountedRef.current || spellScanSeqRef.current !== seq) {
+          return;
+        }
+        const scanRes = await scanMemosForSpelling(memos, {
+          includeDari,
+          shouldCancel: () => !mountedRef.current || spellScanSeqRef.current !== seq
+        });
+        if (!scanRes || !mountedRef.current || spellScanSeqRef.current !== seq) {
+          return;
+        }
+        const tajukCount = Array.isArray(scanRes.tajuk) ? scanRes.tajuk.length : 0;
+        const dariCount =
+          includeDari && Array.isArray(scanRes.dari) ? scanRes.dari.length : 0;
+        setSpellcheckIssueCount(tajukCount + dariCount);
+      } catch {
+        return;
+      }
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [session, dbState.connected, memos, activeTab, spellDictVersion]);
 
   const handleRetryDb = async () => {
     if (isRetryingDb) return;
@@ -497,6 +643,10 @@ function MemoAppShell() {
   };
 
   const handleNavigate = (tabName) => {
+    if (!dbState.connected) {
+      return;
+    }
+
     if (
       tabName === 'utama' ||
       tabName === 'analisis' ||
@@ -518,6 +668,18 @@ function MemoAppShell() {
       return;
     }
 
+    if (tabName === 'ejaan') {
+      setAdminSection('EJAAN');
+      setActiveTab('admin');
+      return;
+    }
+
+    if (tabName === 'admin') {
+      setAdminSection('MEMO');
+      setActiveTab('admin');
+      return;
+    }
+
     setActiveTab(tabName);
   };
 
@@ -530,6 +692,9 @@ function MemoAppShell() {
     const targetTab = shouldGoDelegasi
       ? 'tppd'
       : getDefaultTabForSession(nextSession);
+    if (targetTab === 'admin') {
+      setAdminSection('MEMO');
+    }
     setActiveTab(targetTab);
 
     const welcome = getWelcomeMessage(nextSession);
@@ -548,6 +713,7 @@ function MemoAppShell() {
 
   const handleLogout = async () => {
     fetchSeqRef.current += 1;
+    spellScanSeqRef.current += 1;
     clearPendingRealtimeRefresh();
     stopSpellcheckRealtime();
     await logoutStaff();
@@ -555,6 +721,8 @@ function MemoAppShell() {
     if (!mountedRef.current) return;
     setSession(null);
     setAdmins([]);
+    setAdminSection('MEMO');
+    setSpellcheckIssueCount(0);
     setPendingDelegasiRedirect(false);
     setActiveTab('utama');
     showInfo('Anda telah log keluar daripada sesi staf.');
@@ -577,27 +745,34 @@ function MemoAppShell() {
   };
 
   const navItems = useMemo(() => {
-    const items = [
-      { key: 'utama', label: 'Utama', icon: Home },
-      { key: 'daftar', label: 'Daftar Surat', icon: FilePlus2 },
+    const items = [{ key: 'utama', label: 'Utama', icon: Home }];
+
+    if (session && canAccessTab('daftar', session)) {
+      items.push({ key: 'daftar', label: 'Daftar Surat', icon: FilePlus2 });
+    }
+
+    items.push(
       { key: 'analisis', label: 'Analisis', icon: BarChart3 },
       { key: 'kalendar', label: 'Kalendar', icon: CalendarDays }
-    ];
+    );
 
     if (session && canAccessTab('tppd', session)) {
       items.push({ key: 'tppd', label: 'Delegasi', icon: ClipboardList });
     }
     if (session && canAccessTab('admin', session)) {
       items.push({ key: 'admin', label: 'Pentadbir', icon: ShieldCheck });
-      items.push({ key: 'ejaan', label: 'Semak Ejaan', icon: BookOpen });
+      items.push({
+        key: 'ejaan',
+        label: 'Semak Ejaan',
+        icon: BookOpen,
+        badge: spellcheckIssueCount
+      });
     }
 
     items.push({ key: 'about', label: 'Tentang', icon: Info });
     return items;
-  }, [session]);
+  }, [session, spellcheckIssueCount]);
 
-  const showOfflineBanner =
-    dbState.initialized && !dbState.connected && activeTab === 'utama';
   const showSyncBar =
     dbState.initialized && dbState.connected && isLoadingData && memos.length === 0;
 
@@ -607,49 +782,68 @@ function MemoAppShell() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
+            disabled={!dbState.connected}
             onClick={() => handleNavigate('utama')}
-            className="min-h-[44px] text-left flex items-center gap-3 cursor-pointer group shrink-0"
+            className="min-h-[44px] text-left flex items-center gap-3 cursor-pointer disabled:cursor-default group shrink-0 min-w-0"
           >
-            <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white font-extrabold flex items-center justify-center shadow-sm">
-              AG
-            </div>
-            <div>
-              <span className="block text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+            <img
+              src="/assets/icoppdag.png"
+              alt="Logo PPD Alor Gajah"
+              className="w-10 h-10 object-contain rounded-lg shrink-0"
+            />
+            <div className="min-w-0">
+              <span className="block text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 group-disabled:group-hover:text-slate-900 dark:group-disabled:group-hover:text-white transition-colors leading-tight">
                 Memo@AG
               </span>
-              <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                PPD Alor Gajah
+              <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 leading-snug max-w-[260px] sm:max-w-xs">
+                Platform pengurusan memo dan surat rasmi rentas sektor.
               </span>
             </div>
           </button>
 
-          <nav
-            aria-label="Navigasi utama"
-            className="flex flex-wrap items-center gap-1.5 min-w-0"
-          >
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  aria-label={item.label}
-                  title={item.label}
-                  aria-current={isActive ? 'page' : undefined}
-                  onClick={() => handleNavigate(item.key)}
-                  className={`min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span className="hidden md:inline">{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+          {dbState.connected && (
+            <nav
+              aria-label="Navigasi utama"
+              className="flex flex-wrap items-center gap-1.5 min-w-0"
+            >
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const isActive =
+                  item.key === 'ejaan'
+                    ? activeTab === 'admin' && adminSection === 'EJAAN'
+                    : item.key === 'admin'
+                      ? activeTab === 'admin' && adminSection !== 'EJAAN'
+                      : activeTab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    aria-label={item.label}
+                    title={item.label}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => handleNavigate(item.key)}
+                    className={`min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span className="hidden md:inline">{item.label}</span>
+                    {typeof item.badge === 'number' && item.badge > 0 && (
+                      <span
+                        className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-extrabold bg-red-600 text-white tabular-nums ${
+                          isActive ? 'ring-1 ring-white/40' : ''
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
 
           <div className="flex items-center gap-2 shrink-0">
             <span
@@ -669,29 +863,30 @@ function MemoAppShell() {
 
             <ThemeToggle theme={theme} onToggle={handleToggleTheme} />
 
-            {session ? (
-              <button
-                type="button"
-                onClick={handleLogout}
-                aria-label="Log keluar"
-                className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-950 dark:text-red-300 border border-red-200 dark:border-red-800 inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">Keluar</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginInfoMessage('');
-                  setLoginOpen(true);
-                }}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Log Masuk</span>
-              </button>
-            )}
+            {dbState.connected &&
+              (session ? (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  aria-label="Log keluar"
+                  className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-950 dark:text-red-300 border border-red-200 dark:border-red-800 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">Keluar</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginInfoMessage('');
+                    setLoginOpen(true);
+                  }}
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Log Masuk</span>
+                </button>
+              ))}
           </div>
         </div>
       </header>
@@ -700,33 +895,6 @@ function MemoAppShell() {
         aria-busy={isLoadingData || undefined}
         className="flex-1 max-w-7xl w-full mx-auto bg-white dark:bg-slate-900 sm:my-6 sm:rounded-2xl border-y sm:border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden"
       >
-        {showOfflineBanner && (
-          <div
-            role="alert"
-            aria-live="assertive"
-            className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-800 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-semibold text-amber-900 dark:text-amber-200"
-          >
-            <span className="inline-flex items-center gap-2 min-w-0">
-              <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span className="break-words">
-                {dbState.reason || 'Tiada sambungan langsung ke pangkalan data.'}
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={handleRetryDb}
-              disabled={isRetryingDb}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${isRetryingDb ? 'animate-spin motion-reduce:animate-none' : ''}`}
-                aria-hidden="true"
-              />
-              <span>{isRetryingDb ? 'Menyemak...' : 'Semak Semula'}</span>
-            </button>
-          </div>
-        )}
-
         {showSyncBar && (
           <div
             role="status"
@@ -743,7 +911,7 @@ function MemoAppShell() {
 
         {!dbState.initialized ? (
           <DbInitialSkeleton />
-        ) : !dbState.connected && activeTab !== 'utama' && activeTab !== 'about' ? (
+        ) : !dbState.connected ? (
           <DbMaintenanceScreen
             reason={dbState.reason}
             onRetry={handleRetryDb}
@@ -767,17 +935,25 @@ function MemoAppShell() {
             pegawaiList={pegawaiList}
             dbConnected={dbState.connected}
             onBack={() => setActiveTab('utama')}
-            onRegistered={() => loadAllDatasets(sessionRef.current)}
+            onRegistered={() => {
+              handleCalendarChanged();
+              loadAllDatasets(sessionRef.current);
+            }}
           />
         ) : activeTab === 'analisis' ? (
           <AnalyticsPage
+            session={session}
             memos={memos}
+            pegawaiList={pegawaiList}
+            dbConnected={dbState.connected}
             onBack={() => setActiveTab('utama')}
             onSelectMemo={handleSelectMemoFromView}
+            onRefresh={() => loadAllDatasets(sessionRef.current)}
           />
         ) : activeTab === 'kalendar' ? (
           <CalendarPage
             memos={memos}
+            refreshKey={calendarRefreshKey}
             onBack={() => setActiveTab('utama')}
             onSelectMemo={handleSelectMemoFromView}
           />
@@ -789,24 +965,22 @@ function MemoAppShell() {
             dbConnected={dbState.connected}
             onRefresh={() => loadAllDatasets(sessionRef.current)}
           />
-        ) : activeTab === 'admin' ? (
+        ) : activeTab === 'admin' || activeTab === 'ejaan' ? (
           <AdminPage
             session={session}
             memos={memos}
             pegawaiList={pegawaiList}
             admins={admins}
             dbConnected={dbState.connected}
+            activeSection={activeTab === 'ejaan' ? 'EJAAN' : adminSection}
+            onSectionChange={(nextSec) => {
+              setAdminSection(nextSec);
+              setActiveTab('admin');
+            }}
             onBack={() => setActiveTab('utama')}
             onRefresh={() => loadAllDatasets(sessionRef.current)}
-            onOpenSpellcheck={() => setActiveTab('ejaan')}
-          />
-        ) : activeTab === 'ejaan' ? (
-          <AdminSpellcheckTab
-            session={session}
-            memos={memos}
-            dbConnected={dbState.connected}
-            onBack={() => setActiveTab('admin')}
-            onRefresh={() => loadAllDatasets(sessionRef.current)}
+            onCalendarChanged={handleCalendarChanged}
+            onSpellcheckCountChange={handleSpellcheckCountChange}
           />
         ) : activeTab === 'about' ? (
           <AboutView onBack={() => setActiveTab('utama')} />
@@ -825,8 +999,12 @@ function MemoAppShell() {
         )}
       </main>
 
+      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-6 py-4 text-center text-xs font-medium text-slate-500 dark:text-slate-400">
+        Hakcipta terpelihara USTP © Pejabat Pendidikan Daerah Alor Gajah {new Date().getFullYear()}.
+      </footer>
+
       <LoginModal
-        open={loginOpen}
+        open={loginOpen && dbState.connected}
         onClose={() => {
           setLoginOpen(false);
           setPendingDelegasiRedirect(false);

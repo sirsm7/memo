@@ -28,7 +28,7 @@ import {
   stripSektorCode
 } from '../lib/formatters.js';
 
-const PAGE_SIZE = 15;
+const PAGE_SIZE = 20;
 
 export function DelegationPage({
   session = null,
@@ -46,6 +46,9 @@ export function DelegationPage({
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [manualDeselectedAsalIds, setManualDeselectedAsalIds] = useState(
+    () => new Set()
+  );
 
   const [modalOpen, setModalOpen] = useState(false);
   const [isBulkModal, setIsBulkModal] = useState(false);
@@ -55,6 +58,7 @@ export function DelegationPage({
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const mountedRef = useRef(true);
+  const checkAllRef = useRef(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -65,24 +69,46 @@ export function DelegationPage({
 
   const normalizedRole = normalizeRole(session?.role);
   const isSuperAdmin = normalizedRole === 'SUPER ADMIN';
-  const canAccessDelegation = Boolean(
-    isManagerUser(session) || isSystemAdminUser(session)
-  );
-  const isGlobalScope = Boolean(
-    isSystemAdminUser(session) || normalizedRole === 'TPPD'
-  );
+  const isSystemAdmin = isSystemAdminUser(session);
+  const canAccessDelegation = Boolean(isManagerUser(session) || isSystemAdmin);
+  const isGlobalScope = isSystemAdmin;
+  const activeSessionEmail = normalizeEmail(session?.email);
 
   const scopedMemos = useMemo(() => {
     const list = Array.isArray(memos) ? memos.filter(Boolean) : [];
-    if (isGlobalScope) {
+    if (isSystemAdmin) {
       return list;
     }
+    const managerUnit = String(session?.managerUnit || '').trim();
+    if (normalizedRole === 'TPPD') {
+      if (!managerUnit || !activeSessionEmail) {
+        return [];
+      }
+      return list.filter((m) => {
+        const unitMatch = String(m.unit || '').trim() === managerUnit;
+        const emailMatch = String(m.emel_penerima || '')
+          .toLowerCase()
+          .includes(activeSessionEmail);
+        return unitMatch && emailMatch;
+      });
+    }
     const managerSektor = String(session?.managerSektor || '').trim();
-    if (!managerSektor) {
+    if (!managerSektor || !managerUnit) {
       return [];
     }
-    return list.filter((m) => String(m.sektor || '').trim() === managerSektor);
-  }, [memos, isGlobalScope, session?.managerSektor]);
+    return list.filter(
+      (m) =>
+        String(m.sektor || '').trim() === managerSektor &&
+        String(m.unit || '').trim() === managerUnit
+    );
+  }, [
+    memos,
+    isSystemAdmin,
+    normalizedRole,
+    activeSessionEmail,
+    session?.managerSektor,
+    session?.managerUnit
+  ]);
 
   const sektorOptions = useMemo(() => {
     const setSektor = new Set();
@@ -177,17 +203,32 @@ export function DelegationPage({
       });
       return changed ? next : prev;
     });
+    setManualDeselectedAsalIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set();
+      prev.forEach((id) => {
+        if (validIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
   }, [statusScopedMemos]);
 
   useEffect(() => {
     if (!isSuperAdmin) {
       if (asalFilter) {
         setAsalFilter('');
+        setManualDeselectedAsalIds(new Set());
       }
       return;
     }
     if (asalFilter && !asalOptions.some((opt) => opt.key === asalFilter)) {
       setAsalFilter('');
+      setManualDeselectedAsalIds(new Set());
     }
   }, [isSuperAdmin, asalFilter, asalOptions]);
 
@@ -204,22 +245,98 @@ export function DelegationPage({
     [scopedMemos, selectedIds]
   );
 
+  const isAsalMode = Boolean(isSuperAdmin && asalFilter);
+
+  const allMatchingAsalIds = useMemo(() => {
+    if (!isAsalMode) {
+      return [];
+    }
+    return filteredMemos.map((m) => m.id);
+  }, [isAsalMode, filteredMemos]);
+
+  const selectedMatchingAsalCount = useMemo(() => {
+    if (!isAsalMode) {
+      return 0;
+    }
+    let count = 0;
+    allMatchingAsalIds.forEach((id) => {
+      if (selectedIds.has(id) && !manualDeselectedAsalIds.has(id)) {
+        count += 1;
+      }
+    });
+    return count;
+  }, [isAsalMode, allMatchingAsalIds, selectedIds, manualDeselectedAsalIds]);
+
   const allPageSelected =
     pagedMemos.length > 0 && pagedMemos.every((m) => selectedIds.has(m.id));
 
+  const headerChecked = isAsalMode
+    ? allMatchingAsalIds.length > 0 &&
+      selectedMatchingAsalCount === allMatchingAsalIds.length
+    : allPageSelected;
+
+  const headerIndeterminate = isAsalMode
+    ? selectedMatchingAsalCount > 0 &&
+      selectedMatchingAsalCount < allMatchingAsalIds.length
+    : pagedMemos.length > 0 &&
+      pagedMemos.some((m) => selectedIds.has(m.id)) &&
+      !allPageSelected;
+
+  useEffect(() => {
+    if (checkAllRef.current) {
+      checkAllRef.current.indeterminate = headerIndeterminate;
+    }
+  }, [headerIndeterminate]);
+
   const toggleSelectOne = (memoId) => {
+    const isCurrentlySelected = selectedIds.has(memoId);
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(memoId)) {
+      if (isCurrentlySelected) {
         next.delete(memoId);
       } else {
         next.add(memoId);
       }
       return next;
     });
+    if (isAsalMode) {
+      setManualDeselectedAsalIds((prev) => {
+        const next = new Set(prev);
+        if (isCurrentlySelected) {
+          next.add(memoId);
+        } else {
+          next.delete(memoId);
+        }
+        return next;
+      });
+    }
   };
 
   const toggleSelectPage = () => {
+    if (isAsalMode) {
+      const shouldSelectAll =
+        selectedMatchingAsalCount < allMatchingAsalIds.length;
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (shouldSelectAll) {
+          allMatchingAsalIds.forEach((id) => next.add(id));
+        } else {
+          allMatchingAsalIds.forEach((id) => next.delete(id));
+        }
+        return next;
+      });
+      setManualDeselectedAsalIds((prev) => {
+        const next = new Set(prev);
+        if (shouldSelectAll) {
+          allMatchingAsalIds.forEach((id) => next.delete(id));
+        } else {
+          allMatchingAsalIds.forEach((id) => next.add(id));
+        }
+        return next;
+      });
+      return;
+    }
+
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (allPageSelected) {
@@ -244,6 +361,7 @@ export function DelegationPage({
     }
     const cleanKey = String(nextKey || '').trim().toUpperCase();
     setAsalFilter(cleanKey);
+    setManualDeselectedAsalIds(new Set());
     setCurrentPage(1);
     if (!cleanKey) {
       setSelectedIds(new Set());
@@ -261,6 +379,7 @@ export function DelegationPage({
   const handleClearSelection = () => {
     setAsalFilter('');
     setSelectedIds(new Set());
+    setManualDeselectedAsalIds(new Set());
     setCurrentPage(1);
   };
 
@@ -291,6 +410,7 @@ export function DelegationPage({
     if (!mountedRef.current) return;
     setBatchProgress(null);
     setSelectedIds(new Set());
+    setManualDeselectedAsalIds(new Set());
     setAsalFilter('');
 
     if (typeof onRefresh === 'function') {
@@ -361,8 +481,6 @@ export function DelegationPage({
     );
   };
 
-  const activeSessionEmail = normalizeEmail(session?.email);
-
   if (!canAccessDelegation) {
     return (
       <section className="p-6 sm:p-10">
@@ -387,9 +505,11 @@ export function DelegationPage({
             Panel Delegasi Memo
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-0.5">
-            {isGlobalScope
+            {isSystemAdmin
               ? 'Skop Global: Tetapkan unit dan pegawai bertanggungjawab rentas sektor.'
-              : `Skop Sektor: ${session?.managerSektor || 'Tidak ditetapkan'}`}
+              : normalizedRole === 'TPPD'
+                ? `Skop TPPD: ${session?.managerUnit || 'TPPD'} (${activeSessionEmail || '-'})`
+                : `Skop Sektor / Unit: ${session?.managerSektor || 'Tidak ditetapkan'} — ${session?.managerUnit || 'Tidak ditetapkan'}`}
           </p>
         </div>
 
@@ -421,19 +541,38 @@ export function DelegationPage({
         </div>
       </div>
 
-      {batchProgress && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="flex items-center gap-3 px-4 py-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-xs font-bold text-indigo-800 dark:text-indigo-200 tabular-nums"
-        >
-          <Loader2
-            className="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0"
-            aria-hidden="true"
-          />
-          <span>{batchProgress.text}</span>
-        </div>
-      )}
+      {batchProgress && (() => {
+        const total = Math.max(0, Number(batchProgress.total) || 0);
+        const current =
+          total > 0
+            ? Math.max(0, Math.min(Number(batchProgress.current) || 0, total))
+            : 0;
+        const percent = total > 0 ? Math.round((current / total) * 100) : 0;
+        return (
+          <div
+            role="status"
+            aria-live="polite"
+            className="px-4 py-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-xs font-bold text-indigo-800 dark:text-indigo-200 space-y-2 tabular-nums"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Loader2
+                  className="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="truncate">{batchProgress.text}</span>
+              </span>
+              <span className="shrink-0 font-extrabold">{percent}%</span>
+            </div>
+            <progress
+              value={percent}
+              max={100}
+              aria-label={`Kemajuan delegasi pukal: ${percent}%`}
+              className="block h-2.5 w-full overflow-hidden rounded-full appearance-none bg-indigo-100 dark:bg-indigo-900/70 [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-indigo-100 dark:[&::-webkit-progress-bar]:bg-indigo-900/70 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-indigo-600 dark:[&::-webkit-progress-value]:bg-indigo-400 [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-indigo-600 dark:[&::-moz-progress-bar]:bg-indigo-400"
+            />
+          </div>
+        );
+      })()}
 
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 shadow-xs">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -450,6 +589,7 @@ export function DelegationPage({
                   setStatusFilter(tab.key);
                   setAsalFilter('');
                   setSelectedIds(new Set());
+                  setManualDeselectedAsalIds(new Set());
                   setCurrentPage(1);
                 }}
                 className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer tabular-nums ${
@@ -535,6 +675,11 @@ export function DelegationPage({
                 </option>
               ))}
             </select>
+            {isAsalMode && (
+              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 tabular-nums whitespace-nowrap">
+                {selectedMatchingAsalCount}/{allMatchingAsalIds.length} surat sepadan ditanda (semua halaman)
+              </span>
+            )}
             {(asalFilter || selectedIds.size > 0) && (
               <button
                 type="button"
@@ -600,9 +745,14 @@ export function DelegationPage({
                   <th className="p-1.5 w-12 text-center">
                     <label className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center cursor-pointer">
                       <input
+                        ref={checkAllRef}
                         type="checkbox"
-                        aria-label="Pilih semua rekod di halaman ini"
-                        checked={allPageSelected}
+                        aria-label={
+                          isAsalMode
+                            ? 'Pilih atau batal semua rekod sepadan merentas semua halaman'
+                            : 'Pilih semua rekod di halaman ini'
+                        }
+                        checked={headerChecked}
                         onChange={toggleSelectPage}
                         className="w-4 h-4 rounded border-slate-300 text-indigo-600 cursor-pointer"
                       />
@@ -681,11 +831,13 @@ export function DelegationPage({
                           {memo.unit || 'Belum ditetapkan'}
                         </div>
                       </td>
-                      <td className="p-3 align-top">
+                      <td className="p-3 align-top space-y-1.5">
                         {pending ? (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-200 border border-amber-200 dark:border-amber-800">
-                            Belum Diagih
-                          </span>
+                          <div>
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-200 border border-amber-200 dark:border-amber-800">
+                              Belum Diagih
+                            </span>
+                          </div>
                         ) : (
                           <div className="space-y-1">
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800">
@@ -695,6 +847,13 @@ export function DelegationPage({
                             <div className="text-[11px] text-slate-700 dark:text-slate-200 break-words">
                               {memo.nama_penerima || asalDisplay || '-'}
                             </div>
+                          </div>
+                        )}
+                        {asalDisplay && (
+                          <div>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 break-words">
+                              Asal: {asalDisplay}
+                            </span>
                           </div>
                         )}
                       </td>

@@ -5,7 +5,10 @@ import {
   BookOpen,
   CheckCircle2,
   Edit3,
+  ExternalLink,
+  FileText,
   Loader2,
+  Plus,
   RefreshCw,
   Save,
   Search,
@@ -18,17 +21,21 @@ import { useToast } from '../components/ToastProvider.jsx';
 import { EmptyState, PaginationBar } from '../components/UiPrimitives.jsx';
 import { isSuperAdminUser, isSystemAdminUser } from '../lib/auth.js';
 import { isDbConnected } from '../lib/config.js';
-import { formatDateMY, stripSektorCode } from '../lib/formatters.js';
+import { formatDateMY, isSafeHttpUrl, stripSektorCode } from '../lib/formatters.js';
 import {
   getActiveWordContextAtCursor,
+  normalizeSpellPhrase,
   splitTextByIssues
 } from '../lib/spellcheck/engine.js';
 import {
+  addCustomCorrection,
+  addCustomWord,
   analyzeSpellText,
   applyBulkSpellFieldFixes,
   ensureSpellcheckReady,
   getEffectiveSpellScope,
   getSpellcheckScopeMeta,
+  isWordAlreadyInAnyDictionary,
   normalizeSpellScope,
   scanMemosForSpelling,
   startSpellcheckRealtime,
@@ -37,7 +44,7 @@ import {
   updateMemoSpellField
 } from '../lib/spellcheck/service.js';
 
-const PAGE_SIZE = 15;
+const PAGE_SIZE = 20;
 const AUTOCOMPLETE_DEBOUNCE_MS = 90;
 const RESCAN_DEBOUNCE_MS = 150;
 
@@ -63,6 +70,26 @@ function applyReplacementToText(rawText, startIdx, endIdx, replacementWord, appe
   return { text: updatedText, caret: nextCaret };
 }
 
+function matchesFilterMode(issue, mode) {
+  if (!issue) return false;
+  if (mode === 'ALL') return true;
+  const lang = String(issue.lang || '').toUpperCase();
+  if (mode === 'BM') {
+    return lang === 'BM' || lang === 'BM/EN';
+  }
+  if (mode === 'EN') {
+    return lang === 'EN' || lang === 'BM/EN';
+  }
+  if (mode === 'HIGH') {
+    return (
+      Array.isArray(issue.suggestions) &&
+      issue.suggestions.length > 0 &&
+      issue.suggestions[0].confidence === 'HIGH'
+    );
+  }
+  return true;
+}
+
 function countVisibleIssueMemos(results, ignoredSet) {
   if (!Array.isArray(results) || results.length === 0) {
     return 0;
@@ -77,12 +104,18 @@ function countVisibleIssueMemos(results, ignoredSet) {
   return count;
 }
 
+function buildIssueKey(memoId, issue) {
+  return `${memoId}-${issue.start}-${issue.word}`;
+}
+
 export function AdminSpellcheckTab({
   session = null,
   memos = [],
   dbConnected = true,
+  embedded = false,
   onBack = null,
-  onRefresh = null
+  onRefresh = null,
+  onIssueCountChange = null
 }) {
   const { showConfirm } = useDialog();
   const { showError, showInfo, showSuccess, showWarning } = useToast();
@@ -106,6 +139,10 @@ export function AdminSpellcheckTab({
   const [ignoredWords, setIgnoredWords] = useState(() => new Set());
   const [savingMemoId, setSavingMemoId] = useState(null);
 
+  const [activeInlineDictKey, setActiveInlineDictKey] = useState(null);
+  const [inlineDictValue, setInlineDictValue] = useState('');
+  const [isSavingInlineDict, setIsSavingInlineDict] = useState(false);
+
   const [fullEditMemoId, setFullEditMemoId] = useState(null);
   const [fullEditText, setFullEditText] = useState('');
   const [fullEditCaret, setFullEditCaret] = useState(0);
@@ -114,11 +151,13 @@ export function AdminSpellcheckTab({
   const [dictModalOpen, setDictModalOpen] = useState(false);
 
   const fullEditInputRef = useRef(null);
+  const inlineDictInputRef = useRef(null);
   const mountedRef = useRef(true);
   const scanSeqRef = useRef(0);
   const rescanTimerRef = useRef(null);
   const memosRef = useRef(memos);
   const sessionRef = useRef(session);
+  const onIssueCountChangeRef = useRef(onIssueCountChange);
   const tajukDraftsRef = useRef(new Map());
   const dariDraftsRef = useRef(new Map());
   const processedTajukRef = useRef(new Map());
@@ -126,6 +165,7 @@ export function AdminSpellcheckTab({
 
   memosRef.current = memos;
   sessionRef.current = session;
+  onIssueCountChangeRef.current = onIssueCountChange;
 
   const activeScope = getEffectiveSpellScope(scope, session);
   const scopeMeta = getSpellcheckScopeMeta(activeScope, session);
@@ -146,6 +186,7 @@ export function AdminSpellcheckTab({
     if (!isSuperAdmin && normalizeSpellScope(scope) === 'DARI') {
       setScope('TAJUK');
       setFullEditMemoId(null);
+      setActiveInlineDictKey(null);
     }
   }, [isSuperAdmin, scope]);
 
@@ -250,6 +291,22 @@ export function AdminSpellcheckTab({
     return () => window.clearTimeout(timerId);
   }, [fullEditMemoId, fullEditText, fullEditCaret]);
 
+  useEffect(() => {
+    if (activeInlineDictKey === null) {
+      return undefined;
+    }
+    const frameId = window.requestAnimationFrame(() => {
+      const el = inlineDictInputRef.current;
+      if (el) {
+        el.focus();
+        if (typeof el.select === 'function') {
+          el.select();
+        }
+      }
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [activeInlineDictKey]);
+
   const visibleTajukCount = useMemo(
     () => countVisibleIssueMemos(tajukResults, ignoredWords),
     [tajukResults, ignoredWords]
@@ -259,6 +316,17 @@ export function AdminSpellcheckTab({
     () => countVisibleIssueMemos(dariResults, ignoredWords),
     [dariResults, ignoredWords]
   );
+
+  useEffect(() => {
+    if (typeof onIssueCountChangeRef.current === 'function') {
+      const dariVal = isSuperAdmin ? visibleDariCount : 0;
+      onIssueCountChangeRef.current({
+        tajuk: visibleTajukCount,
+        dari: dariVal,
+        total: visibleTajukCount + dariVal
+      });
+    }
+  }, [visibleTajukCount, visibleDariCount, isSuperAdmin]);
 
   const activeResults = activeScope === 'DARI' ? dariResults : tajukResults;
 
@@ -274,13 +342,6 @@ export function AdminSpellcheckTab({
       if (visibleIssues.length === 0) {
         continue;
       }
-
-      const hasVisibleHighConfidence = visibleIssues.some(
-        (iss) =>
-          Array.isArray(iss.suggestions) &&
-          iss.suggestions.length > 0 &&
-          iss.suggestions[0].confidence === 'HIGH'
-      );
 
       if (q) {
         const hay = [
@@ -299,47 +360,59 @@ export function AdminSpellcheckTab({
         }
       }
 
+      const displayIssues =
+        filterMode === 'ALL'
+          ? visibleIssues
+          : visibleIssues.filter((iss) => matchesFilterMode(iss, filterMode));
+
+      if (displayIssues.length === 0) {
+        continue;
+      }
+
+      const hasDisplayHighConfidence = displayIssues.some(
+        (iss) =>
+          Array.isArray(iss.suggestions) &&
+          iss.suggestions.length > 0 &&
+          iss.suggestions[0].confidence === 'HIGH'
+      );
+
       output.push({
         ...item,
         visibleIssues,
-        hasVisibleHighConfidence
+        displayIssues,
+        hasDisplayHighConfidence
       });
     }
 
     return output;
-  }, [activeResults, ignoredWords, searchQuery]);
+  }, [activeResults, ignoredWords, searchQuery, filterMode]);
 
-  const highConfidenceCount = useMemo(
-    () => visibleResults.filter((item) => item.hasVisibleHighConfidence).length,
-    [visibleResults]
-  );
-
-  const filteredResults = useMemo(
-    () =>
-      filterMode === 'HIGH'
-        ? visibleResults.filter((item) => item.hasVisibleHighConfidence)
-        : visibleResults,
-    [visibleResults, filterMode]
-  );
+  const totalSuspectedWords = useMemo(() => {
+    let sum = 0;
+    for (let i = 0; i < visibleResults.length; i += 1) {
+      sum += visibleResults[i].displayIssues.length;
+    }
+    return sum;
+  }, [visibleResults]);
 
   const bulkCandidates = useMemo(
     () =>
-      filteredResults
-        .filter((item) => item.hasVisibleHighConfidence)
+      visibleResults
+        .filter((item) => item.hasDisplayHighConfidence)
         .map((item) => ({
           ...item,
-          issues: item.visibleIssues
+          issues: item.displayIssues
         })),
-    [filteredResults]
+    [visibleResults]
   );
 
-  const totalPages = Math.max(1, Math.ceil(filteredResults.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(visibleResults.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
 
   const pagedResults = useMemo(() => {
     const start = (safePage - 1) * PAGE_SIZE;
-    return filteredResults.slice(start, start + PAGE_SIZE);
-  }, [filteredResults, safePage]);
+    return visibleResults.slice(start, start + PAGE_SIZE);
+  }, [visibleResults, safePage]);
 
   const editorAnalysis = useMemo(() => {
     if (fullEditMemoId === null || !debouncedEditState.text.trim()) {
@@ -410,12 +483,23 @@ export function AdminSpellcheckTab({
     );
   }, []);
 
-  const handleSaveField = async (memoId, value, scopeOverride = activeScope) => {
+  const handleCloseInlineDict = () => {
+    setActiveInlineDictKey(null);
+    setInlineDictValue('');
+  };
+
+  const handleOpenInlineDict = (memoId, issue) => {
+    const key = buildIssueKey(memoId, issue);
+    setActiveInlineDictKey(key);
+    setInlineDictValue(String(issue.word || '').trim().toUpperCase());
+  };
+
+  const handleSaveField = async (memoId, value, scopeOverride = activeScope, options = {}) => {
     if (!isAdmin || !dbConnected || !isDbConnected()) {
       showError('Tiada sambungan langsung ke pangkalan data.');
-      return;
+      return false;
     }
-    if (savingMemoId !== null || isBulkFixing) return;
+    if (savingMemoId !== null || isBulkFixing) return false;
 
     const targetScope = getEffectiveSpellScope(scopeOverride, sessionRef.current);
     const targetMeta = getSpellcheckScopeMeta(targetScope, sessionRef.current);
@@ -429,16 +513,24 @@ export function AdminSpellcheckTab({
         sessionRef.current
       );
       syncMemoInState(memoId, res.value, res.remainingIssues, targetScope);
-      if (mountedRef.current && fullEditMemoId === memoId && res.remainingIssues.length === 0) {
+      if (
+        mountedRef.current &&
+        fullEditMemoId === memoId &&
+        res.remainingIssues.length === 0
+      ) {
         setFullEditMemoId(null);
         setFullEditText('');
       }
-      showSuccess(`${targetMeta.label} berjaya dikemaskini.`);
+      if (!options.silentToast) {
+        showSuccess(`${targetMeta.label} berjaya dikemaskini.`);
+      }
       if (typeof onRefresh === 'function') {
         await onRefresh();
       }
+      return true;
     } catch (err) {
       showError(err?.message || 'Gagal menyimpan kemaskini ejaan.');
+      return false;
     } finally {
       if (mountedRef.current) setSavingMemoId(null);
     }
@@ -446,6 +538,8 @@ export function AdminSpellcheckTab({
 
   const handleInlineSuggestion = async (item, issue, suggestionWord) => {
     const targetScope = activeScope;
+    const kataSalah = normalizeSpellPhrase(issue.word);
+    const kataBetul = normalizeSpellPhrase(suggestionWord);
     const { text: updated } = applyReplacementToText(
       item.currentTitle,
       issue.start,
@@ -453,7 +547,153 @@ export function AdminSpellcheckTab({
       suggestionWord,
       false
     );
-    await handleSaveField(item.memo.id, updated, targetScope);
+    const saved = await handleSaveField(item.memo.id, updated, targetScope);
+    if (saved) {
+      if (kataSalah && kataBetul && kataSalah !== kataBetul) {
+        addCustomCorrection(kataSalah, kataBetul, sessionRef.current).catch(() => {});
+      }
+      scheduleScan(false, RESCAN_DEBOUNCE_MS);
+    }
+  };
+
+  const handleConfirmInlineDict = async (item, issue) => {
+    if (!isAdmin || !dbConnected || !isDbConnected()) {
+      showError('Tiada sambungan langsung ke pangkalan data.');
+      return;
+    }
+    if (isSavingInlineDict || savingMemoId !== null || isBulkFixing) {
+      return;
+    }
+
+    const origWord = normalizeSpellPhrase(issue.word);
+    const targetValue = normalizeSpellPhrase(inlineDictValue);
+
+    if (targetValue.length < 2) {
+      showError('Sila masukkan sekurang-kurangnya 2 aksara untuk direkodkan ke kamus.');
+      inlineDictInputRef.current?.focus();
+      return;
+    }
+
+    setIsSavingInlineDict(true);
+    try {
+      const tokens = targetValue
+        .split(/\s+/)
+        .map((tok) => normalizeSpellPhrase(tok))
+        .filter((tok) => tok.length >= 2);
+
+      if (targetValue === origWord) {
+        const addedWords = [];
+        let existedCount = 0;
+
+        for (let i = 0; i < tokens.length; i += 1) {
+          const tok = tokens[i];
+          if (isWordAlreadyInAnyDictionary(tok)) {
+            existedCount += 1;
+            continue;
+          }
+          const wordRes = await addCustomWord(tok, sessionRef.current);
+          if (wordRes?.inserted) {
+            addedWords.push(tok);
+          } else {
+            existedCount += 1;
+          }
+        }
+
+        if (!mountedRef.current) return;
+        handleCloseInlineDict();
+
+        if (addedWords.length > 0) {
+          showSuccess(
+            `Berjaya menambah "${addedWords.join(', ')}" ke Kamus Khas.`
+          );
+        } else {
+          showInfo(
+            `Semua token (${existedCount}) telah pun wujud dalam kamus.`
+          );
+        }
+        scheduleScan(false, RESCAN_DEBOUNCE_MS);
+        return;
+      }
+
+      const addedWords = [];
+      let dictErrorMsg = '';
+      for (let i = 0; i < tokens.length; i += 1) {
+        const tok = tokens[i];
+        if (isWordAlreadyInAnyDictionary(tok)) {
+          continue;
+        }
+        try {
+          const wordRes = await addCustomWord(tok, sessionRef.current);
+          if (wordRes?.inserted) {
+            addedWords.push(tok);
+          }
+        } catch (wordErr) {
+          dictErrorMsg = wordErr?.message || 'Ralat menyimpan perkataan sah.';
+        }
+      }
+
+      let correctionStatus = 'skipped';
+      try {
+        const corrRes = await addCustomCorrection(
+          origWord,
+          targetValue,
+          sessionRef.current
+        );
+        if (corrRes?.inserted) {
+          correctionStatus = 'inserted';
+        } else if (corrRes?.alreadyExisted) {
+          correctionStatus = 'exists';
+        }
+      } catch (corrErr) {
+        correctionStatus = 'failed';
+        dictErrorMsg = dictErrorMsg || corrErr?.message || 'Ralat menyimpan pembetulan.';
+      }
+
+      const { text: updatedText } = applyReplacementToText(
+        item.currentTitle,
+        issue.start,
+        issue.end,
+        targetValue,
+        false
+      );
+
+      const saved = await handleSaveField(
+        item.memo.id,
+        updatedText,
+        activeScope,
+        { silentToast: true }
+      );
+
+      if (!mountedRef.current) return;
+      handleCloseInlineDict();
+
+      if (saved) {
+        if (correctionStatus === 'failed' || dictErrorMsg) {
+          showWarning(
+            `${scopeMeta.label} dikemaskini kepada "${targetValue}", tetapi sebahagian rekod kamus gagal disimpan.`
+          );
+        } else if (correctionStatus === 'inserted') {
+          showSuccess(
+            `Pembetulan "${origWord}" -> "${targetValue}" direkodkan ke kamus${
+              addedWords.length > 0 ? ` (${addedWords.join(', ')})` : ''
+            } & ${scopeMeta.label} dikemaskini.`
+          );
+        } else {
+          showSuccess(
+            `${scopeMeta.label} dikemaskini kepada "${targetValue}" (pasangan kamus sudah tersedia).`
+          );
+        }
+        scheduleScan(false, RESCAN_DEBOUNCE_MS);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        showError(err?.message || 'Gagal merekodkan istilah ke kamus.');
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsSavingInlineDict(false);
+      }
+    }
   };
 
   const handleIgnoreWord = (word) => {
@@ -471,7 +711,13 @@ export function AdminSpellcheckTab({
       showError('Tiada sambungan langsung ke pangkalan data.');
       return;
     }
-    if (isBulkFixing || isScanning || savingMemoId !== null || bulkCandidates.length === 0) {
+    if (
+      isBulkFixing ||
+      isScanning ||
+      savingMemoId !== null ||
+      isSavingInlineDict ||
+      bulkCandidates.length === 0
+    ) {
       return;
     }
 
@@ -521,6 +767,7 @@ export function AdminSpellcheckTab({
       if (res.successCount > 0 && typeof onRefresh === 'function') {
         await onRefresh();
       }
+      scheduleScan(false, RESCAN_DEBOUNCE_MS);
     } catch (err) {
       showError(err?.message || 'Pembetulan pukal gagal.');
     } finally {
@@ -553,7 +800,7 @@ export function AdminSpellcheckTab({
 
   if (!isAdmin) {
     return (
-      <section className="p-6 sm:p-10">
+      <section className={embedded ? 'p-4' : 'p-6 sm:p-10'}>
         <EmptyState
           icon={BookOpen}
           tone="warning"
@@ -575,51 +822,122 @@ export function AdminSpellcheckTab({
     );
   }
 
-  return (
-    <section className="p-5 sm:p-8 space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-700 pb-4">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-            Audit Linguistik • BM &amp; EN
-          </p>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight">
-            Imbasan Ejaan Pukal Memo
-          </h1>
-        </div>
+  const WrapperTag = embedded ? 'div' : 'section';
+  const wrapperClass = embedded ? 'space-y-4' : 'p-5 sm:p-8 space-y-6';
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={!dbConnected || isBulkFixing}
-            onClick={() => setDictModalOpen(true)}
-            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            <BookOpen className="w-4 h-4" aria-hidden="true" />
-            <span>Kamus Khas</span>
-          </button>
-          <button
-            type="button"
-            disabled={isScanning || isBulkFixing || !dbConnected}
-            onClick={() => runScan({ forceReloadDict: true })}
-            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw
-              className={`w-4 h-4 ${isScanning ? 'animate-spin motion-reduce:animate-none' : ''}`}
-              aria-hidden="true"
-            />
-            <span>Imbas Semula</span>
-          </button>
-          {typeof onBack === 'function' && (
+  return (
+    <WrapperTag className={wrapperClass}>
+      {!embedded ? (
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-700 pb-4">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+              Audit Linguistik • BM &amp; EN
+            </p>
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight">
+              Semak Ejaan Tajuk &amp; Imbasan Pukal
+            </h1>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={isBulkFixing}
-              onClick={onBack}
-              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              disabled={!dbConnected || isBulkFixing}
+              onClick={() => setDictModalOpen(true)}
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              <span>Kembali</span>
+              <BookOpen className="w-4 h-4" aria-hidden="true" />
+              <span>Kamus Khas</span>
             </button>
-          )}
+            <button
+              type="button"
+              disabled={isScanning || isBulkFixing || !dbConnected}
+              onClick={() => runScan({ forceReloadDict: true })}
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${isScanning ? 'animate-spin motion-reduce:animate-none' : ''}`}
+                aria-hidden="true"
+              />
+              <span>Imbas Semula</span>
+            </button>
+            {typeof onBack === 'function' && (
+              <button
+                type="button"
+                disabled={isBulkFixing}
+                onClick={onBack}
+                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                <span>Kembali</span>
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
+              Semak Ejaan Tajuk &amp; Audit Linguistik (BM / EN)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Auto-rekod pembetulan ejaan dan tambah istilah khas terus ke pangkalan data.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!dbConnected || isBulkFixing}
+              onClick={() => setDictModalOpen(true)}
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <BookOpen className="w-4 h-4" aria-hidden="true" />
+              <span>Kamus Khas</span>
+            </button>
+            <button
+              type="button"
+              disabled={isScanning || isBulkFixing || !dbConnected}
+              onClick={() => runScan({ forceReloadDict: true })}
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${isScanning ? 'animate-spin motion-reduce:animate-none' : ''}`}
+                aria-hidden="true"
+              />
+              <span>Imbas Semula</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 tabular-nums">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-red-200 dark:border-red-900/70 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-bold text-red-700 dark:text-red-300">
+            <span>Rekod Perlu Semakan</span>
+            <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
+          </div>
+          <p className="text-2xl font-extrabold text-red-700 dark:text-red-300 mt-1.5">
+            {visibleResults.length}
+          </p>
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-amber-200 dark:border-amber-900/70 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-bold text-amber-800 dark:text-amber-300">
+            <span>Jumlah Perkataan Disyaki</span>
+            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+          </div>
+          <p className="text-2xl font-extrabold text-amber-800 dark:text-amber-300 mt-1.5">
+            {totalSuspectedWords}
+          </p>
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-emerald-200 dark:border-emerald-900/70 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-bold text-emerald-700 dark:text-emerald-300">
+            <span>Sedia Baiki Automatik</span>
+            <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
+          </div>
+          <p className="text-2xl font-extrabold text-emerald-700 dark:text-emerald-300 mt-1.5">
+            {bulkCandidates.length}
+          </p>
         </div>
       </div>
 
@@ -633,15 +951,26 @@ export function AdminSpellcheckTab({
                 setScope('TAJUK');
                 setCurrentPage(1);
                 setFullEditMemoId(null);
+                handleCloseInlineDict();
               }}
-              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer tabular-nums disabled:opacity-50 ${
+              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer tabular-nums disabled:opacity-50 ${
                 activeScope === 'TAJUK'
-                  ? 'bg-indigo-600 text-white'
+                  ? 'bg-indigo-600 text-white shadow-xs'
                   : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
               }`}
             >
-              Tajuk Surat ({visibleTajukCount})
+              <span>Tajuk Surat</span>
+              <span
+                className={`inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full text-[10px] font-extrabold ${
+                  visibleTajukCount > 0
+                    ? 'bg-red-600 text-white'
+                    : 'bg-slate-300/70 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {visibleTajukCount}
+              </span>
             </button>
+
             {isSuperAdmin && (
               <button
                 type="button"
@@ -650,32 +979,42 @@ export function AdminSpellcheckTab({
                   setScope('DARI');
                   setCurrentPage(1);
                   setFullEditMemoId(null);
+                  handleCloseInlineDict();
                 }}
-                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer tabular-nums disabled:opacity-50 ${
+                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer tabular-nums disabled:opacity-50 ${
                   activeScope === 'DARI'
-                    ? 'bg-indigo-600 text-white'
+                    ? 'bg-indigo-600 text-white shadow-xs'
                     : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
                 }`}
               >
-                Daripada Siapa ({visibleDariCount})
+                <span>Daripada Siapa</span>
+                <span
+                  className={`inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full text-[10px] font-extrabold ${
+                    visibleDariCount > 0
+                      ? 'bg-red-600 text-white'
+                      : 'bg-slate-300/70 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {visibleDariCount}
+                </span>
               </button>
             )}
-            <button
-              type="button"
+
+            <select
+              aria-label="Tapis bahasa atau keyakinan cadangan"
+              value={filterMode}
               disabled={isBulkFixing}
-              onClick={() => {
-                setFilterMode((prev) => (prev === 'HIGH' ? 'ALL' : 'HIGH'));
+              onChange={(e) => {
+                setFilterMode(e.target.value);
                 setCurrentPage(1);
               }}
-              aria-pressed={filterMode === 'HIGH'}
-              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer tabular-nums disabled:opacity-50 ${
-                filterMode === 'HIGH'
-                  ? 'bg-amber-600 text-white'
-                  : 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200 border border-amber-200 dark:border-amber-800'
-              }`}
+              className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-100 disabled:opacity-50"
             >
-              Keyakinan Tinggi ({highConfidenceCount})
-            </button>
+              <option value="ALL">Semua Bahasa &amp; Tahap (ALL)</option>
+              <option value="BM">Bahasa Melayu (BM)</option>
+              <option value="EN">Bahasa Inggeris (EN)</option>
+              <option value="HIGH">Keyakinan Tinggi (HIGH)</option>
+            </select>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -703,6 +1042,7 @@ export function AdminSpellcheckTab({
                 isBulkFixing ||
                 isScanning ||
                 savingMemoId !== null ||
+                isSavingInlineDict ||
                 !dbConnected ||
                 bulkCandidates.length === 0
               }
@@ -723,9 +1063,9 @@ export function AdminSpellcheckTab({
       {fullEditMemoId !== null && (
         <div className="bg-indigo-50/90 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-extrabold uppercase tracking-wider text-indigo-800 dark:text-indigo-200 tabular-nums">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-indigo-800 dark:text-indigo-200 tabular-nums">
               {scopeMeta.fullEditBtnLabel} — Rekod #{fullEditMemoId}
-            </h2>
+            </h3>
             <button
               type="button"
               disabled={savingMemoId === fullEditMemoId}
@@ -796,7 +1136,7 @@ export function AdminSpellcheckTab({
                 seg.isIssue ? (
                   <span
                     key={seg.key}
-                    className="inline-block bg-red-100 dark:bg-red-950/70 text-red-800 dark:text-red-200 font-extrabold px-1 py-0.5 rounded mx-0.5"
+                    className="inline-block bg-red-100 dark:bg-red-950/70 text-red-800 dark:text-red-200 font-extrabold px-1 py-0.5 rounded border border-red-300 dark:border-red-800 underline decoration-wavy decoration-red-500 mx-0.5"
                   >
                     {seg.text}
                   </span>
@@ -823,7 +1163,10 @@ export function AdminSpellcheckTab({
               className="min-h-[44px] px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               {savingMemoId === fullEditMemoId ? (
-                <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                <Loader2
+                  className="w-4 h-4 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
               ) : (
                 <Save className="w-4 h-4" aria-hidden="true" />
               )}
@@ -838,7 +1181,11 @@ export function AdminSpellcheckTab({
           <EmptyState
             icon={CheckCircle2}
             tone="success"
-            title={isScanning ? 'Sedang mengimbas rekod memo...' : 'Tiada isu ejaan dikesan.'}
+            title={
+              isScanning
+                ? 'Sedang mengimbas rekod memo...'
+                : 'Tiada isu ejaan dikesan.'
+            }
             description={
               isScanning
                 ? 'Sila tunggu sebentar sementara enjin menganalisis rekod.'
@@ -846,113 +1193,247 @@ export function AdminSpellcheckTab({
             }
           />
         ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {pagedResults.map((item) => {
-              const memo = item.memo;
-              const isSaving = savingMemoId === memo.id;
-              const isRowLocked = isSaving || isBulkFixing || !dbConnected;
+          <div className="overflow-x-auto custom-scrollbar">
+            <table className="w-full text-left border-collapse min-w-[960px]">
+              <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] uppercase tracking-wider font-bold border-b border-slate-200 dark:border-slate-700">
+                <tr>
+                  <th className="p-3 w-40">Rujukan &amp; Tarikh</th>
+                  <th className="p-3 min-w-[260px]">{scopeMeta.label} (Sorotan Ejaan)</th>
+                  <th className="p-3 min-w-[340px]">Perkataan Disyaki &amp; Pembetulan</th>
+                  <th className="p-3 w-40 text-center">Surat &amp; Sunting</th>
+                </tr>
+              </thead>
+              <tbody className="text-xs divide-y divide-slate-100 dark:divide-slate-800">
+                {pagedResults.map((item) => {
+                  const memo = item.memo;
+                  const isSaving = savingMemoId === memo.id;
+                  const isRowLocked =
+                    isSaving || isBulkFixing || isSavingInlineDict || !dbConnected;
+                  const highlightedSegments = splitTextByIssues(
+                    item.currentTitle,
+                    item.displayIssues
+                  );
+                  const hasSafeFile = isSafeHttpUrl(memo.file_url);
 
-              return (
-                <article key={memo.id} className="p-4 sm:p-5 space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
-                        <span className="font-mono font-bold text-slate-500 dark:text-slate-400">
-                          #{memo.id}
-                        </span>
-                        <span className="font-bold text-indigo-600 dark:text-indigo-400">
-                          {memo.no_rujukan || 'TIADA RUJUKAN'}
-                        </span>
-                        <span className="text-slate-400">•</span>
-                        <span className="text-slate-500 dark:text-slate-400">
-                          {formatDateMY(memo.tarikh_terima)}
-                        </span>
-                        <span className="text-slate-400">•</span>
-                        <span className="text-slate-600 dark:text-slate-300 font-semibold">
-                          {stripSektorCode(memo.sektor) || '-'}
-                        </span>
-                      </div>
-                      <p className="text-sm font-extrabold text-slate-800 dark:text-slate-100 break-words">
-                        {item.currentTitle}
-                      </p>
-                      {activeScope === 'DARI' && memo.tajuk_program && (
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
-                          Perkara: {memo.tajuk_program}
-                        </p>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={isRowLocked || savingMemoId !== null}
-                      onClick={() => {
-                        setFullEditMemoId(memo.id);
-                        setFullEditText(item.currentTitle);
-                        setFullEditCaret(item.currentTitle.length);
-                        setDebouncedEditState({
-                          text: item.currentTitle,
-                          caret: item.currentTitle.length
-                        });
-                        window.requestAnimationFrame(() => {
-                          fullEditInputRef.current?.focus();
-                        });
-                      }}
-                      className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+                  return (
+                    <tr
+                      key={memo.id}
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 align-top"
                     >
-                      <Edit3 className="w-4 h-4" aria-hidden="true" />
-                      <span>{scopeMeta.fullEditBtnLabel}</span>
-                    </button>
-                  </div>
+                      <td className="p-3 tabular-nums space-y-1">
+                        <div className="font-mono font-bold text-slate-500 dark:text-slate-400">
+                          #{memo.id}
+                        </div>
+                        <div className="font-extrabold text-indigo-600 dark:text-indigo-400 break-words">
+                          {memo.no_rujukan || 'TIADA RUJUKAN'}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {formatDateMY(memo.tarikh_terima)}
+                        </div>
+                        <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 break-words">
+                          {stripSektorCode(memo.sektor) || '-'}
+                        </div>
+                      </td>
 
-                  <div className="space-y-2">
-                    {item.visibleIssues.map((iss, idx) => (
-                      <div
-                        key={`${iss.word}-${iss.start}-${idx}`}
-                        className="flex flex-wrap items-center gap-2 bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/60 rounded-xl px-3 py-2"
-                      >
-                        <AlertTriangle
-                          className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span className="text-xs font-extrabold text-red-700 dark:text-red-300">
-                          {iss.word} ({iss.lang})
-                        </span>
+                      <td className="p-3 space-y-2 max-w-md">
+                        <div className="text-sm font-bold text-slate-800 dark:text-slate-100 leading-relaxed break-words uppercase">
+                          {highlightedSegments.map((seg) =>
+                            seg.isIssue ? (
+                              <span
+                                key={seg.key}
+                                className="inline-block bg-red-100 dark:bg-red-950/70 text-red-800 dark:text-red-200 font-extrabold px-1 py-0.5 rounded border border-red-300 dark:border-red-800 underline decoration-wavy decoration-red-500 mx-0.5"
+                              >
+                                {seg.text}
+                              </span>
+                            ) : (
+                              <span key={seg.key}>{seg.text}</span>
+                            )
+                          )}
+                        </div>
 
-                        {(iss.suggestions || []).map((sug) => (
+                        {activeScope === 'DARI' && memo.tajuk_program && (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 break-words">
+                            <strong className="text-slate-700 dark:text-slate-200">
+                              Perkara:
+                            </strong>{' '}
+                            {memo.tajuk_program}
+                          </p>
+                        )}
+                      </td>
+
+                      <td className="p-3 space-y-2">
+                        {item.displayIssues.map((iss, idx) => {
+                          const issueKey = buildIssueKey(memo.id, iss);
+                          const isInlineOpen = activeInlineDictKey === issueKey;
+                          const inputId = `${baseId}-dict-${memo.id}-${idx}`;
+
+                          return (
+                            <div
+                              key={issueKey}
+                              className="bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/60 rounded-xl p-2.5 space-y-2"
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <AlertTriangle
+                                  className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span className="text-xs font-extrabold text-red-700 dark:text-red-300">
+                                  {iss.word} ({iss.lang})
+                                </span>
+
+                                {(iss.suggestions || []).map((sug) => (
+                                  <button
+                                    key={sug.word}
+                                    type="button"
+                                    disabled={isRowLocked || savingMemoId !== null}
+                                    onClick={() =>
+                                      handleInlineSuggestion(item, iss, sug.word)
+                                    }
+                                    className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-40 ${
+                                      sug.confidence === 'HIGH'
+                                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                        : 'bg-white hover:bg-indigo-50 text-indigo-700 dark:bg-slate-900 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-700'
+                                    }`}
+                                  >
+                                    {sug.word}
+                                  </button>
+                                ))}
+
+                                <div className="ml-auto flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isRowLocked}
+                                    onClick={() =>
+                                      isInlineOpen
+                                        ? handleCloseInlineDict()
+                                        : handleOpenInlineDict(memo.id, iss)
+                                    }
+                                    className="min-h-[44px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                                    <span>Kamus</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={isSavingInlineDict}
+                                    onClick={() => handleIgnoreWord(iss.word)}
+                                    className="min-h-[44px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white hover:bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-300 border border-slate-300 dark:border-slate-700 cursor-pointer disabled:opacity-40"
+                                  >
+                                    Abaikan
+                                  </button>
+                                </div>
+                              </div>
+
+                              {isInlineOpen && (
+                                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-amber-200/70 dark:border-amber-800/50">
+                                  <label htmlFor={inputId} className="sr-only">
+                                    Rekod istilah atau pembetulan bagi {iss.word}
+                                  </label>
+                                  <input
+                                    ref={inlineDictInputRef}
+                                    id={inputId}
+                                    type="text"
+                                    value={inlineDictValue}
+                                    disabled={isSavingInlineDict}
+                                    onChange={(e) => setInlineDictValue(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        handleConfirmInlineDict(item, iss);
+                                      } else if (e.key === 'Escape') {
+                                        e.preventDefault();
+                                        handleCloseInlineDict();
+                                      }
+                                    }}
+                                    placeholder="Taip perkataan sah / pembetulan..."
+                                    className="flex-1 min-w-[160px] min-h-[44px] px-3 py-1.5 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 uppercase-input text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={isSavingInlineDict || !inlineDictValue.trim()}
+                                    onClick={() => handleConfirmInlineDict(item, iss)}
+                                    className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                                  >
+                                    {isSavingInlineDict && (
+                                      <Loader2
+                                        className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                    <span>Rekod</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isSavingInlineDict}
+                                    onClick={handleCloseInlineDict}
+                                    className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 dark:bg-slate-900 dark:text-slate-200 border border-slate-300 dark:border-slate-600 cursor-pointer disabled:opacity-40"
+                                  >
+                                    Batal
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </td>
+
+                      <td className="p-3 text-center">
+                        <div className="flex flex-col items-stretch gap-2">
+                          {hasSafeFile ? (
+                            <a
+                              href={memo.file_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 inline-flex items-center justify-center gap-1.5"
+                            >
+                              <span>Buka Surat</span>
+                              <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled
+                              className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500 border border-slate-200 dark:border-slate-700 cursor-not-allowed"
+                            >
+                              Tiada Fail Surat
+                            </button>
+                          )}
+
                           <button
-                            key={sug.word}
                             type="button"
                             disabled={isRowLocked || savingMemoId !== null}
-                            onClick={() => handleInlineSuggestion(item, iss, sug.word)}
-                            className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-40 ${
-                              sug.confidence === 'HIGH'
-                                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                : 'bg-white hover:bg-indigo-50 text-indigo-700 dark:bg-slate-900 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-700'
-                            }`}
+                            onClick={() => {
+                              handleCloseInlineDict();
+                              setFullEditMemoId(memo.id);
+                              setFullEditText(item.currentTitle);
+                              setFullEditCaret(item.currentTitle.length);
+                              setDebouncedEditState({
+                                text: item.currentTitle,
+                                caret: item.currentTitle.length
+                              });
+                              window.requestAnimationFrame(() => {
+                                fullEditInputRef.current?.focus();
+                              });
+                            }}
+                            className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                           >
-                            {sug.word}
+                            <Edit3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>{scopeMeta.fullEditBtnLabel}</span>
                           </button>
-                        ))}
-
-                        <button
-                          type="button"
-                          onClick={() => handleIgnoreWord(iss.word)}
-                          className="ml-auto min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-300 border border-slate-300 dark:border-slate-700 cursor-pointer"
-                        >
-                          Abaikan
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </article>
-              );
-            })}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
 
         <PaginationBar
           currentPage={safePage}
-          totalItems={filteredResults.length}
+          totalItems={visibleResults.length}
           pageSize={PAGE_SIZE}
           onPageChange={setCurrentPage}
           itemLabel="rekod disyaki"
@@ -965,7 +1446,7 @@ export function AdminSpellcheckTab({
         session={session}
         onDictionaryChanged={() => scheduleScan(false, RESCAN_DEBOUNCE_MS)}
       />
-    </section>
+    </WrapperTag>
   );
 }
 

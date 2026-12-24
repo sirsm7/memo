@@ -3,11 +3,13 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  ExternalLink,
   FileText,
   Loader2,
+  Lock,
   Send,
-  UploadCloud,
-  X
+  Trash2,
+  UploadCloud
 } from 'lucide-react';
 import { useDialog } from '../components/DialogModal.jsx';
 import { RecipientPicker } from '../components/RecipientPicker.jsx';
@@ -26,6 +28,7 @@ import {
   getTodayIsoMY,
   isAllowedUploadFile,
   isManagerRole,
+  isSafeHttpUrl,
   normalizeEmail,
   normalizeRole,
   normalizeTextUpper
@@ -44,16 +47,19 @@ import {
   ensureSpellcheckReady
 } from '../lib/spellcheck/service.js';
 
+const ACCEPTED_FILE_TYPES =
+  '.doc,.docx,.pdf,.jpg,.jpeg,.png,.webp,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf,image/jpeg,image/png,image/webp';
+
 function buildInitialFormState() {
   const today = getTodayIsoMY();
   return {
     noRujukan: '',
     noTambahan: '',
-    dari: '',
-    tajukProgram: '',
     tarikhSurat: today,
     tarikhTerima: today,
-    masaRekod: getCurrentTimeHM(),
+    dari: '',
+    tajukProgram: '',
+    masaRekod: '',
     sektor: '',
     unit: ''
   };
@@ -178,10 +184,10 @@ export function RegisterPage({
 
   const noRujukanId = `${baseId}-no-rujukan`;
   const noTambahanId = `${baseId}-no-tambahan`;
-  const dariId = `${baseId}-dari`;
-  const tajukId = `${baseId}-tajuk`;
   const tarikhSuratId = `${baseId}-tarikh-surat`;
   const tarikhTerimaId = `${baseId}-tarikh-terima`;
+  const dariId = `${baseId}-dari`;
+  const tajukId = `${baseId}-tajuk`;
   const masaRekodId = `${baseId}-masa-rekod`;
   const fileInputId = `${baseId}-file`;
   const errorBoxId = `${baseId}-error`;
@@ -192,12 +198,16 @@ export function RegisterPage({
   const tajukRef = useRef(null);
   const fileInputRef = useRef(null);
   const uploadedFileMetaRef = useRef({ file: null, fileUrl: '' });
+  const uploadSeqRef = useRef(0);
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
 
   const [form, setForm] = useState(buildInitialFormState);
   const [selectedRecipients, setSelectedRecipients] = useState([]);
   const [selectedFile, setSelectedFile] = useState(null);
+  const [uploadedFileUrl, setUploadedFileUrl] = useState('');
+  const [isUploadingFile, setIsUploadingFile] = useState(false);
+  const [uploadStage, setUploadStage] = useState('');
   const [isDragOver, setIsDragOver] = useState(false);
 
   const [activeSpellField, setActiveSpellField] = useState(null);
@@ -213,11 +223,18 @@ export function RegisterPage({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const isSuperAdmin = isSuperAdminUser(session);
+  const isUploadReady = Boolean(
+    uploadedFileUrl &&
+      uploadedFileUrl !== 'Tiada Salinan' &&
+      isSafeHttpUrl(uploadedFileUrl)
+  );
+  const isStepLocked = !isUploadReady || isUploadingFile;
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      uploadSeqRef.current += 1;
     };
   }, []);
 
@@ -228,11 +245,29 @@ export function RegisterPage({
     }
   };
 
+  const resetFileState = () => {
+    uploadSeqRef.current += 1;
+    uploadedFileMetaRef.current = { file: null, fileUrl: '' };
+    setSelectedFile(null);
+    setUploadedFileUrl('');
+    setIsUploadingFile(false);
+    setUploadStage('');
+    setFileError('');
+    setForm((prev) => ({ ...prev, masaRekod: '' }));
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
   const resetForm = () => {
+    uploadSeqRef.current += 1;
     uploadedFileMetaRef.current = { file: null, fileUrl: '' };
     setForm(buildInitialFormState());
     setSelectedRecipients([]);
     setSelectedFile(null);
+    setUploadedFileUrl('');
+    setIsUploadingFile(false);
+    setUploadStage('');
     setActiveSpellField(null);
     setTajukCaret(0);
     setDariCaret(0);
@@ -246,47 +281,147 @@ export function RegisterPage({
     }
   };
 
-  const validateAndAttachFile = (file) => {
-    if (!file) {
+  const clearFileInputElement = () => {
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handleEarlyUpload = async (file) => {
+    if (!file || isSubmitting || submittingRef.current) {
       return;
     }
+
     if (file.size <= 0) {
       const msg = 'Fail yang dipilih kosong dan tidak boleh dimuat naik.';
       setFileError(msg);
       showError(msg);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
+      clearFileInputElement();
       return;
     }
+
     if (!isAllowedUploadFile(file)) {
       const msg =
-        'Hanya fail PDF, JPG, PNG, atau WEBP dibenarkan untuk muat naik.';
+        'Hanya fail DOC, DOCX, PDF, JPG, PNG, atau WEBP dibenarkan untuk muat naik.';
       setFileError(msg);
       showError(msg);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
+      clearFileInputElement();
       return;
     }
+
     if (file.size > MAX_UPLOAD_SIZE_BYTES) {
       const msg = `Saiz fail melebihi had ${MAX_UPLOAD_SIZE_MB}MB.`;
       setFileError(msg);
       showError(msg);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
+      clearFileInputElement();
       return;
     }
-    uploadedFileMetaRef.current = { file: null, fileUrl: '' };
+
+    if (!dbConnected || !isDbConnected()) {
+      const msg =
+        'Sambungan langsung ke pangkalan data terputus. Muat naik dokumen tidak dibenarkan.';
+      setFileError(msg);
+      showError(msg);
+      clearFileInputElement();
+      return;
+    }
+
     setFileError('');
+    setErrorMessage('');
+
+    if (
+      uploadedFileMetaRef.current.file === file &&
+      uploadedFileMetaRef.current.fileUrl &&
+      isSafeHttpUrl(uploadedFileMetaRef.current.fileUrl)
+    ) {
+      const cachedUrl = uploadedFileMetaRef.current.fileUrl;
+      setSelectedFile(file);
+      setUploadedFileUrl(cachedUrl);
+      setForm((prev) => ({
+        ...prev,
+        masaRekod: prev.masaRekod || getCurrentTimeHM()
+      }));
+      clearFileInputElement();
+      return;
+    }
+
+    uploadSeqRef.current += 1;
+    const currentSeq = uploadSeqRef.current;
+
+    uploadedFileMetaRef.current = { file: null, fileUrl: '' };
     setSelectedFile(file);
+    setUploadedFileUrl('');
+    setForm((prev) => ({ ...prev, masaRekod: '' }));
+    setIsUploadingFile(true);
+    setUploadStage('Mengesahkan sambungan pangkalan data...');
+    clearFileInputElement();
+
+    try {
+      await getEnvReady();
+
+      const isDbAlive = await verifyDatabaseConnection({
+        timeoutMs: 15000,
+        retries: 2,
+        silent: true
+      });
+      if (!isDbAlive) {
+        throw new Error(
+          'Sambungan langsung ke pangkalan data terputus. Muat naik dokumen dibatalkan.'
+        );
+      }
+
+      if (!mountedRef.current || uploadSeqRef.current !== currentSeq) {
+        return;
+      }
+
+      if (!isGasConfigured()) {
+        throw new Error(
+          'Endpoint Google Apps Script belum dikonfigurasi untuk muat naik dokumen.'
+        );
+      }
+
+      setUploadStage('Memuat naik salinan dokumen ke Google Drive...');
+      const uploadRes = await uploadFileToGas(file);
+
+      if (!mountedRef.current || uploadSeqRef.current !== currentSeq) {
+        return;
+      }
+
+      const nextFileUrl = String(uploadRes?.fileUrl || '').trim();
+      if (!nextFileUrl || !isSafeHttpUrl(nextFileUrl)) {
+        throw new Error(
+          'Pautan fail daripada Google Drive tidak sah. Sila cuba muat naik semula.'
+        );
+      }
+
+      uploadedFileMetaRef.current = { file, fileUrl: nextFileUrl };
+      setUploadedFileUrl(nextFileUrl);
+      setForm((prev) => ({ ...prev, masaRekod: getCurrentTimeHM() }));
+      showSuccess('Salinan dokumen berjaya dimuat naik. Langkah 2 dan 3 kini dibuka.');
+    } catch (err) {
+      if (!mountedRef.current || uploadSeqRef.current !== currentSeq) {
+        return;
+      }
+      const msg =
+        err?.message || 'Gagal memuat naik salinan dokumen ke Google Drive.';
+      uploadedFileMetaRef.current = { file: null, fileUrl: '' };
+      setSelectedFile(null);
+      setUploadedFileUrl('');
+      setForm((prev) => ({ ...prev, masaRekod: '' }));
+      setFileError(msg);
+      showError(msg);
+    } finally {
+      if (mountedRef.current && uploadSeqRef.current === currentSeq) {
+        setUploadStage('');
+        setIsUploadingFile(false);
+      }
+    }
   };
 
   const handleFileChange = (event) => {
     const file = event.target.files?.[0] || null;
     if (file) {
-      validateAndAttachFile(file);
+      handleEarlyUpload(file);
     }
   };
 
@@ -298,17 +433,15 @@ export function RegisterPage({
     }
     const file = event.dataTransfer?.files?.[0] || null;
     if (file) {
-      validateAndAttachFile(file);
+      handleEarlyUpload(file);
     }
   };
 
   const handleRemoveFile = () => {
-    uploadedFileMetaRef.current = { file: null, fileUrl: '' };
-    setSelectedFile(null);
-    setFileError('');
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
+    if (isSubmitting || submittingRef.current) {
+      return;
     }
+    resetFileState();
   };
 
   const handleApplyTajukReplacement = (updatedText, nextCaret) => {
@@ -373,7 +506,7 @@ export function RegisterPage({
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (isSubmitting || submittingRef.current) {
+    if (isSubmitting || submittingRef.current || isUploadingFile) {
       return;
     }
 
@@ -384,42 +517,72 @@ export function RegisterPage({
       return;
     }
 
+    const activeFileUrl = String(
+      uploadedFileUrl || uploadedFileMetaRef.current.fileUrl || ''
+    ).trim();
+
+    if (
+      !activeFileUrl ||
+      activeFileUrl === 'Tiada Salinan' ||
+      !isSafeHttpUrl(activeFileUrl)
+    ) {
+      const msg =
+        'Sila muat naik salinan dokumen yang sah pada Langkah 1 terlebih dahulu.';
+      setFileError(msg);
+      setErrorMessage(msg);
+      fileInputRef.current?.focus();
+      return;
+    }
+
+    const cleanSektor = String(form.sektor || '').trim();
+    const cleanUnit = String(form.unit || '').trim();
     const cleanNoRujukan = normalizeTextUpper(form.noRujukan);
     const cleanNoTambahan = normalizeTextUpper(form.noTambahan);
     const cleanDari = normalizeTextUpper(form.dari);
     const cleanTajuk = normalizeTextUpper(form.tajukProgram);
-    const cleanSektor = String(form.sektor || '').trim();
-    const cleanUnit = String(form.unit || '').trim();
+    const cleanMasaRekod = String(form.masaRekod || '').trim();
 
-    if (!cleanNoRujukan) {
-      setErrorMessage('Sila masukkan No. Fail Kementerian Ibu Pejabat.');
-      noRujukanRef.current?.focus();
-      return;
-    }
-    if (!cleanDari) {
-      setErrorMessage('Sila masukkan maklumat Daripada Siapa.');
-      dariRef.current?.focus();
-      return;
-    }
-    if (!cleanTajuk) {
-      setErrorMessage('Sila masukkan Perkara / Tajuk Surat.');
-      tajukRef.current?.focus();
-      return;
-    }
-    if (!form.tarikhSurat || !form.tarikhTerima || !form.masaRekod) {
-      setErrorMessage('Sila lengkapkan Tarikh Surat, Tarikh Terima, dan Masa Rekod.');
-      return;
-    }
     if (!cleanSektor || !cleanUnit) {
       const msg = 'Sila pilih Sektor Utama dan Unit penerima.';
       setRecipientError(msg);
       setErrorMessage(msg);
       return;
     }
+
     if (recipientSummary.emails.length === 0) {
       const msg = 'Sila pilih sekurang-kurangnya seorang pegawai penerima.';
       setRecipientError(msg);
       setErrorMessage(msg);
+      return;
+    }
+
+    if (!cleanNoRujukan) {
+      setErrorMessage('Sila masukkan No. Fail Kementerian Ibu Pejabat.');
+      noRujukanRef.current?.focus();
+      return;
+    }
+
+    if (!form.tarikhSurat || !form.tarikhTerima) {
+      setErrorMessage('Sila lengkapkan Tarikh Surat dan Tarikh Penerimaan.');
+      return;
+    }
+
+    if (!cleanDari) {
+      setErrorMessage('Sila masukkan maklumat Daripada Siapa.');
+      dariRef.current?.focus();
+      return;
+    }
+
+    if (!cleanTajuk) {
+      setErrorMessage('Sila masukkan Perkara / Tajuk Surat.');
+      tajukRef.current?.focus();
+      return;
+    }
+
+    if (!cleanMasaRekod) {
+      setErrorMessage(
+        'Masa Mula Tindakan belum dijana. Sila muat naik semula salinan dokumen.'
+      );
       return;
     }
 
@@ -498,26 +661,6 @@ export function RegisterPage({
         throw new Error('Sambungan pangkalan data belum sedia.');
       }
 
-      let fileUrl = 'Tiada Salinan';
-      if (selectedFile) {
-        if (
-          uploadedFileMetaRef.current.file === selectedFile &&
-          uploadedFileMetaRef.current.fileUrl
-        ) {
-          fileUrl = uploadedFileMetaRef.current.fileUrl;
-        } else {
-          if (!isGasConfigured()) {
-            throw new Error(
-              'Endpoint Google Apps Script belum dikonfigurasi untuk muat naik dokumen.'
-            );
-          }
-          setSubmitStage('Memuat naik salinan dokumen ke Google Drive...');
-          const uploadRes = await uploadFileToGas(selectedFile);
-          fileUrl = uploadRes.fileUrl;
-          uploadedFileMetaRef.current = { file: selectedFile, fileUrl };
-        }
-      }
-
       setSubmitStage('Menyemak hierarki penerima...');
       const adminList = await resolveManagerList(client, pegawaiList);
       const routing = prepareRecipientsForRouting(
@@ -539,8 +682,8 @@ export function RegisterPage({
         dari: cleanDari,
         tajuk_program: cleanTajuk,
         tarikh_terima: form.tarikhTerima,
-        masa_rekod: form.masaRekod,
-        file_url: fileUrl,
+        masa_rekod: cleanMasaRekod,
+        file_url: activeFileUrl,
         calendar_event_id: null
       };
 
@@ -576,8 +719,8 @@ export function RegisterPage({
             noRujukan: cleanNoRujukan,
             tajukProgram: cleanTajuk,
             tarikhTerima: form.tarikhTerima,
-            masaRekod: form.masaRekod,
-            fileUrl,
+            masaRekod: cleanMasaRekod,
+            fileUrl: activeFileUrl,
             perakamEmail: session?.email || ''
           };
           const notifyRes = routing.isManagerDeferred
@@ -648,7 +791,8 @@ export function RegisterPage({
       if (!mountedRef.current) {
         return;
       }
-      const message = err?.message || 'Gagal mendaftarkan surat. Sila cuba semula.';
+      const message =
+        err?.message || 'Gagal mendaftarkan surat. Sila cuba semula.';
       setErrorMessage(message);
       showError(message);
     } finally {
@@ -701,204 +845,174 @@ export function RegisterPage({
         )}
 
         <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs">
-          <h2 className="text-sm font-extrabold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider border-b border-slate-100 dark:border-slate-800 pb-2">
-            Bahagian A: Butiran Surat
-          </h2>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="sm:col-span-2">
-              <label
-                htmlFor={noRujukanId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
-              >
-                No. Fail Kementerian Ibu Pejabat <span className="text-red-500">*</span>
-              </label>
-              <input
-                ref={noRujukanRef}
-                id={noRujukanId}
-                type="text"
-                required
-                disabled={isSubmitting}
-                value={form.noRujukan}
-                aria-invalid={Boolean(errorMessage) && !form.noRujukan.trim() ? true : undefined}
-                aria-describedby={errorMessage ? errorBoxId : undefined}
-                onChange={(e) => updateField('noRujukan', e.target.value)}
-                placeholder="CTH: KPM.600-1/2/3"
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm font-bold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label
-                htmlFor={noTambahanId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
-              >
-                Nombor Rujukan Tambahan (EXT)
-              </label>
-              <input
-                id={noTambahanId}
-                type="text"
-                disabled={isSubmitting}
-                value={form.noTambahan}
-                onChange={(e) => updateField('noTambahan', e.target.value)}
-                placeholder="Pilihan"
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label
-                htmlFor={dariId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
-              >
-                Daripada Siapa <span className="text-red-500">*</span>
-              </label>
-              <input
-                ref={dariRef}
-                id={dariId}
-                type="text"
-                required
-                disabled={isSubmitting}
-                value={form.dari}
-                aria-invalid={Boolean(errorMessage) && !form.dari.trim() ? true : undefined}
-                aria-describedby={errorMessage ? errorBoxId : undefined}
-                onFocus={(e) => {
-                  setActiveSpellField('dari');
-                  setDariCaret(e.target.selectionStart ?? form.dari.length);
-                }}
-                onClick={(e) =>
-                  setDariCaret(e.target.selectionStart ?? form.dari.length)
-                }
-                onKeyUp={(e) =>
-                  setDariCaret(e.target.selectionStart ?? form.dari.length)
-                }
-                onBlur={() => setActiveSpellField((prev) => (prev === 'dari' ? null : prev))}
-                onChange={(e) => {
-                  updateField('dari', e.target.value);
-                  setDariCaret(e.target.selectionStart ?? e.target.value.length);
-                }}
-                placeholder="CTH: BAHAGIAN PENGURUSAN SEKOLAH HARIAN"
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
-              />
-              <SpellcheckAssistant
-                value={form.dari}
-                caretPos={dariCaret}
-                isFocused={activeSpellField === 'dari'}
-                enabled={isSuperAdmin && !isSubmitting}
-                dbConnected={dbConnected}
-                headerLabel="Semakan Ejaan Pengirim (Super Admin)"
-                ignoredWords={ignoredDariWords}
-                onIgnoreWord={handleIgnoreDariWord}
-                onApplyReplacement={handleApplyDariReplacement}
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label
-                htmlFor={tajukId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
-              >
-                Perkara / Tajuk Surat <span className="text-red-500">*</span>
-              </label>
-              <textarea
-                ref={tajukRef}
-                id={tajukId}
-                rows={3}
-                required
-                disabled={isSubmitting}
-                value={form.tajukProgram}
-                aria-invalid={Boolean(errorMessage) && !form.tajukProgram.trim() ? true : undefined}
-                aria-describedby={errorMessage ? errorBoxId : undefined}
-                onFocus={(e) => {
-                  setActiveSpellField('tajuk');
-                  setTajukCaret(e.target.selectionStart ?? form.tajukProgram.length);
-                }}
-                onClick={(e) =>
-                  setTajukCaret(e.target.selectionStart ?? form.tajukProgram.length)
-                }
-                onKeyUp={(e) =>
-                  setTajukCaret(e.target.selectionStart ?? form.tajukProgram.length)
-                }
-                onBlur={() => setActiveSpellField((prev) => (prev === 'tajuk' ? null : prev))}
-                onChange={(e) => {
-                  updateField('tajukProgram', e.target.value);
-                  setTajukCaret(e.target.selectionStart ?? e.target.value.length);
-                }}
-                placeholder="Masukkan tajuk rasmi surat atau memo..."
-                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
-              />
-              <SpellcheckAssistant
-                value={form.tajukProgram}
-                caretPos={tajukCaret}
-                isFocused={activeSpellField === 'tajuk'}
-                enabled={!isSubmitting}
-                dbConnected={dbConnected}
-                ignoredWords={ignoredTajukWords}
-                onIgnoreWord={handleIgnoreTajukWord}
-                onApplyReplacement={handleApplyTajukReplacement}
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor={tarikhSuratId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
-              >
-                Tarikh Surat <span className="text-red-500">*</span>
-              </label>
-              <input
-                id={tarikhSuratId}
-                type="date"
-                required
-                disabled={isSubmitting}
-                value={form.tarikhSurat}
-                onChange={(e) => updateField('tarikhSurat', e.target.value)}
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm tabular-nums text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor={tarikhTerimaId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
-              >
-                Tarikh Terima <span className="text-red-500">*</span>
-              </label>
-              <input
-                id={tarikhTerimaId}
-                type="date"
-                required
-                disabled={isSubmitting}
-                value={form.tarikhTerima}
-                onChange={(e) => updateField('tarikhTerima', e.target.value)}
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm tabular-nums text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label
-                htmlFor={masaRekodId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
-              >
-                Masa Rekod <span className="text-red-500">*</span>
-              </label>
-              <input
-                id={masaRekodId}
-                type="time"
-                required
-                disabled={isSubmitting}
-                value={form.masaRekod}
-                onChange={(e) => updateField('masaRekod', e.target.value)}
-                className="w-full sm:max-w-xs min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm tabular-nums text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
-              />
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
+            <h2 className="text-sm font-extrabold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider">
+              Langkah 1: Muat Naik Salinan Dokumen <span className="text-red-500">*</span>
+            </h2>
+            {isUploadReady && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Sedia</span>
+              </span>
+            )}
           </div>
+
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!isSubmitting) setIsDragOver(true);
+            }}
+            onDragLeave={() => setIsDragOver(false)}
+            onDrop={handleDrop}
+            className={`border-2 border-dashed rounded-xl p-5 sm:p-6 text-center transition-colors ${
+              isDragOver
+                ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
+                : isUploadReady
+                  ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20'
+                  : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40'
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              id={fileInputId}
+              type="file"
+              accept={ACCEPTED_FILE_TYPES}
+              disabled={isSubmitting || isUploadingFile}
+              aria-invalid={Boolean(fileError) || undefined}
+              aria-describedby={fileError ? fileErrorId : undefined}
+              onChange={handleFileChange}
+              className="sr-only"
+            />
+
+            {isUploadingFile ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex flex-col items-center gap-3 py-2"
+              >
+                <Loader2
+                  className="w-8 h-8 text-indigo-600 dark:text-indigo-400 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+                <div className="space-y-1">
+                  <p className="text-sm font-bold text-indigo-800 dark:text-indigo-200">
+                    {uploadStage || 'Memuat naik dokumen ke Google Drive...'}
+                  </p>
+                  {selectedFile && (
+                    <p className="text-xs text-slate-600 dark:text-slate-300 tabular-nums break-all">
+                      {selectedFile.name} ({(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRemoveFile}
+                  className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-600 cursor-pointer"
+                >
+                  Batal Muat Naik
+                </button>
+              </div>
+            ) : isUploadReady ? (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-left bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 rounded-xl p-4">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                    <FileText className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-emerald-700 dark:text-emerald-300 uppercase tracking-wider">
+                      Fail Sedia:
+                    </p>
+                    <p className="text-sm font-bold text-slate-800 dark:text-slate-100 break-all">
+                      {selectedFile?.name || 'Salinan Dokumen Drive'}
+                    </p>
+                    {selectedFile && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                        {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB • Seret fail baharu untuk tukar
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <a
+                    href={uploadedFileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 inline-flex items-center gap-1.5"
+                  >
+                    <span>Lihat Fail Drive</span>
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleRemoveFile}
+                    disabled={isSubmitting}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-900/70 dark:text-red-300 border border-red-200 dark:border-red-800 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Padam / Tukar</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <UploadCloud
+                  className="w-8 h-8 mx-auto text-indigo-600 dark:text-indigo-400 mb-2"
+                  aria-hidden="true"
+                />
+                <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                  Seret dan lepas fail di sini, atau{' '}
+                  <label
+                    htmlFor={fileInputId}
+                    className="inline-flex min-h-[44px] items-center text-indigo-600 dark:text-indigo-400 underline cursor-pointer"
+                  >
+                    pilih fail daripada peranti
+                  </label>
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+                  Format: DOC, DOCX, PDF, JPG, PNG, WEBP • Maksimum {MAX_UPLOAD_SIZE_MB}MB
+                </p>
+                <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 mt-2">
+                  Fail akan dimuat naik secara automatik ke Google Drive untuk membuka Langkah 2 &amp; 3.
+                </p>
+              </>
+            )}
+          </div>
+
+          {fileError && (
+            <p
+              id={fileErrorId}
+              role="alert"
+              className="text-xs font-bold text-red-600 dark:text-red-400"
+            >
+              {fileError}
+            </p>
+          )}
         </section>
 
-        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs">
-          <h2 className="text-sm font-extrabold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider border-b border-slate-100 dark:border-slate-800 pb-2">
-            Bahagian B: Agihan Penerima
-          </h2>
+        <fieldset
+          disabled={isStepLocked || isSubmitting}
+          className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs transition-opacity ${
+            isStepLocked ? 'opacity-60' : ''
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
+            <h2 className="text-sm font-extrabold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider">
+              Langkah 2: Maklumat Pendaftaran
+            </h2>
+            {isStepLocked && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                <Lock className="w-3 h-3" aria-hidden="true" />
+                <span>Terkunci</span>
+              </span>
+            )}
+          </div>
+
+          {isStepLocked && (
+            <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5">
+              Sila lengkapkan muat naik salinan dokumen di Langkah 1 untuk membuka bahagian ini.
+            </p>
+          )}
 
           <RecipientPicker
             pegawaiList={pegawaiList}
@@ -929,98 +1043,249 @@ export function RegisterPage({
             isGlobalScope={true}
             showEmailPreview={true}
             required={true}
-            disabled={isSubmitting}
+            disabled={isStepLocked || isSubmitting}
             errorMessage={recipientError}
             idPrefix="register-recipient"
           />
-        </section>
+        </fieldset>
 
-        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs">
-          <h2 className="text-sm font-extrabold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider border-b border-slate-100 dark:border-slate-800 pb-2">
-            Bahagian C: Salinan Dokumen (Pilihan)
-          </h2>
-
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              if (!isSubmitting) setIsDragOver(true);
-            }}
-            onDragLeave={() => setIsDragOver(false)}
-            onDrop={handleDrop}
-            className={`border-2 border-dashed rounded-xl p-6 text-center transition-colors ${
-              isDragOver
-                ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
-                : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40'
-            }`}
-          >
-            <input
-              ref={fileInputRef}
-              id={fileInputId}
-              type="file"
-              accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
-              disabled={isSubmitting}
-              aria-invalid={Boolean(fileError) || undefined}
-              aria-describedby={fileError ? fileErrorId : undefined}
-              onChange={handleFileChange}
-              className="sr-only"
-            />
-            <UploadCloud
-              className="w-8 h-8 mx-auto text-indigo-600 dark:text-indigo-400 mb-2"
-              aria-hidden="true"
-            />
-            <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
-              Seret dan lepas fail di sini, atau{' '}
-              <label
-                htmlFor={fileInputId}
-                className="inline-flex min-h-[44px] items-center text-indigo-600 dark:text-indigo-400 underline cursor-pointer"
-              >
-                pilih fail daripada peranti
-              </label>
-            </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-              Format: PDF, JPG, PNG, WEBP • Maksimum {MAX_UPLOAD_SIZE_MB}MB
-            </p>
-
-            {selectedFile && (
-              <div className="mt-4 inline-flex max-w-full items-center gap-2 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 pl-3.5 pr-1 py-1 rounded-xl text-xs font-bold">
-                <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="max-w-[220px] truncate">{selectedFile.name}</span>
-                <span className="tabular-nums text-[11px] opacity-80 shrink-0">
-                  ({(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
-                </span>
-                <button
-                  type="button"
-                  onClick={handleRemoveFile}
-                  disabled={isSubmitting}
-                  aria-label="Buang fail dipilih"
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer shrink-0 disabled:opacity-40"
-                >
-                  <X className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
+        <fieldset
+          disabled={isStepLocked || isSubmitting}
+          className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs transition-opacity ${
+            isStepLocked ? 'opacity-60' : ''
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
+            <h2 className="text-sm font-extrabold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider">
+              Langkah 3: Butiran Surat &amp; Rekod Masa
+            </h2>
+            {isStepLocked && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                <Lock className="w-3 h-3" aria-hidden="true" />
+                <span>Terkunci</span>
+              </span>
             )}
           </div>
 
-          {fileError && (
-            <p
-              id={fileErrorId}
-              role="alert"
-              className="text-xs font-bold text-red-600 dark:text-red-400"
-            >
-              {fileError}
-            </p>
-          )}
-        </section>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="sm:col-span-2">
+              <label
+                htmlFor={noRujukanId}
+                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+              >
+                No. Fail Kementerian Ibu Pejabat <span className="text-red-500">*</span>
+              </label>
+              <input
+                ref={noRujukanRef}
+                id={noRujukanId}
+                type="text"
+                required
+                value={form.noRujukan}
+                aria-invalid={
+                  Boolean(errorMessage) && !form.noRujukan.trim() ? true : undefined
+                }
+                aria-describedby={errorMessage ? errorBoxId : undefined}
+                onChange={(e) => updateField('noRujukan', e.target.value)}
+                placeholder="CTH: KPM.600-1/2/3"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm font-bold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor={noTambahanId}
+                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+              >
+                Nombor-Nombor Yang Lain (EXT)
+              </label>
+              <input
+                id={noTambahanId}
+                type="text"
+                value={form.noTambahan}
+                onChange={(e) => updateField('noTambahan', e.target.value)}
+                placeholder="Pilihan"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor={tarikhSuratId}
+                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+              >
+                Tarikh Surat <span className="text-red-500">*</span>
+              </label>
+              <input
+                id={tarikhSuratId}
+                type="date"
+                required
+                value={form.tarikhSurat}
+                onChange={(e) => updateField('tarikhSurat', e.target.value)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm tabular-nums text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor={tarikhTerimaId}
+                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+              >
+                Tarikh Penerimaan <span className="text-red-500">*</span>
+              </label>
+              <input
+                id={tarikhTerimaId}
+                type="date"
+                required
+                value={form.tarikhTerima}
+                onChange={(e) => updateField('tarikhTerima', e.target.value)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm tabular-nums text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor={dariId}
+                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+              >
+                Daripada Siapa <span className="text-red-500">*</span>
+              </label>
+              <input
+                ref={dariRef}
+                id={dariId}
+                type="text"
+                required
+                value={form.dari}
+                aria-invalid={
+                  Boolean(errorMessage) && !form.dari.trim() ? true : undefined
+                }
+                aria-describedby={errorMessage ? errorBoxId : undefined}
+                onFocus={(e) => {
+                  setActiveSpellField('dari');
+                  setDariCaret(e.target.selectionStart ?? form.dari.length);
+                }}
+                onClick={(e) =>
+                  setDariCaret(e.target.selectionStart ?? form.dari.length)
+                }
+                onKeyUp={(e) =>
+                  setDariCaret(e.target.selectionStart ?? form.dari.length)
+                }
+                onBlur={() =>
+                  setActiveSpellField((prev) => (prev === 'dari' ? null : prev))
+                }
+                onChange={(e) => {
+                  updateField('dari', e.target.value);
+                  setDariCaret(e.target.selectionStart ?? e.target.value.length);
+                }}
+                placeholder="CTH: BAHAGIAN PENGURUSAN SEKOLAH HARIAN"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+              />
+              <SpellcheckAssistant
+                value={form.dari}
+                caretPos={dariCaret}
+                isFocused={activeSpellField === 'dari'}
+                enabled={isSuperAdmin && !isStepLocked && !isSubmitting}
+                dbConnected={dbConnected}
+                headerLabel="Semakan Ejaan Pengirim (Super Admin)"
+                ignoredWords={ignoredDariWords}
+                onIgnoreWord={handleIgnoreDariWord}
+                onApplyReplacement={handleApplyDariReplacement}
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor={tajukId}
+                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+              >
+                Perkara / Tajuk Surat <span className="text-red-500">*</span>
+              </label>
+              <textarea
+                ref={tajukRef}
+                id={tajukId}
+                rows={3}
+                required
+                value={form.tajukProgram}
+                aria-invalid={
+                  Boolean(errorMessage) && !form.tajukProgram.trim()
+                    ? true
+                    : undefined
+                }
+                aria-describedby={errorMessage ? errorBoxId : undefined}
+                onFocus={(e) => {
+                  setActiveSpellField('tajuk');
+                  setTajukCaret(
+                    e.target.selectionStart ?? form.tajukProgram.length
+                  );
+                }}
+                onClick={(e) =>
+                  setTajukCaret(
+                    e.target.selectionStart ?? form.tajukProgram.length
+                  )
+                }
+                onKeyUp={(e) =>
+                  setTajukCaret(
+                    e.target.selectionStart ?? form.tajukProgram.length
+                  )
+                }
+                onBlur={() =>
+                  setActiveSpellField((prev) => (prev === 'tajuk' ? null : prev))
+                }
+                onChange={(e) => {
+                  updateField('tajukProgram', e.target.value);
+                  setTajukCaret(
+                    e.target.selectionStart ?? e.target.value.length
+                  );
+                }}
+                placeholder="Masukkan tajuk rasmi surat atau memo..."
+                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+              />
+              <SpellcheckAssistant
+                value={form.tajukProgram}
+                caretPos={tajukCaret}
+                isFocused={activeSpellField === 'tajuk'}
+                enabled={!isStepLocked && !isSubmitting}
+                dbConnected={dbConnected}
+                ignoredWords={ignoredTajukWords}
+                onIgnoreWord={handleIgnoreTajukWord}
+                onApplyReplacement={handleApplyTajukReplacement}
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor={masaRekodId}
+                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+              >
+                Masa Mula Tindakan (Auto) <span className="text-red-500">*</span>
+              </label>
+              <input
+                id={masaRekodId}
+                type="time"
+                required
+                readOnly
+                aria-readonly="true"
+                value={form.masaRekod}
+                className="w-full sm:max-w-xs min-h-[44px] px-3.5 py-2.5 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-bold tabular-nums text-slate-700 dark:text-slate-200 cursor-not-allowed focus:outline-none"
+              />
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1.5">
+                * Jemputan kalendar akan dijana secara automatik
+              </p>
+            </div>
+          </div>
+        </fieldset>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
           <div className="min-h-[24px] flex items-center text-xs font-semibold text-indigo-700 dark:text-indigo-300">
             {isSubmitting && submitStage && (
               <span className="inline-flex items-center gap-2">
-                <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                <Loader2
+                  className="w-4 h-4 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
                 <span>{submitStage}</span>
               </span>
             )}
-            {!isSubmitting && selectedRecipients.length > 0 && (
+            {!isSubmitting && isUploadReady && selectedRecipients.length > 0 && (
               <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 tabular-nums">
                 <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                 <span>{selectedRecipients.length} penerima sedia untuk diagihkan</span>
@@ -1039,18 +1304,21 @@ export function RegisterPage({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="min-h-[44px] px-6 py-2.5 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              disabled={isStepLocked || isSubmitting}
+              className="min-h-[44px] px-6 py-2.5 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {isSubmitting ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                  <Loader2
+                    className="w-4 h-4 animate-spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
                   <span>Memproses...</span>
                 </>
               ) : (
                 <>
                   <Send className="w-4 h-4" aria-hidden="true" />
-                  <span>Daftar &amp; Hantar Memo</span>
+                  <span>Simpan &amp; Hantar Rekod</span>
                 </>
               )}
             </button>
