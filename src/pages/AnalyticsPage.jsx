@@ -841,6 +841,7 @@ export function AnalyticsPage({
           pegawaiList={pegawaiList}
           session={session}
           dbConnected={dbConnected}
+          allowFileReplace={true}
           onSaved={triggerRefresh}
         />
       )}

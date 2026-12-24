@@ -287,3 +287,57 @@ export async function notifyDelegationSelfGas(payload = {}, options = {}) {
 
   return data;
 }
+
+export async function notifyMemoUpdatedGas(payload = {}, options = {}) {
+  const rawEmails = Array.isArray(payload.emailArray) ? payload.emailArray : [];
+  const rawNames = Array.isArray(payload.namaArray) ? payload.namaArray : [];
+  const emailArray = [];
+  const namaArray = [];
+  const seenEmails = new Set();
+
+  for (let i = 0; i < rawEmails.length; i += 1) {
+    const addr = String(rawEmails[i] || '').trim();
+    const key = addr.toLowerCase();
+    if (addr && !seenEmails.has(key)) {
+      seenEmails.add(key);
+      emailArray.push(addr);
+      namaArray.push(String(rawNames[i] || addr).trim());
+    }
+  }
+
+  const calendarEventId = String(payload.calendarEventId || '').trim();
+
+  if (emailArray.length === 0 && !calendarEventId) {
+    return {
+      status: 'success',
+      emailSent: false,
+      recipientCount: 0,
+      calendarUpdated: false,
+      calendarStatus: 'skipped',
+      message: 'Tiada emel penerima atau ID kalendar dibekalkan.'
+    };
+  }
+
+  const data = await postGasAction(
+    'notifyMemoUpdated',
+    {
+      sektor: payload.sektor || 'TIADA SEKTOR',
+      unit: payload.unit || '',
+      namaArray,
+      emailArray,
+      noRujukan: payload.noRujukan || 'TIADA',
+      tajukProgram: payload.tajukProgram || '',
+      fileUrl: payload.fileUrl || 'Tiada Salinan',
+      calendarEventId,
+      updatedBy: String(payload.updatedBy || 'Pentadbir Sistem').trim() || 'Pentadbir Sistem',
+      isFileReplaced: payload.isFileReplaced === true
+    },
+    options
+  );
+
+  if (data.status === 'error' || data.status !== 'success') {
+    throw new Error(data.message || 'Gagal menghantar makluman kemaskini memo.');
+  }
+
+  return data;
+}

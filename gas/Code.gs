@@ -64,6 +64,9 @@ function doPost(e) {
       case 'notifyDelegationSelfConfirmation':
         responseData = handleNotifyDelegationSelfConfirmation(data);
         break;
+      case 'notifyMemoUpdated':
+        responseData = handleNotifyMemoUpdated(data);
+        break;
       default:
         throw new Error('Tindakan tidak sah: ' + action);
     }
@@ -532,4 +535,201 @@ function getColorForSektor(sektor) {
   ];
 
   return colors[Math.abs(hash) % colors.length];
+}
+
+function updateCalendarEventDescriptionSafe(calendarId, rawEventId, meta, webAppUrl) {
+  const cleanRawId = String(rawEventId || '').trim();
+  if (!cleanRawId || cleanRawId === 'SYNC' || cleanRawId === 'PENDING_SYNC' || cleanRawId.startsWith('RESOLVED')) {
+    return { status: 'skipped', updated: false };
+  }
+
+  const eventId = cleanRawId.startsWith('PENDING_')
+    ? cleanRawId.slice('PENDING_'.length).trim()
+    : cleanRawId;
+
+  if (!eventId || eventId === 'SYNC' || eventId.startsWith('RESOLVED')) {
+    return { status: 'skipped', updated: false };
+  }
+
+  try {
+    const cal = CalendarApp.getCalendarById(calendarId);
+    if (!cal) {
+      return { status: 'error', updated: false };
+    }
+    const event = cal.getEventById(eventId);
+    if (!event) {
+      return { status: 'not_found', updated: false };
+    }
+
+    const sektorUnitText = `${meta.sektor}${meta.unit ? ' (' + meta.unit + ')' : ''}`;
+    const fileLabel = meta.fileUrl || 'Tiada Salinan';
+    const existingDesc = String(event.getDescription() || '').trim();
+    let nextDesc = '';
+
+    if (existingDesc) {
+      nextDesc = existingDesc;
+      if (/^Sektor\/Unit:.*$/m.test(nextDesc)) {
+        nextDesc = nextDesc.replace(/^Sektor\/Unit:.*$/m, () => 'Sektor/Unit: ' + sektorUnitText);
+      }
+      if (/^No\. Fail Induk:.*$/m.test(nextDesc)) {
+        nextDesc = nextDesc.replace(/^No\. Fail Induk:.*$/m, () => 'No. Fail Induk: ' + meta.rujukan);
+      }
+      if (/^Surat:.*$/m.test(nextDesc)) {
+        nextDesc = nextDesc.replace(/^Surat:.*$/m, () => 'Surat: ' + fileLabel);
+      } else {
+        nextDesc += '\nSurat: ' + fileLabel;
+      }
+      if (/^Kemaskini Terakhir:.*$/m.test(nextDesc)) {
+        nextDesc = nextDesc.replace(/^Kemaskini Terakhir:.*$/m, () => 'Kemaskini Terakhir: ' + meta.updatedTs);
+      } else {
+        nextDesc += '\nKemaskini Terakhir: ' + meta.updatedTs;
+      }
+    } else {
+      const statusLine = cleanRawId.startsWith('PENDING_')
+        ? 'Sila Delegasi PIC Segera'
+        : 'Menunggu Tindakan Anda';
+      nextDesc = `Sektor/Unit: ${sektorUnitText}\nNo. Fail Induk: ${meta.rujukan}\nSurat: ${fileLabel}\nStatus: ${statusLine}\nKemaskini Terakhir: ${meta.updatedTs}\nSistem: ${webAppUrl}`;
+    }
+
+    event.setDescription(nextDesc);
+    return { status: 'updated', updated: true };
+  } catch (err) {
+    return { status: 'error', updated: false, message: err.toString() };
+  }
+}
+
+function handleNotifyMemoUpdated(data) {
+  const cfg = getScriptConfig();
+  const sektor = String(data.sektor || 'TIADA SEKTOR').trim() || 'TIADA SEKTOR';
+  const unit = String(data.unit || '').trim();
+  const rujukan = String(data.noRujukan || 'TIADA RUJUKAN').trim() || 'TIADA RUJUKAN';
+  const rawTajuk = String(data.tajukProgram || 'TIADA TAJUK').trim();
+  const cleanTajuk = rawTajuk.replace(/^\[KEMASKINI\]\s*/i, '').trim() || 'TIADA TAJUK';
+  const rawFileUrl = String(data.fileUrl || '').trim();
+  const hasValidFileUrl = /^https?:\/\//i.test(rawFileUrl);
+  const fileUrlForRecord = hasValidFileUrl ? rawFileUrl : (rawFileUrl || 'Tiada Salinan');
+  const isFileReplaced = data.isFileReplaced === true;
+  const updatedBy = String(data.updatedBy || 'Pentadbir Sistem').trim() || 'Pentadbir Sistem';
+  const updatedTs = Utilities.formatDate(new Date(), 'Asia/Kuala_Lumpur', 'dd/MM/yyyy HH:mm');
+
+  const rawEmailArray = Array.isArray(data.emailArray) ? data.emailArray : [];
+  const rawNamaArray = Array.isArray(data.namaArray) ? data.namaArray : [];
+  const cleanEmails = [];
+  const cleanNames = [];
+  const seenEmails = new Set();
+
+  for (let i = 0; i < rawEmailArray.length; i += 1) {
+    const addr = String(rawEmailArray[i] || '').trim();
+    const key = addr.toLowerCase();
+    if (addr && !seenEmails.has(key)) {
+      seenEmails.add(key);
+      cleanEmails.push(addr);
+      cleanNames.push(String(rawNamaArray[i] || addr).trim());
+    }
+  }
+
+  const calResult = updateCalendarEventDescriptionSafe(
+    cfg.CALENDAR_ID,
+    data.calendarEventId,
+    {
+      sektor: sektor,
+      unit: unit,
+      rujukan: rujukan,
+      fileUrl: fileUrlForRecord,
+      updatedTs: updatedTs
+    },
+    cfg.WEB_APP_URL
+  );
+
+  if (cleanEmails.length === 0) {
+    return {
+      status: 'success',
+      emailSent: false,
+      recipientCount: 0,
+      calendarUpdated: calResult.updated,
+      calendarStatus: calResult.status,
+      message: calResult.updated
+        ? 'Deskripsi kalendar dikemaskini. Tiada emel penerima dibekalkan.'
+        : 'Tiada emel penerima dibekalkan. Tiada notifikasi dihantar.'
+    };
+  }
+
+  const subject = '[KEMASKINI] ' + cleanTajuk;
+  const picNamesStr = cleanNames.length > 0 ? cleanNames.join(', ') : 'Pegawai Penerima';
+  const sektorUnitText = `${sektor}${unit ? ' (' + unit + ')' : ''}`;
+  const safeTajuk = escapeHtml(cleanTajuk);
+  const safePicNames = escapeHtml(picNamesStr);
+  const safeRujukan = escapeHtml(rujukan);
+  const safeSektorUnit = escapeHtml(sektorUnitText);
+  const safeUpdatedBy = escapeHtml(updatedBy);
+  const safeUpdatedTs = escapeHtml(updatedTs);
+  const safeWebAppUrl = sanitizeSafeUrl(cfg.WEB_APP_URL);
+  const safeFileUrl = hasValidFileUrl ? sanitizeSafeUrl(rawFileUrl) : '';
+
+  const fileRowHtml = hasValidFileUrl
+    ? `<a href="${safeFileUrl}" style="color: #0284c7; text-decoration: none; font-weight: bold;">${isFileReplaced ? 'Lihat / Muat Turun Dokumen Baharu' : 'Lihat / Muat Turun Dokumen'}</a>`
+    : '<span style="color: #64748b;">Tiada Salinan</span>';
+
+  const introText = isFileReplaced
+    ? 'Harap maklum, <b>salinan dokumen baharu</b> telah dimuat naik bagi memo rasmi berikut. Sila rujuk pautan terkini di bawah.'
+    : 'Harap maklum, maklumat bagi memo rasmi berikut telah <b>dikemaskini</b> dalam sistem. Sila semak butiran terkini di bawah.';
+
+  const subtitleText = isFileReplaced
+    ? 'Salinan Dokumen Baharu Telah Dimuat Naik'
+    : 'Butiran Dokumen Rasmi Telah Dikemaskini';
+
+  const fileLabelText = isFileReplaced ? 'Salinan Baharu:' : 'Salinan Dokumen:';
+
+  const htmlBody = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden;">
+      <div style="background-color: #0284c7; padding: 20px; text-align: center;">
+        <h2 style="color: white; margin: 0;">KEMASKINI MEMO &amp; SURAT</h2>
+        <p style="color: #e0f2fe; margin: 5px 0 0 0; font-size: 14px;">${subtitleText}</p>
+      </div>
+      <div style="padding: 30px; background-color: #ffffff;">
+        <p style="color: #334155; font-size: 16px; margin-top: 0;">Assalamualaikum dan Salam Sejahtera,</p>
+        <p style="color: #475569; line-height: 1.6;">${introText}</p>
+
+        <div style="background-color: #f0f9ff; border-left: 4px solid #0284c7; padding: 15px; margin: 20px 0;">
+          <p style="margin: 0 0 10px 0;"><strong>Perkara:</strong> ${safeTajuk}</p>
+          <p style="margin: 0 0 10px 0;"><strong>Dikemaskini oleh:</strong> ${safeUpdatedBy}</p>
+          <p style="margin: 0 0 10px 0;"><strong>Masa Kemaskini:</strong> ${safeUpdatedTs}</p>
+          <p style="margin: 0 0 10px 0;"><strong>Penerima / PIC:</strong> ${safePicNames}</p>
+          <p style="margin: 0 0 10px 0;"><strong>No. Rujukan:</strong> ${safeRujukan}</p>
+          <p style="margin: 0 0 10px 0;"><strong>Sektor/Unit:</strong> ${safeSektorUnit}</p>
+          <p style="margin: 0;"><strong>${fileLabelText}</strong> ${fileRowHtml}</p>
+        </div>
+
+        <p style="color: #64748b; font-size: 13px; line-height: 1.6;"><em>Makluman ini dihantar untuk rekod sedia ada. Tiada acara Google Calendar baharu dicipta.</em></p>
+
+        <div style="text-align: center; margin: 30px 0;">
+          <a href="${safeWebAppUrl}" style="background-color: #0284c7; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Akses Sistem Pangkalan Data</a>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const effectiveUser = Session.getEffectiveUser().getEmail();
+  const bccList = [effectiveUser].filter(e => e && e.trim() !== '').join(',');
+  const mailOptions = {
+    to: cleanEmails.join(','),
+    subject: subject,
+    htmlBody: htmlBody,
+    name: 'Sistem Memo@AG'
+  };
+  if (bccList) {
+    mailOptions.bcc = bccList;
+  }
+  MailApp.sendEmail(mailOptions);
+
+  return {
+    status: 'success',
+    emailSent: true,
+    recipientCount: cleanEmails.length,
+    calendarUpdated: calResult.updated,
+    calendarStatus: calResult.status,
+    message: calResult.updated
+      ? 'Notifikasi kemaskini dan deskripsi kalendar berjaya dikemaskini.'
+      : 'Notifikasi kemaskini berjaya dihantar.'
+  };
 }

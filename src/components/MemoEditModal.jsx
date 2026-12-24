@@ -1,16 +1,37 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { AlertCircle, Loader2, Save } from 'lucide-react';
+import {
+  AlertCircle,
+  ExternalLink,
+  FileText,
+  Loader2,
+  Save,
+  Trash2,
+  UploadCloud
+} from 'lucide-react';
 import { DialogModal } from './DialogModal.jsx';
 import { RecipientPicker } from './RecipientPicker.jsx';
 import { useToast } from './ToastProvider.jsx';
+import { canEditMemoRecords } from '../lib/auth.js';
 import { getEnvReady, getSupabase, isDbConnected } from '../lib/config.js';
 import {
+  isAllowedUploadFile,
+  isSafeHttpUrl,
   normalizeEmail,
   normalizeTextUpper,
   splitCsvList
 } from '../lib/formatters.js';
-import { isGasConfigured, notifyExtraEmailsGas } from '../lib/gas-client.js';
+import {
+  MAX_UPLOAD_SIZE_BYTES,
+  MAX_UPLOAD_SIZE_MB,
+  isGasConfigured,
+  notifyExtraEmailsGas,
+  notifyMemoUpdatedGas,
+  uploadFileToGas
+} from '../lib/gas-client.js';
 import { CacheService } from '../lib/idb-cache.js';
+
+const ACCEPTED_FILE_TYPES =
+  '.doc,.docx,.pdf,.jpg,.jpeg,.png,.webp,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf,image/jpeg,image/png,image/webp';
 
 function parseInitialRecipients(memo, pegawaiList = []) {
   if (!memo?.emel_penerima) {
@@ -59,6 +80,7 @@ export function MemoEditModal({
   pegawaiList = [],
   session = null,
   dbConnected = true,
+  allowFileReplace = false,
   onSaved = null
 }) {
   const { showSuccess, showWarning } = useToast();
@@ -71,11 +93,16 @@ export function MemoEditModal({
   const tarikhSuratId = `${baseId}-tarikh-surat`;
   const tarikhTerimaId = `${baseId}-tarikh-terima`;
   const masaRekodId = `${baseId}-masa-rekod`;
+  const fileInputId = `${baseId}-file`;
+  const fileErrorId = `${baseId}-file-error`;
   const errorBoxId = `${baseId}-error`;
 
   const noRujukanRef = useRef(null);
+  const fileInputRef = useRef(null);
   const mountedRef = useRef(true);
+  const submittingRef = useRef(false);
   const pegawaiListRef = useRef(pegawaiList);
+  const uploadedReplacementRef = useRef({ file: null, fileUrl: '' });
 
   const [noRujukan, setNoRujukan] = useState('');
   const [noTambahan, setNoTambahan] = useState('');
@@ -87,9 +114,18 @@ export function MemoEditModal({
   const [sektor, setSektor] = useState('');
   const [unit, setUnit] = useState('');
   const [selectedRecipients, setSelectedRecipients] = useState([]);
+  const [replacementFile, setReplacementFile] = useState(null);
+  const [fileError, setFileError] = useState('');
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [submitStage, setSubmitStage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [recipientError, setRecipientError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const canReplaceFile = Boolean(allowFileReplace && canEditMemoRecords(session));
+  const currentFileUrl = String(memo?.file_url || '').trim();
+  const hasCurrentFile = isSafeHttpUrl(currentFileUrl);
+  const gasConfigured = isGasConfigured();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -117,8 +153,16 @@ export function MemoEditModal({
     setSektor(String(memo.sektor || ''));
     setUnit(String(memo.unit || ''));
     setSelectedRecipients(parseInitialRecipients(memo, pegawaiListRef.current));
+    uploadedReplacementRef.current = { file: null, fileUrl: '' };
+    setReplacementFile(null);
+    setFileError('');
+    setIsDragOver(false);
+    setSubmitStage('');
     setErrorMessage('');
     setRecipientError('');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
 
     const frameId = window.requestAnimationFrame(() => {
       noRujukanRef.current?.focus();
@@ -129,10 +173,83 @@ export function MemoEditModal({
     };
   }, [open, memo]);
 
-  const handleClose = () => {
-    if (isSubmitting) {
+  const clearFileInputElement = () => {
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const resetReplacementFileState = () => {
+    uploadedReplacementRef.current = { file: null, fileUrl: '' };
+    setReplacementFile(null);
+    setFileError('');
+    setIsDragOver(false);
+    clearFileInputElement();
+  };
+
+  const handleSelectReplacementFile = (file) => {
+    if (!file || !canReplaceFile || isSubmitting || submittingRef.current) {
       return;
     }
+
+    clearFileInputElement();
+
+    if (file.size <= 0) {
+      uploadedReplacementRef.current = { file: null, fileUrl: '' };
+      setReplacementFile(null);
+      setFileError('Fail yang dipilih kosong dan tidak boleh dimuat naik.');
+      return;
+    }
+
+    if (!isAllowedUploadFile(file)) {
+      uploadedReplacementRef.current = { file: null, fileUrl: '' };
+      setReplacementFile(null);
+      setFileError(
+        'Hanya fail DOC, DOCX, PDF, JPG, PNG, atau WEBP dibenarkan untuk muat naik.'
+      );
+      return;
+    }
+
+    if (file.size > MAX_UPLOAD_SIZE_BYTES) {
+      uploadedReplacementRef.current = { file: null, fileUrl: '' };
+      setReplacementFile(null);
+      setFileError(`Saiz fail melebihi had ${MAX_UPLOAD_SIZE_MB}MB.`);
+      return;
+    }
+
+    uploadedReplacementRef.current = { file: null, fileUrl: '' };
+    setReplacementFile(file);
+    setFileError('');
+    if (errorMessage) {
+      setErrorMessage('');
+    }
+  };
+
+  const handleFileInputChange = (event) => {
+    const file = event.target.files?.[0] || null;
+    if (file) {
+      handleSelectReplacementFile(file);
+    }
+  };
+
+  const handleFileDrop = (event) => {
+    event.preventDefault();
+    setIsDragOver(false);
+    if (!canReplaceFile || isSubmitting || submittingRef.current) {
+      return;
+    }
+    const file = event.dataTransfer?.files?.[0] || null;
+    if (file) {
+      handleSelectReplacementFile(file);
+    }
+  };
+
+  const handleClose = () => {
+    if (isSubmitting || submittingRef.current) {
+      return;
+    }
+    resetReplacementFileState();
+    setSubmitStage('');
     setErrorMessage('');
     setRecipientError('');
     if (typeof onClose === 'function') {
@@ -152,7 +269,7 @@ export function MemoEditModal({
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (isSubmitting || !memo) {
+    if (isSubmitting || submittingRef.current || !memo) {
       return;
     }
 
@@ -214,15 +331,33 @@ export function MemoEditModal({
     const oldEmailSet = new Set(splitCsvList(memo.emel_penerima).map(normalizeEmail));
     const newlyAddedEmails = [];
     const newlyAddedNames = [];
+    const existingKeptEmails = [];
+    const existingKeptNames = [];
 
     selectedRecipients.forEach((item) => {
       const rawEmail = String(item.emel || '').trim();
+      const rawName = String(item.nama || rawEmail).trim();
       const key = normalizeEmail(rawEmail);
-      if (key && !oldEmailSet.has(key)) {
+      if (!key) {
+        return;
+      }
+      if (!oldEmailSet.has(key)) {
         newlyAddedEmails.push(rawEmail);
-        newlyAddedNames.push(String(item.nama || rawEmail).trim());
+        newlyAddedNames.push(rawName);
+      } else {
+        existingKeptEmails.push(rawEmail);
+        existingKeptNames.push(rawName);
       }
     });
+
+    const shouldUploadReplacement = Boolean(canReplaceFile && replacementFile);
+    const rawCalId = String(memo.calendar_event_id || '').trim();
+    const cleanCalId = rawCalId.startsWith('PENDING_')
+      ? rawCalId.slice('PENDING_'.length).trim()
+      : rawCalId;
+    const hasCalendarIdForUpdate = Boolean(
+      cleanCalId && cleanCalId !== 'SYNC' && !cleanCalId.startsWith('RESOLVED')
+    );
 
     const adminEmail = normalizeEmail(session?.email);
     const safePegawaiList = Array.isArray(pegawaiList) ? pegawaiList : [];
@@ -249,8 +384,11 @@ export function MemoEditModal({
       emel_penerima: emails.join(', ')
     };
 
+    submittingRef.current = true;
     setErrorMessage('');
     setRecipientError('');
+    setFileError('');
+    setSubmitStage('Mengesahkan sambungan pelayan...');
     setIsSubmitting(true);
 
     try {
@@ -260,6 +398,63 @@ export function MemoEditModal({
         throw new Error('Klien Supabase belum sedia.');
       }
 
+      const isGasReadyNow = isGasConfigured();
+      let finalFileUrl = String(memo.file_url || '').trim();
+      let fileWasReplaced = false;
+
+      if (shouldUploadReplacement) {
+        if (replacementFile.size <= 0) {
+          const msg = 'Fail yang dipilih kosong dan tidak boleh dimuat naik.';
+          setFileError(msg);
+          throw new Error(msg);
+        }
+        if (!isAllowedUploadFile(replacementFile)) {
+          const msg =
+            'Hanya fail DOC, DOCX, PDF, JPG, PNG, atau WEBP dibenarkan untuk muat naik.';
+          setFileError(msg);
+          throw new Error(msg);
+        }
+        if (replacementFile.size > MAX_UPLOAD_SIZE_BYTES) {
+          const msg = `Saiz fail melebihi had ${MAX_UPLOAD_SIZE_MB}MB.`;
+          setFileError(msg);
+          throw new Error(msg);
+        }
+
+        if (
+          uploadedReplacementRef.current.file === replacementFile &&
+          uploadedReplacementRef.current.fileUrl &&
+          isSafeHttpUrl(uploadedReplacementRef.current.fileUrl)
+        ) {
+          finalFileUrl = uploadedReplacementRef.current.fileUrl;
+        } else {
+          if (!isGasReadyNow) {
+            const msg =
+              'Endpoint Google Apps Script belum dikonfigurasi untuk muat naik dokumen.';
+            setFileError(msg);
+            throw new Error(msg);
+          }
+
+          setSubmitStage('Memuat naik salinan dokumen baharu ke Google Drive...');
+          const uploadRes = await uploadFileToGas(replacementFile);
+          const nextFileUrl = String(uploadRes?.fileUrl || '').trim();
+          if (!nextFileUrl || !isSafeHttpUrl(nextFileUrl)) {
+            const msg =
+              'Pautan fail baharu daripada Google Drive tidak sah. Sila cuba semula.';
+            setFileError(msg);
+            throw new Error(msg);
+          }
+          uploadedReplacementRef.current = {
+            file: replacementFile,
+            fileUrl: nextFileUrl
+          };
+          finalFileUrl = nextFileUrl;
+        }
+
+        payload.file_url = finalFileUrl;
+        fileWasReplaced = true;
+      }
+
+      setSubmitStage('Menyimpan kemaskini rekod ke pangkalan data...');
       const { error } = await client
         .from('memo_rekod')
         .update(payload)
@@ -269,11 +464,45 @@ export function MemoEditModal({
         throw error;
       }
 
+      uploadedReplacementRef.current = { file: null, fileUrl: '' };
       await CacheService.clearStore('memo_rekod').catch(() => {});
 
-      let notifyStatus = 'none';
+      let updateNotifyStatus = 'none';
+      let extraNotifyStatus = 'none';
+      let calendarWarn = false;
+
+      if (fileWasReplaced && (existingKeptEmails.length > 0 || hasCalendarIdForUpdate)) {
+        if (isGasReadyNow) {
+          setSubmitStage('Menghantar makluman KEMASKINI & menyegerak kalendar...');
+          try {
+            const updateRes = await notifyMemoUpdatedGas({
+              sektor: cleanSektor,
+              unit: cleanUnit,
+              namaArray: existingKeptNames,
+              emailArray: existingKeptEmails,
+              noRujukan: payload.no_rujukan || 'TIADA',
+              tajukProgram: payload.tajuk_program,
+              fileUrl: finalFileUrl,
+              calendarEventId: rawCalId,
+              updatedBy: actualDelegasiNama,
+              isFileReplaced: true
+            });
+            updateNotifyStatus =
+              existingKeptEmails.length > 0 ? 'sent' : 'calendar_only';
+            if (hasCalendarIdForUpdate && updateRes?.calendarStatus === 'error') {
+              calendarWarn = true;
+            }
+          } catch {
+            updateNotifyStatus = 'failed';
+          }
+        } else {
+          updateNotifyStatus = 'unconfigured';
+        }
+      }
+
       if (newlyAddedEmails.length > 0) {
-        if (isGasConfigured()) {
+        if (isGasReadyNow) {
+          setSubmitStage('Menghantar notifikasi kepada penerima tambahan...');
           try {
             await notifyExtraEmailsGas({
               sektor: cleanSektor,
@@ -283,14 +512,14 @@ export function MemoEditModal({
               picNames: newlyAddedNames,
               noRujukan: payload.no_rujukan || 'TIADA',
               tajukProgram: payload.tajuk_program,
-              fileUrl: memo.file_url || 'Tiada Salinan'
+              fileUrl: fileWasReplaced ? finalFileUrl : (memo.file_url || 'Tiada Salinan')
             });
-            notifyStatus = 'sent';
+            extraNotifyStatus = 'sent';
           } catch {
-            notifyStatus = 'failed';
+            extraNotifyStatus = 'failed';
           }
         } else {
-          notifyStatus = 'unconfigured';
+          extraNotifyStatus = 'unconfigured';
         }
       }
 
@@ -298,17 +527,42 @@ export function MemoEditModal({
         return;
       }
 
-      if (notifyStatus === 'sent') {
+      const warningParts = [];
+      if (updateNotifyStatus === 'failed') {
+        warningParts.push('emel KEMASKINI atau penyegerakan kalendar gagal');
+      } else if (updateNotifyStatus === 'unconfigured') {
+        warningParts.push('endpoint GAS belum dikonfigurasi untuk emel KEMASKINI');
+      } else if (calendarWarn) {
+        warningParts.push('deskripsi Google Calendar gagal dikemaskini');
+      }
+
+      if (extraNotifyStatus === 'failed') {
+        warningParts.push('emel penerima tambahan gagal');
+      } else if (extraNotifyStatus === 'unconfigured') {
+        warningParts.push('endpoint GAS belum dikonfigurasi untuk penerima tambahan');
+      }
+
+      if (warningParts.length > 0) {
+        showWarning(
+          `Rekod${fileWasReplaced ? ' dan fail baharu' : ''} berjaya disimpan, tetapi ${warningParts.join(' dan ')}.`
+        );
+      } else if (fileWasReplaced && updateNotifyStatus === 'sent' && extraNotifyStatus === 'sent') {
+        showSuccess(
+          `Selesai. Fail baharu disimpan. Emel [KEMASKINI] dihantar kepada ${existingKeptEmails.length} penerima sedia ada dan tugasan baharu kepada ${newlyAddedEmails.length} penerima tambahan.`
+        );
+      } else if (fileWasReplaced && updateNotifyStatus === 'sent') {
+        showSuccess(
+          `Selesai. Fail baharu disimpan dan emel [KEMASKINI] dihantar kepada ${existingKeptEmails.length} penerima semasa.`
+        );
+      } else if (fileWasReplaced && extraNotifyStatus === 'sent') {
+        showSuccess(
+          `Selesai. Fail baharu disimpan dan notifikasi tugasan baharu dihantar kepada ${newlyAddedEmails.length} penerima tambahan.`
+        );
+      } else if (fileWasReplaced) {
+        showSuccess('Selesai. Fail baharu dan maklumat surat berjaya dikemaskini.');
+      } else if (extraNotifyStatus === 'sent') {
         showSuccess(
           `Selesai. Maklumat dikemaskini. (Notifikasi e-mel telah dipancarkan kepada ${newlyAddedEmails.length} penerima tambahan sahaja)`
-        );
-      } else if (notifyStatus === 'failed') {
-        showWarning(
-          'Maklumat surat dikemaskini, tetapi sistem gagal menghubungi pelayan e-mel untuk penerima tambahan.'
-        );
-      } else if (notifyStatus === 'unconfigured') {
-        showWarning(
-          'Maklumat surat dikemaskini, tetapi endpoint e-mel Google Apps Script belum dikonfigurasi.'
         );
       } else {
         showSuccess(
@@ -316,6 +570,7 @@ export function MemoEditModal({
         );
       }
 
+      resetReplacementFileState();
       if (typeof onSaved === 'function') {
         onSaved({ ...memo, ...payload });
       }
@@ -330,7 +585,9 @@ export function MemoEditModal({
         `Ralat Transaksi: Gagal mengemaskini maklumat surat. ${err?.message || 'Ralat tidak diketahui.'}`
       );
     } finally {
+      submittingRef.current = false;
       if (mountedRef.current) {
+        setSubmitStage('');
         setIsSubmitting(false);
       }
     }
@@ -531,10 +788,167 @@ export function MemoEditModal({
           </div>
         </section>
 
+        <section className="space-y-3">
+          <div className="border-b border-slate-200 dark:border-slate-700 pb-2">
+            <h4 className="text-sm font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
+              Bahagian B: Salinan Dokumen
+            </h4>
+          </div>
+
+          {hasCurrentFile ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0">
+                  <FileText className="w-4 h-4" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Salinan Semasa
+                  </p>
+                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                    Dokumen sedia ada dipautkan dalam rekod ini
+                  </p>
+                </div>
+              </div>
+              <a
+                href={currentFileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800 inline-flex items-center gap-1.5 transition-colors duration-150 shrink-0"
+              >
+                <span>Lihat Fail Semasa</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              </a>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-3.5 py-3 text-xs font-medium text-slate-500 dark:text-slate-400 italic">
+              Tiada salinan dokumen disertakan bagi rekod ini.
+            </div>
+          )}
+
+          {canReplaceFile && (
+            <div className="space-y-2.5">
+              {!gasConfigured && (
+                <p
+                  role="status"
+                  className="text-xs font-semibold text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-xl px-3.5 py-2.5"
+                >
+                  Endpoint Google Apps Script belum dikonfigurasi. Muat naik fail baharu tidak dapat diproses buat masa ini.
+                </p>
+              )}
+
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (!isSubmitting) {
+                    setIsDragOver(true);
+                  }
+                }}
+                onDragLeave={() => setIsDragOver(false)}
+                onDrop={handleFileDrop}
+                className={`border-2 border-dashed rounded-xl p-4 text-center transition-colors duration-150 ${
+                  isDragOver
+                    ? 'border-teal-600 bg-teal-50/70 dark:border-teal-400 dark:bg-teal-950/40'
+                    : replacementFile
+                      ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20'
+                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900'
+                }`}
+              >
+                <input
+                  ref={fileInputRef}
+                  id={fileInputId}
+                  type="file"
+                  accept={ACCEPTED_FILE_TYPES}
+                  disabled={isSubmitting}
+                  aria-invalid={Boolean(fileError) || undefined}
+                  aria-describedby={fileError ? fileErrorId : undefined}
+                  onChange={handleFileInputChange}
+                  className="sr-only"
+                />
+
+                {replacementFile ? (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-lg bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                        <FileText className="w-4 h-4" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                          Fail Pengganti Dipilih
+                        </p>
+                        <p className="text-xs font-bold text-slate-800 dark:text-slate-100 break-all">
+                          {replacementFile.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                          {(replacementFile.size / (1024 * 1024)).toFixed(2)} MB • Akan dimuat naik semasa klik Simpan &amp; Kemaskini
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <label
+                        htmlFor={fileInputId}
+                        className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center cursor-pointer transition-colors duration-150 ${
+                          isSubmitting ? 'opacity-50 pointer-events-none' : ''
+                        }`}
+                      >
+                        Tukar
+                      </label>
+                      <button
+                        type="button"
+                        onClick={resetReplacementFileState}
+                        disabled={isSubmitting}
+                        className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-900/70 dark:text-red-300 border border-red-200 dark:border-red-800 inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Batal</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <UploadCloud
+                      className="w-7 h-7 mx-auto text-teal-700 dark:text-teal-400"
+                      aria-hidden="true"
+                    />
+                    <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                      Ganti salinan dokumen: seret &amp; lepas fail di sini, atau{' '}
+                      <label
+                        htmlFor={fileInputId}
+                        className={`inline-flex min-h-[44px] items-center text-teal-700 hover:text-teal-800 dark:text-teal-300 dark:hover:text-teal-200 underline cursor-pointer transition-colors duration-150 ${
+                          isSubmitting ? 'opacity-50 pointer-events-none' : ''
+                        }`}
+                      >
+                        pilih fail daripada peranti
+                      </label>
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      Format: DOC, DOCX, PDF, JPG, PNG, WEBP • Maksimum {MAX_UPLOAD_SIZE_MB}MB
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Muat naik berlaku semasa klik Simpan &amp; Kemaskini. Fail lama di Drive dikekalkan sebagai audit trail, dan e-mel [KEMASKINI] dihantar tanpa acara kalendar baharu.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {fileError && (
+                <p
+                  id={fileErrorId}
+                  role="alert"
+                  className="text-xs font-bold text-red-600 dark:text-red-400"
+                >
+                  {fileError}
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+
         <section className="space-y-4">
           <div className="border-b border-slate-200 dark:border-slate-700 pb-2">
             <h4 className="text-sm font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
-              Bahagian B: Edaran &amp; Penerima (Ubah Hala)
+              Bahagian C: Edaran &amp; Penerima (Ubah Hala)
             </h4>
           </div>
 
@@ -578,6 +992,20 @@ export function MemoEditModal({
             idPrefix="memo-edit-recipient"
           />
         </section>
+
+        {isSubmitting && submitStage && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2.5 text-xs font-bold text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 rounded-xl px-3.5 py-2.5"
+          >
+            <Loader2
+              className="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0"
+              aria-hidden="true"
+            />
+            <span>{submitStage}</span>
+          </div>
+        )}
 
         <div className="pt-4 flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-200 dark:border-slate-700">
           <button
