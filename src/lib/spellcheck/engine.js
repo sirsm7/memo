@@ -11,7 +11,8 @@ import {
   WHITELIST_TERMS
 } from './dictionaries.js';
 
-const MAX_TITLE_CACHE_SIZE = 1500;
+const MAX_TITLE_CACHE_SIZE = 3000;
+const MAX_SELECTIVE_INVALIDATION_CHANGES = 50;
 
 const BM_SUFFIXES = Object.freeze(['NYA', 'KAH', 'LAH', 'TAH', 'KAN', 'AN', 'I']);
 
@@ -135,19 +136,226 @@ const EN_SUFFIX_RULES = Object.freeze([
   { suf: 'ISE', rep: 'Y' }
 ]);
 
+const ALL_DICT_SET = new Set(ALL_DICT_WORDS);
+
+function buildLengthBuckets(wordsIterable) {
+  const buckets = new Map();
+  const seen = new Set();
+  for (const rawWord of wordsIterable) {
+    if (!rawWord || seen.has(rawWord)) continue;
+    seen.add(rawWord);
+    const len = rawWord.length;
+    let bucket = buckets.get(len);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(len, bucket);
+    }
+    bucket.push(rawWord);
+  }
+  return buckets;
+}
+
+function buildCustomOnlyBuckets(wordsSet) {
+  const buckets = new Map();
+  wordsSet.forEach((word) => {
+    if (!word || ALL_DICT_SET.has(word)) return;
+    const len = word.length;
+    let bucket = buckets.get(len);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(len, bucket);
+    }
+    bucket.push(word);
+  });
+  return buckets;
+}
+
+const BASE_DICT_BUCKETS = buildLengthBuckets(ALL_DICT_WORDS);
+
 let activeCustomDictWords = new Set();
+let activeCustomOnlyBuckets = new Map();
 let activeCustomTypoMap = new Map();
 let cachedSortedPhraseEntries = [];
-let customDataVersion = 0;
 
 let lastOfficerListRef = null;
 let cachedOfficerNameTokens = new Set();
-let officerTokensVersion = 0;
 
 const titleAnalysisCache = new Map();
 
 function hasCommonTypo(word) {
   return Object.prototype.hasOwnProperty.call(COMMON_TYPO_MAP, word);
+}
+
+function escapeRegExp(value) {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildTermMatcher(term) {
+  const clean = normalizeSpellPhrase(term);
+  if (!clean) return null;
+  const parts = clean.split(' ').map(escapeRegExp);
+  return new RegExp(
+    `(^|[^A-ZÀ-ÖØ-Þ0-9])(${parts.join('\\s+')})(?=$|[^A-ZÀ-ÖØ-Þ0-9])`,
+    'i'
+  );
+}
+
+function isPotentialSuggestionMatch(issueWord, candidateWord) {
+  if (!issueWord || !candidateWord) return false;
+  const maxDist = issueWord.length <= 4 ? 1 : 2;
+  if (Math.abs(candidateWord.length - issueWord.length) > maxDist) return false;
+  if (
+    candidateWord[0] !== issueWord[0] &&
+    candidateWord[candidateWord.length - 1] !== issueWord[issueWord.length - 1]
+  ) {
+    return false;
+  }
+  return damerauLevenshtein(issueWord, candidateWord) <= maxDist;
+}
+
+function invalidateCacheForDiff({
+  addedWords = [],
+  removedWords = [],
+  changedTypos = [],
+  removedTypos = []
+}) {
+  if (titleAnalysisCache.size === 0) {
+    return;
+  }
+  const totalChanges =
+    addedWords.length +
+    removedWords.length +
+    changedTypos.length +
+    removedTypos.length;
+  if (totalChanges === 0) {
+    return;
+  }
+  if (totalChanges > MAX_SELECTIVE_INVALIDATION_CHANGES) {
+    titleAnalysisCache.clear();
+    return;
+  }
+
+  const alwaysInvalidateMatchers = [];
+  const removedWordSet = new Set();
+
+  for (let i = 0; i < removedWords.length; i += 1) {
+    const word = removedWords[i];
+    removedWordSet.add(word);
+    const matcher = buildTermMatcher(word);
+    if (matcher) alwaysInvalidateMatchers.push(matcher);
+  }
+
+  for (let i = 0; i < changedTypos.length; i += 1) {
+    const matcher = buildTermMatcher(changedTypos[i][0]);
+    if (matcher) alwaysInvalidateMatchers.push(matcher);
+  }
+
+  for (let i = 0; i < removedTypos.length; i += 1) {
+    const matcher = buildTermMatcher(removedTypos[i]);
+    if (matcher) alwaysInvalidateMatchers.push(matcher);
+  }
+
+  const addedWordChecks = [];
+  for (let i = 0; i < addedWords.length; i += 1) {
+    const word = addedWords[i];
+    if (!word) continue;
+    addedWordChecks.push({
+      word,
+      matcher: buildTermMatcher(word)
+    });
+  }
+
+  for (const [key, entry] of titleAnalysisCache.entries()) {
+    const normalizedText = entry.normalizedText;
+    let shouldDelete = false;
+
+    for (let i = 0; i < alwaysInvalidateMatchers.length; i += 1) {
+      if (alwaysInvalidateMatchers[i].test(normalizedText)) {
+        shouldDelete = true;
+        break;
+      }
+    }
+
+    if (!shouldDelete && entry.issues.length > 0) {
+      if (removedWordSet.size > 0) {
+        for (let i = 0; i < entry.issues.length && !shouldDelete; i += 1) {
+          const suggestions = entry.issues[i].suggestions;
+          if (!Array.isArray(suggestions)) continue;
+          for (let j = 0; j < suggestions.length; j += 1) {
+            if (removedWordSet.has(suggestions[j].word)) {
+              shouldDelete = true;
+              break;
+            }
+          }
+        }
+      }
+
+      if (!shouldDelete && addedWordChecks.length > 0) {
+        for (let i = 0; i < addedWordChecks.length && !shouldDelete; i += 1) {
+          const check = addedWordChecks[i];
+          if (check.matcher && check.matcher.test(normalizedText)) {
+            shouldDelete = true;
+            break;
+          }
+          for (let j = 0; j < entry.issues.length; j += 1) {
+            const issueWord = entry.issues[j].word;
+            if (
+              issueWord === check.word ||
+              isPotentialSuggestionMatch(issueWord, check.word)
+            ) {
+              shouldDelete = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (shouldDelete) {
+      titleAnalysisCache.delete(key);
+    }
+  }
+}
+
+function invalidateCacheForOfficerTokens(addedTokens, removedTokens) {
+  if (titleAnalysisCache.size === 0) {
+    return;
+  }
+  if (addedTokens.length + removedTokens.length > MAX_SELECTIVE_INVALIDATION_CHANGES) {
+    titleAnalysisCache.clear();
+    return;
+  }
+
+  const addedMatchers = addedTokens.map(buildTermMatcher).filter(Boolean);
+  const removedMatchers = removedTokens.map(buildTermMatcher).filter(Boolean);
+  if (addedMatchers.length === 0 && removedMatchers.length === 0) {
+    return;
+  }
+
+  for (const [key, entry] of titleAnalysisCache.entries()) {
+    const normalizedText = entry.normalizedText;
+    let shouldDelete = false;
+
+    for (let i = 0; i < removedMatchers.length; i += 1) {
+      if (removedMatchers[i].test(normalizedText)) {
+        shouldDelete = true;
+        break;
+      }
+    }
+
+    if (!shouldDelete && entry.issues.length > 0) {
+      for (let i = 0; i < addedMatchers.length; i += 1) {
+        if (addedMatchers[i].test(normalizedText)) {
+          shouldDelete = true;
+          break;
+        }
+      }
+    }
+
+    if (shouldDelete) {
+      titleAnalysisCache.delete(key);
+    }
+  }
 }
 
 function buildSortedPhraseEntries(typoMap) {
@@ -180,23 +388,11 @@ export function clearAnalysisCache() {
   titleAnalysisCache.clear();
 }
 
-function areSetsEqual(setA, setB) {
-  if (setA.size !== setB.size) return false;
-  for (const value of setA) {
-    if (!setB.has(value)) return false;
-  }
-  return true;
-}
-
-function areMapsEqual(mapA, mapB) {
-  if (mapA.size !== mapB.size) return false;
-  for (const [key, value] of mapA.entries()) {
-    if (!mapB.has(key) || mapB.get(key) !== value) return false;
-  }
-  return true;
-}
-
 export function setSpellcheckCustomData({ words, typoMap } = {}) {
+  const addedWords = [];
+  const removedWords = [];
+  const changedTypos = [];
+  const removedTypos = [];
   let hasChanged = false;
 
   if (words instanceof Set || Array.isArray(words)) {
@@ -204,14 +400,54 @@ export function setSpellcheckCustomData({ words, typoMap } = {}) {
       words instanceof Set
         ? words
         : new Set(words.map(normalizeSpellPhrase).filter(Boolean));
-    if (!areSetsEqual(activeCustomDictWords, nextWords)) {
+
+    nextWords.forEach((word) => {
+      if (!activeCustomDictWords.has(word)) {
+        addedWords.push(word);
+      }
+    });
+    activeCustomDictWords.forEach((word) => {
+      if (!nextWords.has(word)) {
+        removedWords.push(word);
+      }
+    });
+
+    if (addedWords.length > 0 || removedWords.length > 0) {
       activeCustomDictWords = new Set(nextWords);
+      if (
+        removedWords.length === 0 &&
+        addedWords.length <= MAX_SELECTIVE_INVALIDATION_CHANGES
+      ) {
+        for (let i = 0; i < addedWords.length; i += 1) {
+          const word = addedWords[i];
+          if (!word || ALL_DICT_SET.has(word)) continue;
+          let bucket = activeCustomOnlyBuckets.get(word.length);
+          if (!bucket) {
+            bucket = [];
+            activeCustomOnlyBuckets.set(word.length, bucket);
+          }
+          bucket.push(word);
+        }
+      } else {
+        activeCustomOnlyBuckets = buildCustomOnlyBuckets(activeCustomDictWords);
+      }
       hasChanged = true;
     }
   }
 
   if (typoMap instanceof Map) {
-    if (!areMapsEqual(activeCustomTypoMap, typoMap)) {
+    for (const [key, value] of typoMap.entries()) {
+      if (!activeCustomTypoMap.has(key) || activeCustomTypoMap.get(key) !== value) {
+        changedTypos.push([key, value]);
+      }
+    }
+    for (const key of activeCustomTypoMap.keys()) {
+      if (!typoMap.has(key)) {
+        removedTypos.push(key);
+      }
+    }
+
+    if (changedTypos.length > 0 || removedTypos.length > 0) {
       activeCustomTypoMap = new Map(typoMap);
       cachedSortedPhraseEntries = buildSortedPhraseEntries(activeCustomTypoMap);
       hasChanged = true;
@@ -222,8 +458,12 @@ export function setSpellcheckCustomData({ words, typoMap } = {}) {
     return false;
   }
 
-  customDataVersion += 1;
-  titleAnalysisCache.clear();
+  invalidateCacheForDiff({
+    addedWords,
+    removedWords,
+    changedTypos,
+    removedTypos
+  });
   return true;
 }
 
@@ -255,20 +495,22 @@ export function setOfficerNames(pegawaiList) {
     }
   }
 
-  let hasChanged = nextTokens.size !== cachedOfficerNameTokens.size;
-  if (!hasChanged) {
-    for (const tok of nextTokens) {
-      if (!cachedOfficerNameTokens.has(tok)) {
-        hasChanged = true;
-        break;
-      }
+  const addedTokens = [];
+  const removedTokens = [];
+  nextTokens.forEach((tok) => {
+    if (!cachedOfficerNameTokens.has(tok)) {
+      addedTokens.push(tok);
     }
-  }
+  });
+  cachedOfficerNameTokens.forEach((tok) => {
+    if (!nextTokens.has(tok)) {
+      removedTokens.push(tok);
+    }
+  });
 
-  if (hasChanged) {
+  if (addedTokens.length > 0 || removedTokens.length > 0) {
     cachedOfficerNameTokens = nextTokens;
-    officerTokensVersion += 1;
-    titleAnalysisCache.clear();
+    invalidateCacheForOfficerTokens(addedTokens, removedTokens);
   }
 
   return cachedOfficerNameTokens;
@@ -559,28 +801,52 @@ export function getSuggestionsForWord(word, customDictOverride = null, customTyp
   }
 
   const maxDist = upper.length <= 4 ? 1 : 2;
+  const minLen = Math.max(1, upper.length - maxDist);
+  const maxLen = upper.length + maxDist;
   const scored = [];
-  const candidatePool =
-    customDict && customDict.size > 0
-      ? Array.from(new Set([...ALL_DICT_WORDS, ...customDict]))
-      : ALL_DICT_WORDS;
 
-  for (let i = 0; i < candidatePool.length; i += 1) {
-    const candidate = candidatePool[i];
-    if (seen.has(candidate)) continue;
-    if (Math.abs(candidate.length - upper.length) > maxDist) continue;
+  const evaluateCandidate = (candidate) => {
+    if (seen.has(candidate)) return;
     if (
       candidate[0] !== upper[0] &&
       candidate[candidate.length - 1] !== upper[upper.length - 1]
     ) {
-      continue;
+      return;
     }
-
     const dist = damerauLevenshtein(upper, candidate);
     if (dist <= maxDist) {
       const prefixBonus = candidate[0] === upper[0] ? 0 : 0.25;
       scored.push({ word: candidate, distance: dist, score: dist + prefixBonus });
     }
+  };
+
+  for (let len = minLen; len <= maxLen; len += 1) {
+    const baseBucket = BASE_DICT_BUCKETS.get(len);
+    if (baseBucket) {
+      for (let i = 0; i < baseBucket.length; i += 1) {
+        evaluateCandidate(baseBucket[i]);
+      }
+    }
+    if (customDict === activeCustomDictWords) {
+      const customBucket = activeCustomOnlyBuckets.get(len);
+      if (customBucket) {
+        for (let i = 0; i < customBucket.length; i += 1) {
+          evaluateCandidate(customBucket[i]);
+        }
+      }
+    }
+  }
+
+  if (customDict && customDict !== activeCustomDictWords && customDict.size > 0) {
+    customDict.forEach((candidate) => {
+      if (
+        !ALL_DICT_SET.has(candidate) &&
+        candidate.length >= minLen &&
+        candidate.length <= maxLen
+      ) {
+        evaluateCandidate(candidate);
+      }
+    });
   }
 
   scored.sort((a, b) => a.score - b.score || a.word.localeCompare(b.word));
@@ -642,11 +908,11 @@ export function analyzeTitleSpelling(titleText, customDictOverride = null, optio
     activeTypoMap === activeCustomTypoMap;
 
   const cacheKey = useMemoCache
-    ? `${customDataVersion}|${officerTokensVersion}|${preserveOriginalCase ? 1 : 0}|${raw}`
+    ? `${preserveOriginalCase ? 1 : 0}|${raw}`
     : '';
 
   if (useMemoCache && titleAnalysisCache.has(cacheKey)) {
-    return cloneIssues(titleAnalysisCache.get(cacheKey));
+    return cloneIssues(titleAnalysisCache.get(cacheKey).issues);
   }
 
   const rawWords = raw.match(/[A-Za-zÀ-ÖØ-öø-ÿ]{4,}/g) || [];
@@ -862,7 +1128,10 @@ export function analyzeTitleSpelling(titleText, customDictOverride = null, optio
         titleAnalysisCache.delete(oldestKey);
       }
     }
-    titleAnalysisCache.set(cacheKey, cloneIssues(issues));
+    titleAnalysisCache.set(cacheKey, {
+      normalizedText: normalizeSpellPhrase(raw),
+      issues: cloneIssues(issues)
+    });
   }
 
   return issues;
@@ -1001,4 +1270,268 @@ export function splitTextByIssues(text, issues) {
   }
 
   return segments;
+}
+
+function toNormalizedWordSet(input) {
+  const out = new Set();
+  if (!input) return out;
+  if (typeof input === 'string') {
+    const clean = normalizeSpellPhrase(input);
+    if (clean) out.add(clean);
+    return out;
+  }
+  if (input instanceof Set || Array.isArray(input)) {
+    input.forEach((item) => {
+      const clean = normalizeSpellPhrase(item);
+      if (clean) out.add(clean);
+    });
+  }
+  return out;
+}
+
+function isKnownCompoundToken(token, dictSet) {
+  if (token.includes('/')) {
+    const parts = token.split('/').filter(Boolean);
+    return parts.length > 1 && parts.every((part) => isKnownWord(part, dictSet));
+  }
+  if (token.includes('&')) {
+    const parts = token.split('&').filter(Boolean);
+    return parts.length > 1 && parts.every((part) => isKnownWord(part, dictSet));
+  }
+  if (token.includes('-')) {
+    return isKnownWord(token, dictSet);
+  }
+  return false;
+}
+
+export function doesTextMatchAnyTerm(rawText, terms) {
+  const normalizedText = normalizeSpellPhrase(rawText);
+  if (!normalizedText) return false;
+  const termSet = toNormalizedWordSet(terms);
+  for (const term of termSet) {
+    const matcher = buildTermMatcher(term);
+    if (matcher && matcher.test(normalizedText)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function applyValidWordsToScanResults(results, validWords) {
+  if (!Array.isArray(results) || results.length === 0) {
+    return results;
+  }
+  const validSet = toNormalizedWordSet(validWords);
+  if (validSet.size === 0) {
+    return results;
+  }
+
+  const previewDict = new Set(activeCustomDictWords);
+  validSet.forEach((word) => previewDict.add(word));
+  const wordMatchers = [];
+  validSet.forEach((word) => {
+    const matcher = buildTermMatcher(word);
+    if (matcher) wordMatchers.push(matcher);
+  });
+
+  let anyChanged = false;
+  const nextResults = [];
+
+  for (let i = 0; i < results.length; i += 1) {
+    const item = results[i];
+    if (!item || !Array.isArray(item.issues) || item.issues.length === 0) {
+      nextResults.push(item);
+      continue;
+    }
+
+    let itemChanged = false;
+    const nextIssues = [];
+
+    for (let j = 0; j < item.issues.length; j += 1) {
+      const iss = item.issues[j];
+      const cleanIssueWord = normalizeSpellPhrase(iss?.word);
+      if (!cleanIssueWord) {
+        nextIssues.push(iss);
+        continue;
+      }
+
+      const isDirectValid = validSet.has(cleanIssueWord);
+      let isCompoundValid = false;
+      if (
+        !isDirectValid &&
+        (cleanIssueWord.includes('-') ||
+          cleanIssueWord.includes('/') ||
+          cleanIssueWord.includes('&'))
+      ) {
+        const mayMatch = wordMatchers.some((matcher) => matcher.test(cleanIssueWord));
+        if (mayMatch) {
+          isCompoundValid = isKnownCompoundToken(cleanIssueWord, previewDict);
+        }
+      }
+
+      if (isDirectValid || isCompoundValid) {
+        itemChanged = true;
+      } else {
+        nextIssues.push(iss);
+      }
+    }
+
+    if (!itemChanged) {
+      nextResults.push(item);
+      continue;
+    }
+
+    anyChanged = true;
+    if (nextIssues.length === 0) {
+      continue;
+    }
+
+    const hasHighConfidence = nextIssues.some(
+      (iss) =>
+        Array.isArray(iss.suggestions) &&
+        iss.suggestions.length > 0 &&
+        iss.suggestions[0].confidence === 'HIGH'
+    );
+    nextResults.push({
+      ...item,
+      issues: nextIssues,
+      hasHighConfidence
+    });
+  }
+
+  return anyChanged ? nextResults : results;
+}
+
+export function applyCorrectionToScanResults(
+  results,
+  rawWrong,
+  rawRight,
+  options = {}
+) {
+  if (!Array.isArray(results) || results.length === 0) {
+    return results;
+  }
+  const cleanWrong = normalizeSpellPhrase(rawWrong);
+  const cleanRight = normalizeSpellPhrase(rawRight);
+  const excludeMemoId =
+    options && options.excludeMemoId !== undefined && options.excludeMemoId !== null
+      ? String(options.excludeMemoId)
+      : null;
+  const validSet = toNormalizedWordSet(options?.extraValidWords);
+  if (cleanWrong) {
+    validSet.delete(cleanWrong);
+  }
+
+  const previewDict =
+    validSet.size > 0
+      ? new Set([...activeCustomDictWords, ...validSet])
+      : activeCustomDictWords;
+  const validMatchers = [];
+  validSet.forEach((word) => {
+    const matcher = buildTermMatcher(word);
+    if (matcher) validMatchers.push(matcher);
+  });
+
+  const targetLang =
+    cleanWrong && cleanRight
+      ? detectProbableLanguage(cleanWrong, new Map([[cleanWrong, cleanRight]]))
+      : null;
+  let anyChanged = false;
+  const nextResults = [];
+
+  for (let i = 0; i < results.length; i += 1) {
+    const item = results[i];
+    if (!item || !Array.isArray(item.issues) || item.issues.length === 0) {
+      nextResults.push(item);
+      continue;
+    }
+    if (excludeMemoId !== null && String(item.memo?.id) === excludeMemoId) {
+      nextResults.push(item);
+      continue;
+    }
+
+    let itemChanged = false;
+    const nextIssues = [];
+
+    for (let j = 0; j < item.issues.length; j += 1) {
+      const iss = item.issues[j];
+      const cleanIssueWord = normalizeSpellPhrase(iss?.word);
+      if (!cleanIssueWord) {
+        nextIssues.push(iss);
+        continue;
+      }
+
+      if (cleanWrong && cleanRight && cleanWrong !== cleanRight && cleanIssueWord === cleanWrong) {
+        const existingSug = Array.isArray(iss.suggestions) ? iss.suggestions : [];
+        const alreadyTopHigh =
+          existingSug.length > 0 &&
+          normalizeSpellPhrase(existingSug[0]?.word) === cleanRight &&
+          existingSug[0]?.confidence === 'HIGH' &&
+          iss.lang === targetLang;
+        if (alreadyTopHigh) {
+          nextIssues.push(iss);
+        } else {
+          const others = existingSug.filter(
+            (sug) => normalizeSpellPhrase(sug?.word) !== cleanRight
+          );
+          nextIssues.push({
+            ...iss,
+            lang: targetLang || iss.lang,
+            suggestions: [
+              { word: cleanRight, distance: 1, confidence: 'HIGH' },
+              ...others
+            ].slice(0, 3)
+          });
+          itemChanged = true;
+        }
+        continue;
+      }
+
+      if (validSet.size > 0) {
+        const isDirectValid = validSet.has(cleanIssueWord);
+        let isCompoundValid = false;
+        if (
+          !isDirectValid &&
+          (cleanIssueWord.includes('-') ||
+            cleanIssueWord.includes('/') ||
+            cleanIssueWord.includes('&'))
+        ) {
+          const mayMatch = validMatchers.some((matcher) => matcher.test(cleanIssueWord));
+          if (mayMatch) {
+            isCompoundValid = isKnownCompoundToken(cleanIssueWord, previewDict);
+          }
+        }
+        if (isDirectValid || isCompoundValid) {
+          itemChanged = true;
+          continue;
+        }
+      }
+
+      nextIssues.push(iss);
+    }
+
+    if (!itemChanged) {
+      nextResults.push(item);
+      continue;
+    }
+
+    anyChanged = true;
+    if (nextIssues.length === 0) {
+      continue;
+    }
+
+    const hasHighConfidence = nextIssues.some(
+      (iss) =>
+        Array.isArray(iss.suggestions) &&
+        iss.suggestions.length > 0 &&
+        iss.suggestions[0].confidence === 'HIGH'
+    );
+    nextResults.push({
+      ...item,
+      issues: nextIssues,
+      hasHighConfidence
+    });
+  }
+
+  return anyChanged ? nextResults : results;
 }

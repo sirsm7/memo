@@ -26,18 +26,20 @@ const DICT_PAGE_SIZE = 500;
 const MAX_DICT_RECONNECT_ATTEMPTS = 2;
 const DICT_RECONNECT_BASE_MS = 4000;
 const DICT_REALTIME_DEBOUNCE_MS = 500;
-const DEFAULT_SCAN_CHUNK_SIZE = 40;
+const DEFAULT_SCAN_CHUNK_SIZE = 150;
 
 let customDictReloadTimer = null;
 let customTypoReloadTimer = null;
 
 const customDictWords = new Set();
+const pendingCustomWords = new Set();
 let customDictRows = [];
 let customDictLoaded = false;
 let customDictLoadPromise = null;
 let customDictFetchSeq = 0;
 
 const customTypoMap = new Map();
+const pendingCustomTypos = new Map();
 let customTypoRows = [];
 let customTypoLoaded = false;
 let customTypoLoadPromise = null;
@@ -205,6 +207,11 @@ function rebuildCustomDictWordsFromRows() {
       customDictWords.add(row.perkataan);
     }
   }
+  pendingCustomWords.forEach((word) => {
+    if (word) {
+      customDictWords.add(word);
+    }
+  });
 }
 
 function rebuildCustomTypoMapFromRows() {
@@ -215,6 +222,11 @@ function rebuildCustomTypoMapFromRows() {
       customTypoMap.set(row.kata_salah, row.kata_betul);
     }
   }
+  pendingCustomTypos.forEach((kataBetul, kataSalah) => {
+    if (kataSalah && kataBetul && !customTypoMap.has(kataSalah)) {
+      customTypoMap.set(kataSalah, kataBetul);
+    }
+  });
 }
 
 function removeLocalWordById(rowId) {
@@ -345,11 +357,7 @@ function isDuplicateKeyError(error) {
 
 function yieldMainThread() {
   return new Promise((resolve) => {
-    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-      window.requestIdleCallback(() => resolve(), { timeout: 250 });
-    } else {
-      globalThis.setTimeout(resolve, 0);
-    }
+    globalThis.setTimeout(resolve, 0);
   });
 }
 
@@ -517,6 +525,8 @@ export function loadCustomDictionary(forceReload = false) {
   customDictFetchSeq += 1;
   const seq = customDictFetchSeq;
 
+  const pendingSnapshot = new Set(pendingCustomWords);
+
   const task = (async () => {
     try {
       await getEnvReady();
@@ -536,13 +546,22 @@ export function loadCustomDictionary(forceReload = false) {
       }
 
       const nextRows = [];
+      const fetchedWords = new Set();
       data.forEach((row) => {
         const normalized = normalizeWordRow(row);
         if (normalized) {
           nextRows.push(normalized);
+          fetchedWords.add(normalized.perkataan);
         }
       });
       sortRowsByIdAsc(nextRows);
+
+      pendingSnapshot.forEach((word) => {
+        pendingCustomWords.delete(word);
+      });
+      fetchedWords.forEach((word) => {
+        pendingCustomWords.delete(word);
+      });
 
       const rowsChanged = !areWordRowsEqual(customDictRows, nextRows);
       const prevWords = new Set(customDictWords);
@@ -584,6 +603,8 @@ export function loadCustomCorrections(forceReload = false) {
   customTypoFetchSeq += 1;
   const seq = customTypoFetchSeq;
 
+  const pendingSnapshot = new Map(pendingCustomTypos);
+
   const task = (async () => {
     try {
       await getEnvReady();
@@ -603,13 +624,24 @@ export function loadCustomCorrections(forceReload = false) {
       }
 
       const nextRows = [];
+      const fetchedKeys = new Set();
       data.forEach((row) => {
         const normalized = normalizeCorrectionRow(row);
         if (normalized) {
           nextRows.push(normalized);
+          fetchedKeys.add(normalized.kata_salah);
         }
       });
       sortRowsByIdAsc(nextRows);
+
+      pendingSnapshot.forEach((betul, salah) => {
+        if (pendingCustomTypos.get(salah) === betul) {
+          pendingCustomTypos.delete(salah);
+        }
+      });
+      fetchedKeys.forEach((salah) => {
+        pendingCustomTypos.delete(salah);
+      });
 
       const rowsChanged = !areCorrectionRowsEqual(customTypoRows, nextRows);
       const prevMap = new Map(customTypoMap);
@@ -729,9 +761,12 @@ export async function addCustomWord(word, session = null) {
   if (error) {
     if (isDuplicateKeyError(error)) {
       customDictWords.add(normalized);
-      emitDictionaryUpdate('word-exists', { word: normalized });
+      pendingCustomWords.add(normalized);
+      emitDictionaryUpdate('word-exists', { word: normalized, words: [normalized] });
       if (!customDictRows.some((row) => row.perkataan === normalized)) {
         scheduleCustomDictReload();
+      } else {
+        pendingCustomWords.delete(normalized);
       }
       return { inserted: false, alreadyExisted: true, word: normalized };
     }
@@ -739,9 +774,122 @@ export async function addCustomWord(word, session = null) {
   }
 
   customDictWords.add(normalized);
-  emitDictionaryUpdate('word-added', { word: normalized });
+  pendingCustomWords.add(normalized);
+  emitDictionaryUpdate('word-added', { word: normalized, words: [normalized] });
   scheduleCustomDictReload();
   return { inserted: true, alreadyExisted: false, word: normalized };
+}
+
+export async function addCustomWordsBatch(rawWords, session = null, options = {}) {
+  const skipExistingInAnyDict = options?.skipExistingInAnyDict !== false;
+  const uniqueTokens = [];
+  const seen = new Set();
+
+  (Array.isArray(rawWords) ? rawWords : []).forEach((item) => {
+    const clean = normalizeSpellPhrase(item);
+    if (!clean || clean.length < 2 || seen.has(clean)) {
+      return;
+    }
+    seen.add(clean);
+    uniqueTokens.push(clean);
+  });
+
+  const existedWords = [];
+  const toInsert = [];
+
+  for (let i = 0; i < uniqueTokens.length; i += 1) {
+    const tok = uniqueTokens[i];
+    const alreadyExists = skipExistingInAnyDict
+      ? isWordAlreadyInAnyDictionary(tok)
+      : customDictWords.has(tok);
+    if (alreadyExists) {
+      existedWords.push(tok);
+    } else {
+      toInsert.push(tok);
+    }
+  }
+
+  if (toInsert.length === 0) {
+    return {
+      addedWords: [],
+      existedWords,
+      failedWords: [],
+      firstError: null
+    };
+  }
+
+  const client = await getReadyRpcClient();
+  const creds = getStaffCredentials(session);
+  const results = await Promise.all(
+    toInsert.map(async (tok) => {
+      try {
+        const { error } = await client.rpc('add_kamus_ejaan', {
+          p_perkataan: tok,
+          p_email: creds.email,
+          p_role: creds.role
+        });
+        if (!error) {
+          return { word: tok, status: 'inserted' };
+        }
+        if (isDuplicateKeyError(error)) {
+          return { word: tok, status: 'exists' };
+        }
+        return { word: tok, status: 'failed', error };
+      } catch (err) {
+        return { word: tok, status: 'failed', error: err };
+      }
+    })
+  );
+
+  const addedWords = [];
+  const newlyConfirmedWords = [];
+  const failedWords = [];
+  let firstError = null;
+  let needsReload = false;
+
+  for (let i = 0; i < results.length; i += 1) {
+    const item = results[i];
+    if (item.status === 'inserted') {
+      addedWords.push(item.word);
+      newlyConfirmedWords.push(item.word);
+      customDictWords.add(item.word);
+      pendingCustomWords.add(item.word);
+      needsReload = true;
+    } else if (item.status === 'exists') {
+      existedWords.push(item.word);
+      if (!customDictWords.has(item.word)) {
+        newlyConfirmedWords.push(item.word);
+        customDictWords.add(item.word);
+      }
+      if (!customDictRows.some((row) => row.perkataan === item.word)) {
+        pendingCustomWords.add(item.word);
+        needsReload = true;
+      }
+    } else {
+      failedWords.push(item.word);
+      if (!firstError && item.error) {
+        firstError = item.error;
+      }
+    }
+  }
+
+  if (newlyConfirmedWords.length > 0) {
+    const payloadMeta = { words: newlyConfirmedWords };
+    if (newlyConfirmedWords.length === 1) {
+      payloadMeta.word = newlyConfirmedWords[0];
+    }
+    emitDictionaryUpdate('words-added', payloadMeta);
+  }
+  if (needsReload) {
+    scheduleCustomDictReload();
+  }
+
+  return {
+    addedWords,
+    existedWords,
+    failedWords,
+    firstError
+  };
 }
 
 export async function deleteCustomWord(rawWord, session = null) {
@@ -759,10 +907,11 @@ export async function deleteCustomWord(rawWord, session = null) {
   if (error) throw error;
 
   const cleanNormalized = normalizeSpellPhrase(cleanWord);
+  const hadPending = pendingCustomWords.delete(cleanNormalized);
   const nextRows = customDictRows.filter(
     (row) => row.rawPerkataan !== cleanWord && row.perkataan !== cleanNormalized
   );
-  if (nextRows.length !== customDictRows.length) {
+  if (nextRows.length !== customDictRows.length || hadPending) {
     customDictRows = nextRows;
     rebuildCustomDictWordsFromRows();
     emitDictionaryUpdate('word-deleted', { word: cleanNormalized });
@@ -896,10 +1045,16 @@ export async function addCustomCorrection(rawWrong, rawRight, session = null) {
       const existingBetul = hasExisting ? customTypoMap.get(cleanSalah) : cleanBetul;
       if (!hasExisting) {
         customTypoMap.set(cleanSalah, cleanBetul);
+        pendingCustomTypos.set(cleanSalah, cleanBetul);
       }
-      emitDictionaryUpdate('correction-exists', { kata_salah: cleanSalah });
+      emitDictionaryUpdate('correction-exists', {
+        kata_salah: cleanSalah,
+        kata_betul: existingBetul
+      });
       if (!customTypoRows.some((row) => row.kata_salah === cleanSalah)) {
         scheduleCustomTypoReload();
+      } else {
+        pendingCustomTypos.delete(cleanSalah);
       }
       const isExactPair = existingBetul === cleanBetul;
       return {
@@ -915,6 +1070,7 @@ export async function addCustomCorrection(rawWrong, rawRight, session = null) {
   }
 
   customTypoMap.set(cleanSalah, cleanBetul);
+  pendingCustomTypos.set(cleanSalah, cleanBetul);
   emitDictionaryUpdate('correction-added', {
     kata_salah: cleanSalah,
     kata_betul: cleanBetul
@@ -1230,7 +1386,14 @@ export async function updateMemoSpellField(memoId, scope, newValue, session = nu
     await CacheService.clearStore('memo_rekod').catch(() => {});
   }
 
-  const remainingIssues = analyzeTitleSpelling(cleanValue, customDictWords);
+  const extraValidWords = Array.isArray(options?.extraValidWords)
+    ? options.extraValidWords.map(normalizeSpellPhrase).filter(Boolean)
+    : [];
+  const evalDict =
+    extraValidWords.length > 0
+      ? new Set([...customDictWords, ...extraValidWords])
+      : customDictWords;
+  const remainingIssues = analyzeTitleSpelling(cleanValue, evalDict);
 
   return {
     id: memoId,
@@ -1479,7 +1642,13 @@ async function subscribeCustomDictionaryRealtime(forceResubscribe = false) {
             payload.new?.perkataan
           ) {
             if (customDictLoaded && payload.new.id !== undefined && payload.new.id !== null) {
-              clearCustomDictReloadTimer();
+              const normalizedWord = normalizeSpellPhrase(payload.new.perkataan);
+              if (normalizedWord) {
+                pendingCustomWords.delete(normalizedWord);
+              }
+              if (pendingCustomWords.size === 0) {
+                clearCustomDictReloadTimer();
+              }
               const rowsChanged = upsertLocalWordRow(payload.new);
               if (rowsChanged) {
                 rebuildCustomDictWordsFromRows();
@@ -1487,7 +1656,11 @@ async function subscribeCustomDictionaryRealtime(forceResubscribe = false) {
                   payload.eventType === 'INSERT'
                     ? 'realtime-word-added'
                     : 'realtime-word-updated',
-                  { id: payload.new.id, word: normalizeSpellPhrase(payload.new.perkataan) }
+                  {
+                    id: payload.new.id,
+                    word: normalizedWord,
+                    words: normalizedWord ? [normalizedWord] : []
+                  }
                 );
               }
               return;
@@ -1495,7 +1668,11 @@ async function subscribeCustomDictionaryRealtime(forceResubscribe = false) {
             const addedWord = normalizeSpellPhrase(payload.new.perkataan);
             if (addedWord && !customDictWords.has(addedWord)) {
               customDictWords.add(addedWord);
-              emitDictionaryUpdate('realtime-word-added', { word: addedWord });
+              pendingCustomWords.add(addedWord);
+              emitDictionaryUpdate('realtime-word-added', {
+                word: addedWord,
+                words: [addedWord]
+              });
             }
             scheduleCustomDictReload();
           } else if (payload.eventType === 'DELETE') {
@@ -1600,7 +1777,14 @@ async function subscribeCustomCorrectionsRealtime(forceResubscribe = false) {
               payload.new.id !== undefined &&
               payload.new.id !== null
             ) {
-              clearCustomTypoReloadTimer();
+              const normalizedSalah = normalizeSpellPhrase(payload.new.kata_salah);
+              const normalizedBetul = normalizeSpellPhrase(payload.new.kata_betul);
+              if (normalizedSalah) {
+                pendingCustomTypos.delete(normalizedSalah);
+              }
+              if (pendingCustomTypos.size === 0) {
+                clearCustomTypoReloadTimer();
+              }
               const rowsChanged = upsertLocalCorrectionRow(payload.new);
               if (rowsChanged) {
                 rebuildCustomTypoMapFromRows();
@@ -1610,7 +1794,8 @@ async function subscribeCustomCorrectionsRealtime(forceResubscribe = false) {
                     : 'realtime-correction-updated',
                   {
                     id: payload.new.id,
-                    kata_salah: normalizeSpellPhrase(payload.new.kata_salah)
+                    kata_salah: normalizedSalah,
+                    kata_betul: normalizedBetul
                   }
                 );
               }
