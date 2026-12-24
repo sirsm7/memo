@@ -159,6 +159,7 @@ export function AdminPage({
   onSectionChange = null,
   onBack = null,
   onRefresh = null,
+  onPatchMemos = null,
   onCalendarChanged = null,
   onSpellcheckCountChange = null
 }) {
@@ -182,6 +183,7 @@ export function AdminPage({
     activeSection !== null && activeSection !== undefined
       ? normalizeSectionKey(activeSection)
       : internalTab;
+  const [hasVisitedEjaan, setHasVisitedEjaan] = useState(() => activeTab === 'EJAAN');
 
   const [memoSearch, setMemoSearch] = useState('');
   const [memoPage, setMemoPage] = useState(1);
@@ -233,13 +235,24 @@ export function AdminPage({
   }, [initialSection, activeSection]);
 
   useEffect(() => {
-    const syncCounts = () => {
+    if (activeTab === 'EJAAN') {
+      setHasVisitedEjaan(true);
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    const syncCounts = (detail) => {
       if (!mountedRef.current) return;
-      setDictCounts({
-        words: getCustomWordRows().length,
-        typos: getCustomCorrectionRows().length
-      });
-      setDictVersion((prev) => prev + 1);
+      const nextWords = getCustomWordRows().length;
+      const nextTypos = getCustomCorrectionRows().length;
+      setDictCounts((prev) =>
+        prev.words === nextWords && prev.typos === nextTypos
+          ? prev
+          : { words: nextWords, typos: nextTypos }
+      );
+      if (detail?.engineChanged !== false) {
+        setDictVersion((prev) => prev + 1);
+      }
     };
 
     const unsubscribe = subscribeSpellcheckUpdates(syncCounts);
@@ -256,6 +269,9 @@ export function AdminPage({
     if (isProcessingBatch) return;
     const normalized = normalizeSectionKey(nextSection);
     setInternalTab(normalized);
+    if (normalized === 'EJAAN') {
+      setHasVisitedEjaan(true);
+    }
     if (typeof onSectionChange === 'function') {
       onSectionChange(normalized);
     }
@@ -275,8 +291,12 @@ export function AdminPage({
     }
   }, []);
 
+  const shouldRunBackgroundScan =
+    isAdmin && dbConnected && activeTab !== 'EJAAN' && !hasVisitedEjaan;
+
   useEffect(() => {
-    if (!isAdmin || !dbConnected || !isDbConnected() || activeTab === 'EJAAN') {
+    if (!shouldRunBackgroundScan || !isDbConnected()) {
+      spellScanSeqRef.current += 1;
       return undefined;
     }
 
@@ -317,11 +337,9 @@ export function AdminPage({
       window.clearTimeout(timerId);
     };
   }, [
-    isAdmin,
+    shouldRunBackgroundScan,
     isSuperAdmin,
-    dbConnected,
     memos,
-    activeTab,
     dictVersion,
     session,
     handleSpellcheckCounts
@@ -1830,18 +1848,21 @@ export function AdminPage({
         </div>
       )}
 
-      {activeTab === 'EJAAN' && (
+      {hasVisitedEjaan && (
         <div
           id={`${baseId}-panel-EJAAN`}
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-EJAAN`}
+          hidden={activeTab !== 'EJAAN'}
         >
           <AdminSpellcheckTab
             session={session}
             memos={safeMemos}
             dbConnected={dbConnected}
             embedded={true}
+            isActive={activeTab === 'EJAAN'}
             onRefresh={triggerRefresh}
+            onPatchMemos={onPatchMemos}
             onIssueCountChange={handleSpellcheckCounts}
           />
         </div>
@@ -1886,11 +1907,13 @@ export function AdminPage({
         session={session}
         onDictionaryChanged={() => {
           if (mountedRef.current) {
-            setDictCounts({
-              words: getCustomWordRows().length,
-              typos: getCustomCorrectionRows().length
-            });
-            setDictVersion((prev) => prev + 1);
+            const nextWords = getCustomWordRows().length;
+            const nextTypos = getCustomCorrectionRows().length;
+            setDictCounts((prev) =>
+              prev.words === nextWords && prev.typos === nextTypos
+                ? prev
+                : { words: nextWords, typos: nextTypos }
+            );
           }
         }}
       />

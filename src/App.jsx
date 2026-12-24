@@ -56,6 +56,7 @@ import {
   isPendingManagerMemo,
   normalizeEmail,
   normalizeRole,
+  sortRecords,
   stripSektorCode
 } from './lib/formatters.js';
 import { CacheService } from './lib/idb-cache.js';
@@ -105,6 +106,101 @@ function sanitizeAdminRow(item) {
     role: item?.role || '',
     created_at: item?.created_at ?? null
   };
+}
+
+function areRowsShallowEqual(rowA, rowB) {
+  if (rowA === rowB) return true;
+  if (!rowA || !rowB || typeof rowA !== 'object' || typeof rowB !== 'object') {
+    return false;
+  }
+  const keysA = Object.keys(rowA);
+  const keysB = Object.keys(rowB);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i += 1) {
+    const key = keysA[i];
+    if (!Object.prototype.hasOwnProperty.call(rowB, key) || rowA[key] !== rowB[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function areRowListsEqual(prevRows, nextRows) {
+  if (prevRows === nextRows) return true;
+  if (!Array.isArray(prevRows) || !Array.isArray(nextRows)) return false;
+  if (prevRows.length !== nextRows.length) return false;
+  for (let i = 0; i < prevRows.length; i += 1) {
+    if (!areRowsShallowEqual(prevRows[i], nextRows[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function applyLocalRowPatch(prevRows, incomingRows, orderCol, ascending, sanitizeFn = null) {
+  const incomingList = (Array.isArray(incomingRows) ? incomingRows : [incomingRows]).filter(
+    (item) => item && item.id !== undefined && item.id !== null
+  );
+  if (incomingList.length === 0) {
+    return prevRows;
+  }
+
+  const nextRows = Array.isArray(prevRows) ? [...prevRows] : [];
+  const indexById = new Map();
+  for (let i = 0; i < nextRows.length; i += 1) {
+    const existing = nextRows[i];
+    if (existing && existing.id !== undefined && existing.id !== null) {
+      indexById.set(String(existing.id), i);
+    }
+  }
+
+  let needsSort = false;
+  let changed = false;
+
+  for (let i = 0; i < incomingList.length; i += 1) {
+    const rawItem = incomingList[i];
+    const cleanItem = typeof sanitizeFn === 'function' ? sanitizeFn(rawItem) : rawItem;
+    const key = String(cleanItem.id);
+    if (indexById.has(key)) {
+      const idx = indexById.get(key);
+      const existing = nextRows[idx];
+      const merged =
+        existing && typeof existing === 'object' ? { ...existing, ...cleanItem } : cleanItem;
+      if (areRowsShallowEqual(existing, merged)) {
+        continue;
+      }
+      if (orderCol && existing && existing[orderCol] !== merged[orderCol]) {
+        needsSort = true;
+      }
+      nextRows[idx] = merged;
+      changed = true;
+    } else {
+      indexById.set(key, nextRows.length);
+      nextRows.push(cleanItem);
+      needsSort = true;
+      changed = true;
+    }
+  }
+
+  if (!changed) {
+    return prevRows;
+  }
+
+  return needsSort ? sortRecords(nextRows, orderCol, ascending) : nextRows;
+}
+
+function removeLocalRowById(prevRows, targetId) {
+  if (targetId === undefined || targetId === null) {
+    return prevRows;
+  }
+  if (!Array.isArray(prevRows) || prevRows.length === 0) {
+    return prevRows;
+  }
+  const key = String(targetId);
+  const nextRows = prevRows.filter(
+    (item) => !(item && item.id !== undefined && item.id !== null && String(item.id) === key)
+  );
+  return nextRows.length === prevRows.length ? prevRows : nextRows;
 }
 
 function AboutView({ onBack }) {
@@ -300,6 +396,16 @@ function MemoAppShell() {
     setSpellcheckIssueCount(Number(counts?.total) || 0);
   }, []);
 
+  const handlePatchMemos = useCallback((rows) => {
+    const incomingList = (Array.isArray(rows) ? rows : [rows]).filter(
+      (item) => item && item.id !== undefined && item.id !== null
+    );
+    if (incomingList.length === 0 || !mountedRef.current) {
+      return;
+    }
+    setMemos((prev) => applyLocalRowPatch(prev, incomingList, 'created_at', false));
+  }, []);
+
   const loadAllDatasets = useCallback(async (currentSession) => {
     fetchSeqRef.current += 1;
     const seq = fetchSeqRef.current;
@@ -327,7 +433,7 @@ function MemoAppShell() {
             return;
           }
           if (Array.isArray(data)) {
-            setMemos(data);
+            setMemos((prev) => (areRowListsEqual(prev, data) ? prev : data));
           }
         }
       );
@@ -341,8 +447,7 @@ function MemoAppShell() {
             return;
           }
           if (Array.isArray(data)) {
-            setPegawaiList(data);
-            syncSpellcheckOfficerNames(data);
+            setPegawaiList((prev) => (areRowListsEqual(prev, data) ? prev : data));
           }
         }
       );
@@ -353,7 +458,7 @@ function MemoAppShell() {
           typeof client.rpc !== 'function'
         ) {
           if (mountedRef.current && seq === fetchSeqRef.current) {
-            setAdmins([]);
+            setAdmins((prev) => (prev.length === 0 ? prev : []));
           }
           return;
         }
@@ -367,7 +472,10 @@ function MemoAppShell() {
           Array.isArray(cachedAdmins) &&
           cachedAdmins.length > 0
         ) {
-          setAdmins(cachedAdmins.map(sanitizeAdminRow));
+          const cleanCachedAdmins = cachedAdmins.map(sanitizeAdminRow);
+          setAdmins((prev) =>
+            areRowListsEqual(prev, cleanCachedAdmins) ? prev : cleanCachedAdmins
+          );
         }
 
         const adminRes = await client.rpc('get_admin_list');
@@ -377,10 +485,10 @@ function MemoAppShell() {
 
         if (!adminRes.error && Array.isArray(adminRes.data)) {
           const cleanAdmins = adminRes.data.map(sanitizeAdminRow);
-          setAdmins(cleanAdmins);
+          setAdmins((prev) => (areRowListsEqual(prev, cleanAdmins) ? prev : cleanAdmins));
           CacheService.setAll('memo_admin', cleanAdmins).catch(() => {});
         } else if (String(adminRes.error?.code || '') === '42501') {
-          setAdmins([]);
+          setAdmins((prev) => (prev.length === 0 ? prev : []));
           CacheService.clearStore('memo_admin').catch(() => {});
         }
       })();
@@ -509,13 +617,64 @@ function MemoAppShell() {
     });
 
     const unsubRealtime = RealtimeService.subscribe((eventDetail) => {
-      if (!mountedRef.current) return;
-      if (
-        eventDetail?.table === 'memo_admin' &&
-        !isSystemAdminUser(sessionRef.current)
-      ) {
+      if (!mountedRef.current || !eventDetail) return;
+      const { table, eventType, payload } = eventDetail;
+      if (!table || !eventType || !payload) {
+        scheduleDatasetsRefresh(450);
         return;
       }
+
+      if (table === 'memo_admin' && !isSystemAdminUser(sessionRef.current)) {
+        return;
+      }
+
+      if (eventType === 'INSERT' || eventType === 'UPDATE') {
+        const newRecord = payload.new;
+        if (!newRecord || newRecord.id === undefined || newRecord.id === null) {
+          scheduleDatasetsRefresh(450);
+          return;
+        }
+        if (table === 'memo_rekod') {
+          setMemos((prev) =>
+            applyLocalRowPatch(prev, newRecord, 'created_at', false)
+          );
+          return;
+        }
+        if (table === 'memo_pegawai') {
+          setPegawaiList((prev) =>
+            applyLocalRowPatch(prev, newRecord, 'nama', true)
+          );
+          return;
+        }
+        if (table === 'memo_admin') {
+          setAdmins((prev) =>
+            applyLocalRowPatch(prev, newRecord, 'id', true, sanitizeAdminRow)
+          );
+          return;
+        }
+      } else if (eventType === 'DELETE') {
+        const targetId =
+          payload.old && payload.old.id !== undefined
+            ? payload.old.id
+            : payload.id ?? null;
+        if (targetId === null || targetId === undefined) {
+          scheduleDatasetsRefresh(450);
+          return;
+        }
+        if (table === 'memo_rekod') {
+          setMemos((prev) => removeLocalRowById(prev, targetId));
+          return;
+        }
+        if (table === 'memo_pegawai') {
+          setPegawaiList((prev) => removeLocalRowById(prev, targetId));
+          return;
+        }
+        if (table === 'memo_admin') {
+          setAdmins((prev) => removeLocalRowById(prev, targetId));
+          return;
+        }
+      }
+
       scheduleDatasetsRefresh(450);
     });
 
@@ -538,11 +697,15 @@ function MemoAppShell() {
   }, [clearPendingRealtimeRefresh, loadAllDatasets, scheduleDatasetsRefresh, showInfo]);
 
   useEffect(() => {
+    syncSpellcheckOfficerNames(pegawaiList);
+  }, [pegawaiList]);
+
+  useEffect(() => {
     if (!isSystemAdminUser(session)) {
       return undefined;
     }
-    const unsubscribe = subscribeSpellcheckUpdates(() => {
-      if (mountedRef.current) {
+    const unsubscribe = subscribeSpellcheckUpdates((detail) => {
+      if (mountedRef.current && detail?.engineChanged !== false) {
         setSpellDictVersion((prev) => prev + 1);
       }
     });
@@ -1038,6 +1201,7 @@ function MemoAppShell() {
             }}
             onBack={() => setActiveTab('utama')}
             onRefresh={() => loadAllDatasets(sessionRef.current)}
+            onPatchMemos={handlePatchMemos}
             onCalendarChanged={handleCalendarChanged}
             onSpellcheckCountChange={handleSpellcheckCountChange}
           />

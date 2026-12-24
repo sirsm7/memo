@@ -21,7 +21,12 @@ import { useToast } from '../components/ToastProvider.jsx';
 import { EmptyState, PaginationBar } from '../components/UiPrimitives.jsx';
 import { isSuperAdminUser, isSystemAdminUser } from '../lib/auth.js';
 import { isDbConnected } from '../lib/config.js';
-import { formatDateMY, isSafeHttpUrl, stripSektorCode } from '../lib/formatters.js';
+import {
+  formatDateMY,
+  isSafeHttpUrl,
+  normalizeTextUpper,
+  stripSektorCode
+} from '../lib/formatters.js';
 import {
   getActiveWordContextAtCursor,
   normalizeSpellPhrase,
@@ -113,8 +118,10 @@ export function AdminSpellcheckTab({
   memos = [],
   dbConnected = true,
   embedded = false,
+  isActive = true,
   onBack = null,
   onRefresh = null,
+  onPatchMemos = null,
   onIssueCountChange = null
 }) {
   const { showConfirm } = useDialog();
@@ -132,9 +139,14 @@ export function AdminSpellcheckTab({
 
   const [tajukResults, setTajukResults] = useState([]);
   const [dariResults, setDariResults] = useState([]);
-  const [isScanning, setIsScanning] = useState(false);
+  const [isManualScanning, setIsManualScanning] = useState(false);
+  const [isBackgroundScanning, setIsBackgroundScanning] = useState(false);
+  const [hasCompletedScan, setHasCompletedScan] = useState(false);
   const [isBulkFixing, setIsBulkFixing] = useState(false);
   const [bulkProgressText, setBulkProgressText] = useState('');
+
+  const isBusyInitialScan =
+    !hasCompletedScan && (isManualScanning || isBackgroundScanning);
 
   const [ignoredWords, setIgnoredWords] = useState(() => new Set());
   const [savingMemoId, setSavingMemoId] = useState(null);
@@ -157,7 +169,11 @@ export function AdminSpellcheckTab({
   const rescanTimerRef = useRef(null);
   const memosRef = useRef(memos);
   const sessionRef = useRef(session);
+  const isActiveRef = useRef(isActive);
+  const onPatchMemosRef = useRef(onPatchMemos);
   const onIssueCountChangeRef = useRef(onIssueCountChange);
+  const hasCompletedScanRef = useRef(false);
+  const manualReloadCountRef = useRef(0);
   const tajukDraftsRef = useRef(new Map());
   const dariDraftsRef = useRef(new Map());
   const processedTajukRef = useRef(new Map());
@@ -165,6 +181,8 @@ export function AdminSpellcheckTab({
 
   memosRef.current = memos;
   sessionRef.current = session;
+  isActiveRef.current = isActive;
+  onPatchMemosRef.current = onPatchMemos;
   onIssueCountChangeRef.current = onIssueCountChange;
 
   const activeScope = getEffectiveSpellScope(scope, session);
@@ -197,19 +215,43 @@ export function AdminSpellcheckTab({
       }
 
       const forceReloadDict = Boolean(options.forceReloadDict);
+      const isManual = Boolean(options.manual);
       scanSeqRef.current += 1;
       const seq = scanSeqRef.current;
 
+      if (rescanTimerRef.current !== null) {
+        window.clearTimeout(rescanTimerRef.current);
+        rescanTimerRef.current = null;
+      }
+
       if (mountedRef.current) {
-        setIsScanning(true);
+        if (isManual) {
+          setIsBackgroundScanning(false);
+          setIsManualScanning(true);
+        } else {
+          setIsManualScanning(false);
+          setIsBackgroundScanning(true);
+        }
       }
 
       try {
-        await ensureSpellcheckReady({
-          forceReload: forceReloadDict,
-          withRealtime: true,
-          session: sessionRef.current
-        });
+        if (forceReloadDict) {
+          manualReloadCountRef.current += 1;
+        }
+        try {
+          await ensureSpellcheckReady({
+            forceReload: forceReloadDict,
+            withRealtime: true,
+            session: sessionRef.current
+          });
+        } finally {
+          if (forceReloadDict) {
+            manualReloadCountRef.current = Math.max(
+              0,
+              manualReloadCountRef.current - 1
+            );
+          }
+        }
 
         if (!mountedRef.current || scanSeqRef.current !== seq) {
           return;
@@ -228,11 +270,14 @@ export function AdminSpellcheckTab({
           return;
         }
 
+        hasCompletedScanRef.current = true;
+        setHasCompletedScan(true);
         setTajukResults(scanRes.tajuk || []);
         setDariResults(isSuperAdmin ? scanRes.dari || [] : []);
       } finally {
         if (mountedRef.current && scanSeqRef.current === seq) {
-          setIsScanning(false);
+          setIsManualScanning(false);
+          setIsBackgroundScanning(false);
         }
       }
     },
@@ -240,14 +285,14 @@ export function AdminSpellcheckTab({
   );
 
   const scheduleScan = useCallback(
-    (forceReloadDict = false, delayMs = RESCAN_DEBOUNCE_MS) => {
+    (forceReloadDict = false, delayMs = RESCAN_DEBOUNCE_MS, manual = false) => {
       if (rescanTimerRef.current !== null) {
         window.clearTimeout(rescanTimerRef.current);
       }
       rescanTimerRef.current = window.setTimeout(() => {
         rescanTimerRef.current = null;
         if (mountedRef.current) {
-          runScan({ forceReloadDict });
+          runScan({ forceReloadDict, manual });
         }
       }, delayMs);
     },
@@ -259,9 +304,17 @@ export function AdminSpellcheckTab({
       return undefined;
     }
 
-    const unsubscribe = subscribeSpellcheckUpdates(() => {
-      if (mountedRef.current && dbConnected) {
-        scheduleScan(false, RESCAN_DEBOUNCE_MS);
+    const unsubscribe = subscribeSpellcheckUpdates((detail) => {
+      if (
+        mountedRef.current &&
+        dbConnected &&
+        manualReloadCountRef.current === 0 &&
+        detail?.engineChanged !== false
+      ) {
+        scheduleScan(
+          false,
+          isActiveRef.current ? RESCAN_DEBOUNCE_MS : RESCAN_DEBOUNCE_MS * 2
+        );
       }
     });
 
@@ -278,8 +331,37 @@ export function AdminSpellcheckTab({
     if (!isAdmin || !dbConnected) {
       return;
     }
-    runScan({ forceReloadDict: false });
-  }, [isAdmin, dbConnected, isSuperAdmin, memos, runScan]);
+
+    const list = Array.isArray(memos) ? memos : [];
+    for (let i = 0; i < list.length; i += 1) {
+      const m = list[i];
+      if (!m || m.id === undefined || m.id === null) continue;
+      if (tajukDraftsRef.current.has(m.id)) {
+        const dbTitle = normalizeTextUpper(m.tajuk_program);
+        const draftTitle = normalizeTextUpper(tajukDraftsRef.current.get(m.id));
+        if (dbTitle === draftTitle) {
+          tajukDraftsRef.current.delete(m.id);
+        }
+      }
+      if (dariDraftsRef.current.has(m.id)) {
+        const dbDari = normalizeTextUpper(m.dari);
+        const draftDari = normalizeTextUpper(dariDraftsRef.current.get(m.id));
+        if (dbDari === draftDari) {
+          dariDraftsRef.current.delete(m.id);
+        }
+      }
+    }
+
+    if (!hasCompletedScanRef.current) {
+      runScan({ forceReloadDict: false, manual: false });
+      return;
+    }
+
+    scheduleScan(
+      false,
+      isActiveRef.current ? RESCAN_DEBOUNCE_MS : RESCAN_DEBOUNCE_MS * 2
+    );
+  }, [isAdmin, dbConnected, isSuperAdmin, memos, runScan, scheduleScan]);
 
   useEffect(() => {
     if (fullEditMemoId === null) {
@@ -318,6 +400,9 @@ export function AdminSpellcheckTab({
   );
 
   useEffect(() => {
+    if (!hasCompletedScan) {
+      return;
+    }
     if (typeof onIssueCountChangeRef.current === 'function') {
       const dariVal = isSuperAdmin ? visibleDariCount : 0;
       onIssueCountChangeRef.current({
@@ -326,7 +411,7 @@ export function AdminSpellcheckTab({
         total: visibleTajukCount + dariVal
       });
     }
-  }, [visibleTajukCount, visibleDariCount, isSuperAdmin]);
+  }, [hasCompletedScan, visibleTajukCount, visibleDariCount, isSuperAdmin]);
 
   const activeResults = activeScope === 'DARI' ? dariResults : tajukResults;
 
@@ -450,38 +535,48 @@ export function AdminSpellcheckTab({
     return { activeCtx, completions, issues, segments };
   }, [fullEditMemoId, debouncedEditState, fullEditFocused, ignoredWords]);
 
-  const syncMemoInState = useCallback((memoId, value, remainingIssues, targetScope) => {
-    const isDari = targetScope === 'DARI';
-    const draftsMap = isDari ? dariDraftsRef.current : tajukDraftsRef.current;
-    const processedMap = isDari ? processedDariRef.current : processedTajukRef.current;
-    const setResults = isDari ? setDariResults : setTajukResults;
+  const syncMemoInState = useCallback(
+    (memoId, value, remainingIssues, targetScope, updatedRow = null) => {
+      const isDari = targetScope === 'DARI';
+      const draftsMap = isDari ? dariDraftsRef.current : tajukDraftsRef.current;
+      const processedMap = isDari ? processedDariRef.current : processedTajukRef.current;
+      const setResults = isDari ? setDariResults : setTajukResults;
 
-    if (remainingIssues.length === 0) {
-      draftsMap.delete(memoId);
-      processedMap.set(memoId, value);
-    } else {
-      draftsMap.set(memoId, value);
-      processedMap.delete(memoId);
-    }
+      if (remainingIssues.length === 0) {
+        draftsMap.delete(memoId);
+        processedMap.set(memoId, value);
+      } else {
+        draftsMap.set(memoId, value);
+        processedMap.delete(memoId);
+      }
 
-    setResults((prev) =>
-      prev
-        .map((item) => {
-          if (item.memo?.id !== memoId) return item;
-          const hasHigh = remainingIssues.some(
-            (iss) => iss.suggestions?.[0]?.confidence === 'HIGH'
-          );
-          return {
-            ...item,
-            currentTitle: value,
-            originalTitle: value,
-            issues: remainingIssues,
-            hasHighConfidence: hasHigh
-          };
-        })
-        .filter((item) => item.issues.length > 0)
-    );
-  }, []);
+      setResults((prev) =>
+        prev
+          .map((item) => {
+            if (item.memo?.id !== memoId) return item;
+            const hasHigh = remainingIssues.some(
+              (iss) => iss.suggestions?.[0]?.confidence === 'HIGH'
+            );
+            const nextMemo = updatedRow
+              ? { ...item.memo, ...updatedRow }
+              : {
+                  ...item.memo,
+                  [isDari ? 'dari' : 'tajuk_program']: value
+                };
+            return {
+              ...item,
+              memo: nextMemo,
+              currentTitle: value,
+              originalTitle: value,
+              issues: remainingIssues,
+              hasHighConfidence: hasHigh
+            };
+          })
+          .filter((item) => item.issues.length > 0)
+      );
+    },
+    []
+  );
 
   const handleCloseInlineDict = () => {
     setActiveInlineDictKey(null);
@@ -504,15 +599,33 @@ export function AdminSpellcheckTab({
     const targetScope = getEffectiveSpellScope(scopeOverride, sessionRef.current);
     const targetMeta = getSpellcheckScopeMeta(targetScope, sessionRef.current);
 
+    let needsFallbackRefresh = false;
     setSavingMemoId(memoId);
     try {
+      const existingMemo =
+        options.existingMemo ||
+        (Array.isArray(memosRef.current)
+          ? memosRef.current.find((m) => m && String(m.id) === String(memoId))
+          : null);
       const res = await updateMemoSpellField(
         memoId,
         targetScope,
         value,
-        sessionRef.current
+        sessionRef.current,
+        { existingMemo }
       );
-      syncMemoInState(memoId, res.value, res.remainingIssues, targetScope);
+      syncMemoInState(
+        memoId,
+        res.value,
+        res.remainingIssues,
+        targetScope,
+        res.updatedRow
+      );
+      if (res.updatedRow && typeof onPatchMemosRef.current === 'function') {
+        onPatchMemosRef.current(res.updatedRow);
+      } else if (typeof onRefresh === 'function') {
+        needsFallbackRefresh = true;
+      }
       if (
         mountedRef.current &&
         fullEditMemoId === memoId &&
@@ -524,8 +637,11 @@ export function AdminSpellcheckTab({
       if (!options.silentToast) {
         showSuccess(`${targetMeta.label} berjaya dikemaskini.`);
       }
-      if (typeof onRefresh === 'function') {
-        await onRefresh();
+      if (mountedRef.current) {
+        setSavingMemoId(null);
+      }
+      if (needsFallbackRefresh && typeof onRefresh === 'function') {
+        Promise.resolve(onRefresh()).catch(() => {});
       }
       return true;
     } catch (err) {
@@ -547,12 +663,11 @@ export function AdminSpellcheckTab({
       suggestionWord,
       false
     );
-    const saved = await handleSaveField(item.memo.id, updated, targetScope);
-    if (saved) {
-      if (kataSalah && kataBetul && kataSalah !== kataBetul) {
-        addCustomCorrection(kataSalah, kataBetul, sessionRef.current).catch(() => {});
-      }
-      scheduleScan(false, RESCAN_DEBOUNCE_MS);
+    const saved = await handleSaveField(item.memo.id, updated, targetScope, {
+      existingMemo: item.memo
+    });
+    if (saved && kataSalah && kataBetul && kataSalah !== kataBetul) {
+      addCustomCorrection(kataSalah, kataBetul, sessionRef.current).catch(() => {});
     }
   };
 
@@ -611,7 +726,6 @@ export function AdminSpellcheckTab({
             `Semua token (${existedCount}) telah pun wujud dalam kamus.`
           );
         }
-        scheduleScan(false, RESCAN_DEBOUNCE_MS);
         return;
       }
 
@@ -633,6 +747,7 @@ export function AdminSpellcheckTab({
       }
 
       let correctionStatus = 'skipped';
+      let existingCorrectionTarget = '';
       try {
         const corrRes = await addCustomCorrection(
           origWord,
@@ -642,7 +757,8 @@ export function AdminSpellcheckTab({
         if (corrRes?.inserted) {
           correctionStatus = 'inserted';
         } else if (corrRes?.alreadyExisted) {
-          correctionStatus = 'exists';
+          correctionStatus = corrRes.isConflict ? 'conflict' : 'exists';
+          existingCorrectionTarget = corrRes.kata_betul || '';
         }
       } catch (corrErr) {
         correctionStatus = 'failed';
@@ -661,7 +777,7 @@ export function AdminSpellcheckTab({
         item.memo.id,
         updatedText,
         activeScope,
-        { silentToast: true }
+        { silentToast: true, existingMemo: item.memo }
       );
 
       if (!mountedRef.current) return;
@@ -678,12 +794,15 @@ export function AdminSpellcheckTab({
               addedWords.length > 0 ? ` (${addedWords.join(', ')})` : ''
             } & ${scopeMeta.label} dikemaskini.`
           );
+        } else if (correctionStatus === 'conflict') {
+          showWarning(
+            `${scopeMeta.label} dikemaskini kepada "${targetValue}", tetapi rekod kamus sedia ada bagi "${origWord}" kekal dipetakan kepada "${existingCorrectionTarget || targetValue}".`
+          );
         } else {
           showSuccess(
             `${scopeMeta.label} dikemaskini kepada "${targetValue}" (pasangan kamus sudah tersedia).`
           );
         }
-        scheduleScan(false, RESCAN_DEBOUNCE_MS);
       }
     } catch (err) {
       if (mountedRef.current) {
@@ -713,7 +832,7 @@ export function AdminSpellcheckTab({
     }
     if (
       isBulkFixing ||
-      isScanning ||
+      isManualScanning ||
       savingMemoId !== null ||
       isSavingInlineDict ||
       bulkCandidates.length === 0
@@ -735,6 +854,12 @@ export function AdminSpellcheckTab({
     });
     if (!confirmed || !mountedRef.current || !dbConnected || !isDbConnected()) return;
 
+    if (rescanTimerRef.current !== null) {
+      window.clearTimeout(rescanTimerRef.current);
+      rescanTimerRef.current = null;
+    }
+    scanSeqRef.current += 1;
+    setIsBackgroundScanning(false);
     setIsBulkFixing(true);
     setBulkProgressText(`Memproses 0/${candidatesSnapshot.length}...`);
 
@@ -750,9 +875,29 @@ export function AdminSpellcheckTab({
         }
       );
 
+      const patchedRows = [];
       res.updatedItems.forEach((upd) => {
-        syncMemoInState(upd.id, upd.value, upd.remainingIssues, targetScope);
+        syncMemoInState(
+          upd.id,
+          upd.value,
+          upd.remainingIssues,
+          targetScope,
+          upd.updatedRow
+        );
+        if (upd.updatedRow) {
+          patchedRows.push(upd.updatedRow);
+        }
       });
+
+      const allUpdatedHaveRows =
+        res.updatedItems.length > 0 &&
+        patchedRows.length === res.updatedItems.length;
+      const canPatchLocally =
+        typeof onPatchMemosRef.current === 'function' && patchedRows.length > 0;
+
+      if (canPatchLocally) {
+        onPatchMemosRef.current(patchedRows);
+      }
 
       if (res.failCount > 0) {
         showWarning(
@@ -764,10 +909,13 @@ export function AdminSpellcheckTab({
         showSuccess(`Selesai: ${res.successCount} rekod berjaya dibetulkan.`);
       }
 
-      if (res.successCount > 0 && typeof onRefresh === 'function') {
-        await onRefresh();
+      if (
+        res.successCount > 0 &&
+        (!canPatchLocally || !allUpdatedHaveRows) &&
+        typeof onRefresh === 'function'
+      ) {
+        Promise.resolve(onRefresh()).catch(() => {});
       }
-      scheduleScan(false, RESCAN_DEBOUNCE_MS);
     } catch (err) {
       showError(err?.message || 'Pembetulan pukal gagal.');
     } finally {
@@ -850,12 +998,12 @@ export function AdminSpellcheckTab({
             </button>
             <button
               type="button"
-              disabled={isScanning || isBulkFixing || !dbConnected}
-              onClick={() => runScan({ forceReloadDict: true })}
+              disabled={isManualScanning || isBulkFixing || !dbConnected}
+              onClick={() => runScan({ forceReloadDict: true, manual: true })}
               className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw
-                className={`w-4 h-4 ${isScanning ? 'animate-spin motion-reduce:animate-none' : ''}`}
+                className={`w-4 h-4 ${isManualScanning ? 'animate-spin motion-reduce:animate-none' : ''}`}
                 aria-hidden="true"
               />
               <span>Imbas Semula</span>
@@ -895,12 +1043,12 @@ export function AdminSpellcheckTab({
             </button>
             <button
               type="button"
-              disabled={isScanning || isBulkFixing || !dbConnected}
-              onClick={() => runScan({ forceReloadDict: true })}
+              disabled={isManualScanning || isBulkFixing || !dbConnected}
+              onClick={() => runScan({ forceReloadDict: true, manual: true })}
               className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw
-                className={`w-4 h-4 ${isScanning ? 'animate-spin motion-reduce:animate-none' : ''}`}
+                className={`w-4 h-4 ${isManualScanning ? 'animate-spin motion-reduce:animate-none' : ''}`}
                 aria-hidden="true"
               />
               <span>Imbas Semula</span>
@@ -1040,7 +1188,7 @@ export function AdminSpellcheckTab({
               type="button"
               disabled={
                 isBulkFixing ||
-                isScanning ||
+                isManualScanning ||
                 savingMemoId !== null ||
                 isSavingInlineDict ||
                 !dbConnected ||
@@ -1182,12 +1330,12 @@ export function AdminSpellcheckTab({
             icon={CheckCircle2}
             tone="success"
             title={
-              isScanning
+              isManualScanning || isBusyInitialScan
                 ? 'Sedang mengimbas rekod memo...'
                 : 'Tiada isu ejaan dikesan.'
             }
             description={
-              isScanning
+              isManualScanning || isBusyInitialScan
                 ? 'Sila tunggu sebentar sementara enjin menganalisis rekod.'
                 : scopeMeta.cleanMsg
             }
@@ -1444,7 +1592,6 @@ export function AdminSpellcheckTab({
         open={dictModalOpen}
         onClose={() => setDictModalOpen(false)}
         session={session}
-        onDictionaryChanged={() => scheduleScan(false, RESCAN_DEBOUNCE_MS)}
       />
     </WrapperTag>
   );

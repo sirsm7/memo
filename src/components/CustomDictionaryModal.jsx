@@ -5,6 +5,7 @@ import { useToast } from './ToastProvider.jsx';
 import { formatIsoDateMY } from '../lib/formatters.js';
 import {
   isBuiltInDictionaryWord,
+  normalizeSpellApostrophes,
   normalizeSpellPhrase
 } from '../lib/spellcheck/engine.js';
 import {
@@ -16,10 +17,10 @@ import {
   cleanupDuplicateCustomWords,
   deleteCustomCorrectionById,
   deleteCustomWordById,
+  getCustomCorrectionMap,
   getCustomCorrectionRows,
   getCustomWordRows,
-  loadCustomCorrections,
-  loadCustomDictionary,
+  isDictionaryLoaded,
   reloadSpellcheckDictionaries,
   subscribeSpellcheckUpdates
 } from '../lib/spellcheck/service.js';
@@ -94,6 +95,7 @@ export function CustomDictionaryModal({
 
   const [dictRows, setDictRows] = useState(() => getCustomWordRows());
   const [typoRows, setTypoRows] = useState(() => getCustomCorrectionRows());
+  const [dictVersion, setDictVersion] = useState(0);
 
   const [typoWrong, setTypoWrong] = useState('');
   const [typoRight, setTypoRight] = useState('');
@@ -121,29 +123,37 @@ export function CustomDictionaryModal({
     setValidFilter('ALL');
     setTypoActionNotice(null);
     setValidActionNotice(null);
-    setIsLoading(true);
+    setDictRows(getCustomWordRows());
+    setTypoRows(getCustomCorrectionRows());
 
-    reloadSpellcheckDictionaries(true)
-      .then(() => {
-        if (cancelled) return;
-        setDictRows(getCustomWordRows());
-        setTypoRows(getCustomCorrectionRows());
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setDictRows(getCustomWordRows());
-        setTypoRows(getCustomCorrectionRows());
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
-      });
+    const alreadyLoaded = isDictionaryLoaded();
+    setIsLoading(!alreadyLoaded);
+
+    if (!alreadyLoaded) {
+      reloadSpellcheckDictionaries(false)
+        .then(() => {
+          if (cancelled) return;
+          setDictRows(getCustomWordRows());
+          setTypoRows(getCustomCorrectionRows());
+          setDictVersion((prev) => prev + 1);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setDictRows(getCustomWordRows());
+          setTypoRows(getCustomCorrectionRows());
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setIsLoading(false);
+          }
+        });
+    }
 
     const unsubscribe = subscribeSpellcheckUpdates(() => {
       if (cancelled) return;
       setDictRows(getCustomWordRows());
       setTypoRows(getCustomCorrectionRows());
+      setDictVersion((prev) => prev + 1);
     });
 
     return () => {
@@ -152,13 +162,33 @@ export function CustomDictionaryModal({
     };
   }, [open]);
 
+  const dictWordsSet = useMemo(
+    () => new Set(dictRows.map((item) => item.perkataan).filter(Boolean)),
+    [dictRows]
+  );
+
   const analyzedCorrections = useMemo(
     () => analyzeCustomCorrectionEntries(typoRows),
-    [typoRows]
+    [typoRows, dictRows, dictVersion]
   );
 
   const duplicateCorrections = useMemo(
-    () => analyzedCorrections.filter((item) => item.isDuplicate),
+    () => analyzedCorrections.filter((item) => item.isExactDuplicate),
+    [analyzedCorrections]
+  );
+
+  const conflictCorrections = useMemo(
+    () => analyzedCorrections.filter((item) => item.isConflict),
+    [analyzedCorrections]
+  );
+
+  const sameWordCorrections = useMemo(
+    () => analyzedCorrections.filter((item) => item.statusKey === 'SAME_WORD'),
+    [analyzedCorrections]
+  );
+
+  const validWordCorrections = useMemo(
+    () => analyzedCorrections.filter((item) => item.statusKey === 'VALID_WORD'),
     [analyzedCorrections]
   );
 
@@ -172,36 +202,107 @@ export function CustomDictionaryModal({
     [analyzedWords]
   );
 
-  const cleanTypoWrong = normalizeSpellPhrase(typoWrong);
+  const rawTypoWrong = normalizeSpellApostrophes(typoWrong).replace(/\s+/g, ' ').trim();
+  const cleanTypoWrong = rawTypoWrong.toUpperCase();
   const cleanTypoRight = normalizeSpellPhrase(typoRight);
 
   const typoEvaluation = useMemo(() => {
     if (!cleanTypoWrong && !cleanTypoRight) {
       return { canAdd: false, notice: null };
     }
-    const exactMatches = cleanTypoWrong
-      ? analyzedCorrections.filter((item) => item.kata_salah === cleanTypoWrong)
-      : [];
-    if (exactMatches.length > 0) {
-      const idsText = exactMatches.map((item) => `#${item.id}`).join(', ');
-      return {
-        canAdd: false,
-        notice: {
-          tone: 'danger',
-          text: `DUPLICATE DITEMUI: Kata/frasa silap "${cleanTypoWrong}" sudah wujud (${exactMatches.length} rekod: ${idsText}).`
-        }
-      };
-    }
     if (cleanTypoWrong && cleanTypoRight && cleanTypoWrong === cleanTypoRight) {
       return {
         canAdd: false,
         notice: {
           tone: 'warning',
-          text: 'Kata/frasa silap dan pembetulan betul tidak boleh sama.'
+          text: `KATA SAMA: Kata/frasa silap dan pembetulan betul tidak boleh sama ("${cleanTypoWrong}").`
         }
       };
     }
+
+    const sameSalahMatches = cleanTypoWrong
+      ? analyzedCorrections.filter((item) => item.kata_salah === cleanTypoWrong)
+      : [];
+    const exactPairMatches =
+      cleanTypoWrong && cleanTypoRight
+        ? sameSalahMatches.filter((item) => item.kata_betul === cleanTypoRight)
+        : [];
+    if (exactPairMatches.length > 0) {
+      const idsText = exactPairMatches.map((item) => `#${item.id}`).join(', ');
+      return {
+        canAdd: false,
+        notice: {
+          tone: 'danger',
+          text: `DUPLICATE (SALINAN SAMA): Pasangan "${cleanTypoWrong}" -> "${cleanTypoRight}" sudah wujud (${exactPairMatches.length} rekod: ${idsText}).`
+        }
+      };
+    }
+
+    const activeTypoMap = getCustomCorrectionMap();
+    const mappedBetul = cleanTypoWrong ? activeTypoMap.get(cleanTypoWrong) : null;
+
+    if (sameSalahMatches.length === 0 && mappedBetul) {
+      if (cleanTypoRight && mappedBetul === cleanTypoRight) {
+        return {
+          canAdd: false,
+          notice: {
+            tone: 'danger',
+            text: `DUPLICATE (SALINAN SAMA): Pasangan "${cleanTypoWrong}" -> "${cleanTypoRight}" sedang disegerakkan ke jadual.`
+          }
+        };
+      }
+      if (cleanTypoRight.length >= 2) {
+        return {
+          canAdd: false,
+          notice: {
+            tone: 'warning',
+            text: `KONFLIK (KATA SILAP SAMA): "${cleanTypoWrong}" sudah dipetakan kepada "${mappedBetul}". Padam rekod sedia ada jika mahu tukar kepada "${cleanTypoRight}".`
+          }
+        };
+      }
+      return {
+        canAdd: false,
+        notice: {
+          tone: 'warning',
+          text: `KATA SILAP SEDIA ADA: "${cleanTypoWrong}" telah dipetakan kepada "${mappedBetul}". Taip pembetulan betul untuk semakan salinan sama atau konflik.`
+        }
+      };
+    }
+
+    if (sameSalahMatches.length > 0) {
+      const idsText = sameSalahMatches.map((item) => `#${item.id}`).join(', ');
+      const primaryBetul = mappedBetul || sameSalahMatches[0].kata_betul;
+      if (cleanTypoRight.length >= 2) {
+        return {
+          canAdd: false,
+          notice: {
+            tone: 'warning',
+            text: `KONFLIK (KATA SILAP SAMA): "${cleanTypoWrong}" sudah dipetakan kepada "${primaryBetul}" (${sameSalahMatches.length} rekod: ${idsText}). Padam rekod sedia ada jika mahu tukar kepada "${cleanTypoRight}".`
+          }
+        };
+      }
+      return {
+        canAdd: false,
+        notice: {
+          tone: 'warning',
+          text: `KATA SILAP SEDIA ADA: "${cleanTypoWrong}" telah dipetakan kepada "${primaryBetul}" (${sameSalahMatches.length} rekod: ${idsText}). Taip pembetulan betul untuk semakan salinan sama atau konflik.`
+        }
+      };
+    }
+
     if (cleanTypoWrong.length >= 2 && cleanTypoRight.length >= 2) {
+      const isValidSingleWord =
+        !cleanTypoWrong.includes(' ') &&
+        (dictWordsSet.has(cleanTypoWrong) || isBuiltInDictionaryWord(rawTypoWrong));
+      if (isValidSingleWord) {
+        return {
+          canAdd: true,
+          notice: {
+            tone: 'info',
+            text: `SEDIA ADA (KAMUS SAH): "${cleanTypoWrong}" wujud dalam kamus utama atau Perkataan Sah, tetapi masih boleh direkodkan sebagai pembetulan pilihan ("${cleanTypoWrong}" -> "${cleanTypoRight}").`
+          }
+        };
+      }
       return {
         canAdd: true,
         notice: {
@@ -217,13 +318,19 @@ export function CustomDictionaryModal({
         text: 'Masukkan sekurang-kurangnya 2 aksara untuk kata/frasa silap dan pembetulan betul.'
       }
     };
-  }, [analyzedCorrections, cleanTypoWrong, cleanTypoRight]);
+  }, [analyzedCorrections, cleanTypoWrong, cleanTypoRight, rawTypoWrong, dictWordsSet, dictVersion]);
 
   const filteredCorrections = useMemo(() => {
-    let list =
-      typoFilter === 'DUP'
-        ? analyzedCorrections.filter((item) => item.isDuplicate)
-        : analyzedCorrections;
+    let list = analyzedCorrections;
+    if (typoFilter === 'DUP') {
+      list = analyzedCorrections.filter((item) => item.isExactDuplicate);
+    } else if (typoFilter === 'CONFLICT') {
+      list = analyzedCorrections.filter((item) => item.isConflict);
+    } else if (typoFilter === 'SAME') {
+      list = analyzedCorrections.filter((item) => item.statusKey === 'SAME_WORD');
+    } else if (typoFilter === 'VALID') {
+      list = analyzedCorrections.filter((item) => item.statusKey === 'VALID_WORD');
+    }
     if (cleanTypoWrong || cleanTypoRight) {
       list = list.filter(
         (item) =>
@@ -238,7 +345,8 @@ export function CustomDictionaryModal({
     return list;
   }, [analyzedCorrections, typoFilter, cleanTypoWrong, cleanTypoRight]);
 
-  const cleanValidQuery = normalizeSpellPhrase(validQuery);
+  const rawValidQuery = normalizeSpellApostrophes(validQuery).replace(/\s+/g, ' ').trim();
+  const cleanValidQuery = rawValidQuery.toUpperCase();
 
   const validEvaluation = useMemo(() => {
     if (!cleanValidQuery) {
@@ -260,7 +368,7 @@ export function CustomDictionaryModal({
         }
       };
     }
-    if (cleanValidQuery.length >= 2 && isBuiltInDictionaryWord(cleanValidQuery)) {
+    if (cleanValidQuery.length >= 2 && isBuiltInDictionaryWord(rawValidQuery)) {
       return {
         canAdd: false,
         notice: {
@@ -288,7 +396,7 @@ export function CustomDictionaryModal({
       };
     }
     return { canAdd: false, notice: null };
-  }, [analyzedWords, cleanValidQuery]);
+  }, [analyzedWords, cleanValidQuery, rawValidQuery]);
 
   const filteredWords = useMemo(() => {
     let list =
@@ -328,22 +436,28 @@ export function CustomDictionaryModal({
     setTypoActionNotice(null);
     try {
       const saveRes = await addCustomCorrection(cleanTypoWrong, cleanTypoRight, session);
-      setTypoWrong('');
-      setTypoRight('');
-      await loadCustomCorrections(true);
       setTypoRows(getCustomCorrectionRows());
       if (saveRes?.alreadyExisted) {
-        setTypoActionNotice({
-          tone: 'danger',
-          text: `DUPLICATE DITEMUI: "${cleanTypoWrong}" sudah wujud dalam rekod kata silap.`
-        });
+        if (saveRes.isConflict) {
+          setTypoActionNotice({
+            tone: 'warning',
+            text: `KONFLIK (KATA SILAP SAMA): "${cleanTypoWrong}" sudah dipetakan kepada "${saveRes.kata_betul || cleanTypoRight}". Rekod pertama kekal aktif.`
+          });
+        } else {
+          setTypoActionNotice({
+            tone: 'danger',
+            text: `DUPLICATE (SALINAN SAMA): Pasangan "${cleanTypoWrong}" -> "${cleanTypoRight}" sudah wujud dalam rekod kata silap.`
+          });
+        }
       } else {
+        setTypoWrong('');
+        setTypoRight('');
         setTypoActionNotice({
           tone: 'success',
           text: `Pasangan "${cleanTypoWrong}" -> "${cleanTypoRight}" berjaya direkodkan.`
         });
+        notifyParentChanged();
       }
-      notifyParentChanged();
     } catch (err) {
       showError(
         `Gagal menyimpan rekod kata silap: ${err?.message || 'Ralat pangkalan data.'}`
@@ -362,7 +476,6 @@ export function CustomDictionaryModal({
     setTypoActionNotice(null);
     try {
       await deleteCustomCorrectionById(entry.id, session);
-      await loadCustomCorrections(true);
       setTypoRows(getCustomCorrectionRows());
       notifyParentChanged();
     } catch (err) {
@@ -385,18 +498,19 @@ export function CustomDictionaryModal({
         duplicateCorrections,
         session
       );
-      await loadCustomCorrections(true);
       setTypoRows(getCustomCorrectionRows());
       setTypoFilter('ALL');
       setTypoActionNotice({
         tone: 'success',
-        text: `Berjaya membuang ${removedCount} rekod duplicate daripada senarai kata silap.`
+        text: `Berjaya membuang ${removedCount} rekod duplicate (salinan sama) daripada senarai kata silap.`
       });
-      notifyParentChanged();
+      if (removedCount > 0) {
+        notifyParentChanged();
+      }
     } catch (err) {
       setTypoActionNotice({
         tone: 'danger',
-        text: `Gagal membuang rekod duplicate: ${err?.message || 'Ralat pangkalan data.'}`
+        text: `Gagal membuang salinan sama: ${err?.message || 'Ralat pangkalan data.'}`
       });
     } finally {
       setIsTypoBulkCleaning(false);
@@ -417,7 +531,7 @@ export function CustomDictionaryModal({
       validInputRef.current?.select();
       return;
     }
-    if (isBuiltInDictionaryWord(cleanValidQuery)) {
+    if (isBuiltInDictionaryWord(rawValidQuery)) {
       setValidActionNotice({
         tone: 'warning',
         text: `DUPLICATE KAMUS UTAMA: "${cleanValidQuery}" sudah wujud dalam kamus standard BM/EN (tidak perlu ditambah).`
@@ -431,8 +545,6 @@ export function CustomDictionaryModal({
     setValidActionNotice(null);
     try {
       const saveRes = await addCustomWord(cleanValidQuery, session);
-      setValidQuery('');
-      await loadCustomDictionary(true);
       setDictRows(getCustomWordRows());
       if (saveRes?.alreadyExisted) {
         setValidActionNotice({
@@ -440,12 +552,13 @@ export function CustomDictionaryModal({
           text: `DUPLICATE DITEMUI: "${cleanValidQuery}" sudah wujud dalam Kamus Khas.`
         });
       } else {
+        setValidQuery('');
         setValidActionNotice({
           tone: 'success',
           text: `"${cleanValidQuery}" berjaya ditambah ke Kamus Khas.`
         });
+        notifyParentChanged();
       }
-      notifyParentChanged();
     } catch (err) {
       showError(
         `Gagal menambah istilah: ${err?.message || 'Ralat pangkalan data.'}`
@@ -464,7 +577,6 @@ export function CustomDictionaryModal({
     setValidActionNotice(null);
     try {
       await deleteCustomWordById(entry.id, entry.rawPerkataan, session);
-      await loadCustomDictionary(true);
       setDictRows(getCustomWordRows());
       notifyParentChanged();
     } catch (err) {
@@ -484,14 +596,15 @@ export function CustomDictionaryModal({
     setValidActionNotice(null);
     try {
       const removedCount = await cleanupDuplicateCustomWords(duplicateWords, session);
-      await loadCustomDictionary(true);
       setDictRows(getCustomWordRows());
       setValidFilter('ALL');
       setValidActionNotice({
         tone: 'success',
         text: `Berjaya membuang ${removedCount} rekod duplicate daripada jadual Kamus Khas.`
       });
-      notifyParentChanged();
+      if (removedCount > 0) {
+        notifyParentChanged();
+      }
     } catch (err) {
       setValidActionNotice({
         tone: 'danger',
@@ -582,7 +695,7 @@ export function CustomDictionaryModal({
           className="space-y-3"
         >
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            Simpan pasangan perkataan atau frasa asal yang salah berserta pembetulan rasmi supaya sistem mencadangkannya secara automatik pada rekod lain. Rekod mestilah unik dan duplicate boleh dibuang:
+            Simpan pasangan perkataan atau frasa asal yang salah berserta pembetulan rasmi supaya sistem mencadangkannya secara automatik pada rekod lain. Butang Buang Salinan Sama hanya memadam pasangan (kata silap, pembetulan) yang sama; rekod konflik, kata sama, dan kamus sah perlu disemak atau dipadam secara berasingan.
           </p>
 
           <form
@@ -661,7 +774,40 @@ export function CustomDictionaryModal({
                     : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-200 dark:border-slate-600 dark:hover:bg-slate-700'
                 }`}
               >
-                Duplicate ({duplicateCorrections.length})
+                Salinan Sama ({duplicateCorrections.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTypoFilter('CONFLICT')}
+                className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer tabular-nums ${
+                  typoFilter === 'CONFLICT'
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-200 dark:border-slate-600 dark:hover:bg-slate-700'
+                }`}
+              >
+                Konflik ({conflictCorrections.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTypoFilter('SAME')}
+                className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer tabular-nums ${
+                  typoFilter === 'SAME'
+                    ? 'bg-orange-600 text-white shadow-xs'
+                    : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-200 dark:border-slate-600 dark:hover:bg-slate-700'
+                }`}
+              >
+                Kata Sama ({sameWordCorrections.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTypoFilter('VALID')}
+                className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer tabular-nums ${
+                  typoFilter === 'VALID'
+                    ? 'bg-teal-600 text-white shadow-xs'
+                    : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-200 dark:border-slate-600 dark:hover:bg-slate-700'
+                }`}
+              >
+                Kamus Sah ({validWordCorrections.length})
               </button>
             </div>
 
@@ -674,20 +820,20 @@ export function CustomDictionaryModal({
               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               <span>
                 {isTypoBulkCleaning
-                  ? 'Membuang Duplicate...'
-                  : `Buang Duplicate (${duplicateCorrections.length})`}
+                  ? 'Membuang Salinan Sama...'
+                  : `Buang Salinan Sama (${duplicateCorrections.length})`}
               </span>
             </button>
           </div>
 
           <div className="max-h-72 overflow-y-auto overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 custom-scrollbar">
-            <table className="w-full text-left border-collapse min-w-[640px]">
+            <table className="w-full text-left border-collapse min-w-[700px]">
               <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 z-10 text-slate-600 dark:text-slate-300 text-[10px] uppercase tracking-wider font-bold border-b border-slate-200 dark:border-slate-700">
                 <tr>
                   <th className="p-2.5 w-14">ID</th>
                   <th className="p-2.5">Kata / Frasa Silap</th>
                   <th className="p-2.5">Pembetulan Betul</th>
-                  <th className="p-2.5 w-40">Status</th>
+                  <th className="p-2.5 w-52">Status</th>
                   <th className="p-2.5 w-36">Direkod Oleh</th>
                   <th className="p-2.5 text-center w-24">Tindakan</th>
                 </tr>
@@ -700,29 +846,38 @@ export function CustomDictionaryModal({
                       className="p-6 text-center text-xs italic text-slate-500 dark:text-slate-400"
                     >
                       {typoFilter === 'DUP'
-                        ? 'Tiada rekod duplicate dalam senarai kata silap.'
-                        : 'Tiada rekod kata atau frasa silap disimpan lagi.'}
+                        ? 'Tiada rekod salinan sama (duplicate) dalam senarai kata silap.'
+                        : typoFilter === 'CONFLICT'
+                          ? 'Tiada rekod konflik kata silap dalam senarai ini.'
+                          : typoFilter === 'SAME'
+                            ? 'Tiada rekod kata sama dalam senarai ini.'
+                            : typoFilter === 'VALID'
+                              ? 'Tiada rekod sedia ada dalam kamus sah.'
+                              : 'Tiada rekod kata atau frasa silap disimpan lagi.'}
                     </td>
                   </tr>
                 ) : (
                   filteredCorrections.map((entry) => {
                     const rowKey = String(entry.id);
                     const isDeleting = deletingTypoKey === rowKey;
-                    const badgeClass = entry.isRepeatedInTable
-                      ? 'bg-red-100 text-red-800 border-red-200 dark:bg-red-950/70 dark:text-red-300 dark:border-red-800'
-                      : entry.isDuplicate
-                        ? 'bg-amber-100 text-amber-900 border-amber-200 dark:bg-amber-950/70 dark:text-amber-300 dark:border-amber-800'
-                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800';
+                    const badgeClass =
+                      entry.statusKey === 'EXACT_DUP'
+                        ? 'bg-red-100 text-red-800 border-red-200 dark:bg-red-950/70 dark:text-red-300 dark:border-red-800'
+                        : entry.statusKey === 'CONFLICT'
+                          ? 'bg-amber-100 text-amber-900 border-amber-200 dark:bg-amber-950/70 dark:text-amber-300 dark:border-amber-800'
+                          : entry.statusKey === 'SAME_WORD'
+                            ? 'bg-orange-100 text-orange-900 border-orange-200 dark:bg-orange-950/70 dark:text-orange-300 dark:border-orange-800'
+                            : entry.statusKey === 'VALID_WORD'
+                              ? 'bg-teal-50 text-teal-800 border-teal-200 dark:bg-teal-950/60 dark:text-teal-300 dark:border-teal-800'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800';
+                    const rowClass = entry.isExactDuplicate
+                      ? 'bg-red-50/50 hover:bg-red-50 dark:bg-red-950/20 dark:hover:bg-red-950/35 transition-colors'
+                      : entry.isConflict
+                        ? 'bg-amber-50/40 hover:bg-amber-50/70 dark:bg-amber-950/15 dark:hover:bg-amber-950/30 transition-colors'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors';
 
                     return (
-                      <tr
-                        key={rowKey}
-                        className={
-                          entry.isDuplicate
-                            ? 'bg-red-50/50 hover:bg-red-50 dark:bg-red-950/20 dark:hover:bg-red-950/35 transition-colors'
-                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors'
-                        }
-                      >
+                      <tr key={rowKey} className={rowClass}>
                         <td className="p-2.5 font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                           #{entry.id}
                         </td>
@@ -738,6 +893,11 @@ export function CustomDictionaryModal({
                           >
                             {entry.duplicateLabel}
                           </span>
+                          {entry.isConflict && entry.conflictingBetul && (
+                            <div className="mt-1 text-[10px] font-semibold text-amber-800 dark:text-amber-300 break-words">
+                              Aktif: {entry.conflictingBetul}
+                            </div>
+                          )}
                         </td>
                         <td className="p-2.5 text-[10px] text-slate-500 dark:text-slate-400">
                           <div
@@ -754,12 +914,12 @@ export function CustomDictionaryModal({
                             onClick={() => handleDeleteTypo(entry)}
                             disabled={deletingTypoKey !== null || isTypoBulkCleaning}
                             className={`min-h-[36px] px-2.5 py-1.5 rounded-md text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                              entry.isDuplicate
+                              entry.isExactDuplicate
                                 ? 'bg-red-600 hover:bg-red-700 text-white shadow-xs'
                                 : 'bg-slate-100 hover:bg-red-100 text-slate-700 hover:text-red-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-red-950/60 dark:hover:text-red-300'
                             }`}
                           >
-                            {isDeleting ? '...' : entry.isDuplicate ? 'Buang' : 'Padam'}
+                            {isDeleting ? '...' : entry.isExactDuplicate ? 'Buang' : 'Padam'}
                           </button>
                         </td>
                       </tr>

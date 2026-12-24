@@ -25,7 +25,11 @@ const LEGACY_DICT_STORAGE_KEY = 'memo_ag_custom_spell_dict_v1';
 const DICT_PAGE_SIZE = 500;
 const MAX_DICT_RECONNECT_ATTEMPTS = 2;
 const DICT_RECONNECT_BASE_MS = 4000;
+const DICT_REALTIME_DEBOUNCE_MS = 500;
 const DEFAULT_SCAN_CHUNK_SIZE = 40;
+
+let customDictReloadTimer = null;
+let customTypoReloadTimer = null;
 
 const customDictWords = new Set();
 let customDictRows = [];
@@ -69,19 +73,250 @@ function cleanupLegacySpellDictStorage() {
 
 cleanupLegacySpellDictStorage();
 
-function syncEngineData() {
-  setSpellcheckCustomData({
-    words: customDictWords,
-    typoMap: customTypoMap
+function clearCustomDictReloadTimer() {
+  if (customDictReloadTimer !== null) {
+    globalThis.clearTimeout(customDictReloadTimer);
+    customDictReloadTimer = null;
+  }
+}
+
+function clearCustomTypoReloadTimer() {
+  if (customTypoReloadTimer !== null) {
+    globalThis.clearTimeout(customTypoReloadTimer);
+    customTypoReloadTimer = null;
+  }
+}
+
+function scheduleCustomDictReload(delayMs = DICT_REALTIME_DEBOUNCE_MS) {
+  if (!isDbConnected()) {
+    return;
+  }
+  clearCustomDictReloadTimer();
+  customDictReloadTimer = globalThis.setTimeout(() => {
+    customDictReloadTimer = null;
+    if (isDbConnected()) {
+      loadCustomDictionary(true).catch(() => {});
+    }
+  }, delayMs);
+}
+
+function scheduleCustomTypoReload(delayMs = DICT_REALTIME_DEBOUNCE_MS) {
+  if (!isDbConnected()) {
+    return;
+  }
+  clearCustomTypoReloadTimer();
+  customTypoReloadTimer = globalThis.setTimeout(() => {
+    customTypoReloadTimer = null;
+    if (isDbConnected()) {
+      loadCustomCorrections(true).catch(() => {});
+    }
+  }, delayMs);
+}
+
+function sortRowsByIdAsc(rows) {
+  rows.sort((a, b) => {
+    const numA = Number(a?.id);
+    const numB = Number(b?.id);
+    if (Number.isFinite(numA) && Number.isFinite(numB)) {
+      return numA - numB;
+    }
+    return String(a?.id || '').localeCompare(String(b?.id || ''));
   });
+  return rows;
+}
+
+function normalizeWordRow(row) {
+  const rawPerkataan = String(row?.perkataan || '');
+  const clean = normalizeSpellPhrase(rawPerkataan);
+  if (!clean) {
+    return null;
+  }
+  return {
+    id: row.id,
+    rawPerkataan,
+    perkataan: clean,
+    ditambah_oleh: String(row?.ditambah_oleh || 'SISTEM').trim(),
+    created_at: row?.created_at || null
+  };
+}
+
+function normalizeCorrectionRow(row) {
+  const rawKataSalah = String(row?.kata_salah || '');
+  const rawKataBetul = String(row?.kata_betul || '');
+  const cleanSalah = normalizeSpellPhrase(rawKataSalah);
+  const cleanBetul = normalizeSpellPhrase(rawKataBetul);
+  if (!cleanSalah || !cleanBetul) {
+    return null;
+  }
+  return {
+    id: row.id,
+    rawKataSalah,
+    rawKataBetul,
+    kata_salah: cleanSalah,
+    kata_betul: cleanBetul,
+    ditambah_oleh: String(row?.ditambah_oleh || 'SISTEM').trim(),
+    created_at: row?.created_at || null
+  };
+}
+
+function areWordRowsEqual(prevRows, nextRows) {
+  if (prevRows.length !== nextRows.length) return false;
+  for (let i = 0; i < prevRows.length; i += 1) {
+    const a = prevRows[i];
+    const b = nextRows[i];
+    if (
+      String(a.id) !== String(b.id) ||
+      a.rawPerkataan !== b.rawPerkataan ||
+      a.perkataan !== b.perkataan ||
+      a.ditambah_oleh !== b.ditambah_oleh ||
+      a.created_at !== b.created_at
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function areCorrectionRowsEqual(prevRows, nextRows) {
+  if (prevRows.length !== nextRows.length) return false;
+  for (let i = 0; i < prevRows.length; i += 1) {
+    const a = prevRows[i];
+    const b = nextRows[i];
+    if (
+      String(a.id) !== String(b.id) ||
+      a.rawKataSalah !== b.rawKataSalah ||
+      a.rawKataBetul !== b.rawKataBetul ||
+      a.kata_salah !== b.kata_salah ||
+      a.kata_betul !== b.kata_betul ||
+      a.ditambah_oleh !== b.ditambah_oleh ||
+      a.created_at !== b.created_at
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function rebuildCustomDictWordsFromRows() {
+  customDictWords.clear();
+  for (let i = 0; i < customDictRows.length; i += 1) {
+    const row = customDictRows[i];
+    if (row && row.perkataan) {
+      customDictWords.add(row.perkataan);
+    }
+  }
+}
+
+function rebuildCustomTypoMapFromRows() {
+  customTypoMap.clear();
+  for (let i = 0; i < customTypoRows.length; i += 1) {
+    const row = customTypoRows[i];
+    if (row && row.kata_salah && row.kata_betul && !customTypoMap.has(row.kata_salah)) {
+      customTypoMap.set(row.kata_salah, row.kata_betul);
+    }
+  }
+}
+
+function removeLocalWordById(rowId) {
+  if (rowId === undefined || rowId === null) {
+    return false;
+  }
+  const targetId = String(rowId);
+  const nextRows = customDictRows.filter((row) => String(row.id) !== targetId);
+  if (nextRows.length === customDictRows.length) {
+    return false;
+  }
+  customDictRows = nextRows;
+  return true;
+}
+
+function upsertLocalWordRow(rawRow) {
+  if (!rawRow || rawRow.id === undefined || rawRow.id === null) {
+    return false;
+  }
+  const normalized = normalizeWordRow(rawRow);
+  if (!normalized) {
+    return removeLocalWordById(rawRow.id);
+  }
+  const targetId = String(normalized.id);
+  const existingIdx = customDictRows.findIndex((row) => String(row.id) === targetId);
+  if (existingIdx !== -1) {
+    const existing = customDictRows[existingIdx];
+    if (
+      existing.rawPerkataan === normalized.rawPerkataan &&
+      existing.perkataan === normalized.perkataan &&
+      existing.ditambah_oleh === normalized.ditambah_oleh &&
+      existing.created_at === normalized.created_at
+    ) {
+      return false;
+    }
+    const nextRows = [...customDictRows];
+    nextRows[existingIdx] = normalized;
+    customDictRows = sortRowsByIdAsc(nextRows);
+    return true;
+  }
+  customDictRows = sortRowsByIdAsc([...customDictRows, normalized]);
+  return true;
+}
+
+function removeLocalCorrectionById(rowId) {
+  if (rowId === undefined || rowId === null) {
+    return false;
+  }
+  const targetId = String(rowId);
+  const nextRows = customTypoRows.filter((row) => String(row.id) !== targetId);
+  if (nextRows.length === customTypoRows.length) {
+    return false;
+  }
+  customTypoRows = nextRows;
+  return true;
+}
+
+function upsertLocalCorrectionRow(rawRow) {
+  if (!rawRow || rawRow.id === undefined || rawRow.id === null) {
+    return false;
+  }
+  const normalized = normalizeCorrectionRow(rawRow);
+  if (!normalized) {
+    return removeLocalCorrectionById(rawRow.id);
+  }
+  const targetId = String(normalized.id);
+  const existingIdx = customTypoRows.findIndex((row) => String(row.id) === targetId);
+  if (existingIdx !== -1) {
+    const existing = customTypoRows[existingIdx];
+    if (
+      existing.rawKataSalah === normalized.rawKataSalah &&
+      existing.rawKataBetul === normalized.rawKataBetul &&
+      existing.kata_salah === normalized.kata_salah &&
+      existing.kata_betul === normalized.kata_betul &&
+      existing.ditambah_oleh === normalized.ditambah_oleh &&
+      existing.created_at === normalized.created_at
+    ) {
+      return false;
+    }
+    const nextRows = [...customTypoRows];
+    nextRows[existingIdx] = normalized;
+    customTypoRows = sortRowsByIdAsc(nextRows);
+    return true;
+  }
+  customTypoRows = sortRowsByIdAsc([...customTypoRows, normalized]);
+  return true;
 }
 
 function emitDictionaryUpdate(reason = 'updated', extra = {}) {
-  customDataVersion += 1;
-  syncEngineData();
+  const engineChanged = Boolean(
+    setSpellcheckCustomData({
+      words: customDictWords,
+      typoMap: customTypoMap
+    })
+  );
+  if (engineChanged) {
+    customDataVersion += 1;
+  }
   const detail = {
     reason,
     version: customDataVersion,
+    engineChanged,
     wordCount: customDictWords.size,
     typoCount: customTypoMap.size,
     ...extra
@@ -93,6 +328,7 @@ function emitDictionaryUpdate(reason = 'updated', extra = {}) {
       return;
     }
   });
+  return engineChanged;
 }
 
 function hasActiveStaffSession(session = null) {
@@ -268,10 +504,16 @@ export function getCustomCorrectionRows() {
 }
 
 export function loadCustomDictionary(forceReload = false) {
-  if (customDictLoadPromise && !forceReload) {
-    return customDictLoadPromise;
+  if (!forceReload) {
+    if (customDictLoadPromise) {
+      return customDictLoadPromise;
+    }
+    if (customDictLoaded) {
+      return Promise.resolve(new Set(customDictWords));
+    }
   }
 
+  clearCustomDictReloadTimer();
   customDictFetchSeq += 1;
   const seq = customDictFetchSeq;
 
@@ -293,26 +535,27 @@ export function loadCustomDictionary(forceReload = false) {
         return new Set(customDictWords);
       }
 
-      customDictWords.clear();
-      customDictRows = [];
-
+      const nextRows = [];
       data.forEach((row) => {
-        const rawPerkataan = String(row?.perkataan || '');
-        const clean = normalizeSpellPhrase(rawPerkataan);
-        if (clean) {
-          customDictWords.add(clean);
-          customDictRows.push({
-            id: row.id,
-            rawPerkataan,
-            perkataan: clean,
-            ditambah_oleh: String(row?.ditambah_oleh || 'SISTEM').trim(),
-            created_at: row?.created_at || null
-          });
+        const normalized = normalizeWordRow(row);
+        if (normalized) {
+          nextRows.push(normalized);
         }
       });
+      sortRowsByIdAsc(nextRows);
+
+      const rowsChanged = !areWordRowsEqual(customDictRows, nextRows);
+      const prevWords = new Set(customDictWords);
+      customDictRows = nextRows;
+      rebuildCustomDictWordsFromRows();
+      const wordsChanged =
+        prevWords.size !== customDictWords.size ||
+        Array.from(customDictWords).some((word) => !prevWords.has(word));
 
       customDictLoaded = true;
-      emitDictionaryUpdate('dictionary-loaded');
+      if (rowsChanged || wordsChanged) {
+        emitDictionaryUpdate('dictionary-loaded');
+      }
       return new Set(customDictWords);
     } catch {
       return new Set(customDictWords);
@@ -328,10 +571,16 @@ export function loadCustomDictionary(forceReload = false) {
 }
 
 export function loadCustomCorrections(forceReload = false) {
-  if (customTypoLoadPromise && !forceReload) {
-    return customTypoLoadPromise;
+  if (!forceReload) {
+    if (customTypoLoadPromise) {
+      return customTypoLoadPromise;
+    }
+    if (customTypoLoaded) {
+      return Promise.resolve(new Map(customTypoMap));
+    }
   }
 
+  clearCustomTypoReloadTimer();
   customTypoFetchSeq += 1;
   const seq = customTypoFetchSeq;
 
@@ -353,32 +602,29 @@ export function loadCustomCorrections(forceReload = false) {
         return new Map(customTypoMap);
       }
 
-      customTypoMap.clear();
-      customTypoRows = [];
-
+      const nextRows = [];
       data.forEach((row) => {
-        const rawKataSalah = String(row?.kata_salah || '');
-        const rawKataBetul = String(row?.kata_betul || '');
-        const cleanSalah = normalizeSpellPhrase(rawKataSalah);
-        const cleanBetul = normalizeSpellPhrase(rawKataBetul);
-        if (cleanSalah && cleanBetul) {
-          if (!customTypoMap.has(cleanSalah)) {
-            customTypoMap.set(cleanSalah, cleanBetul);
-          }
-          customTypoRows.push({
-            id: row.id,
-            rawKataSalah,
-            rawKataBetul,
-            kata_salah: cleanSalah,
-            kata_betul: cleanBetul,
-            ditambah_oleh: String(row?.ditambah_oleh || 'SISTEM').trim(),
-            created_at: row?.created_at || null
-          });
+        const normalized = normalizeCorrectionRow(row);
+        if (normalized) {
+          nextRows.push(normalized);
         }
       });
+      sortRowsByIdAsc(nextRows);
+
+      const rowsChanged = !areCorrectionRowsEqual(customTypoRows, nextRows);
+      const prevMap = new Map(customTypoMap);
+      customTypoRows = nextRows;
+      rebuildCustomTypoMapFromRows();
+      const mapChanged =
+        prevMap.size !== customTypoMap.size ||
+        Array.from(customTypoMap.entries()).some(
+          ([key, val]) => !prevMap.has(key) || prevMap.get(key) !== val
+        );
 
       customTypoLoaded = true;
-      emitDictionaryUpdate('corrections-loaded');
+      if (rowsChanged || mapChanged) {
+        emitDictionaryUpdate('corrections-loaded');
+      }
       return new Map(customTypoMap);
     } catch {
       return new Map(customTypoMap);
@@ -456,10 +702,11 @@ export function suggestSpellCompletions(rawPrefix, limit = 6) {
 }
 
 export function isWordAlreadyInAnyDictionary(word) {
-  const clean = normalizeSpellPhrase(word);
+  const rawTrimmed = String(word || '').replace(/\s+/g, ' ').trim();
+  const clean = normalizeSpellPhrase(rawTrimmed);
   if (!clean) return true;
   if (customDictWords.has(clean)) return true;
-  return isKnownWord(clean, customDictWords, null, customTypoMap);
+  return isKnownWord(rawTrimmed, customDictWords, null, customTypoMap);
 }
 
 export async function addCustomWord(word, session = null) {
@@ -483,6 +730,9 @@ export async function addCustomWord(word, session = null) {
     if (isDuplicateKeyError(error)) {
       customDictWords.add(normalized);
       emitDictionaryUpdate('word-exists', { word: normalized });
+      if (!customDictRows.some((row) => row.perkataan === normalized)) {
+        scheduleCustomDictReload();
+      }
       return { inserted: false, alreadyExisted: true, word: normalized };
     }
     throw error;
@@ -490,7 +740,7 @@ export async function addCustomWord(word, session = null) {
 
   customDictWords.add(normalized);
   emitDictionaryUpdate('word-added', { word: normalized });
-  loadCustomDictionary(true).catch(() => {});
+  scheduleCustomDictReload();
   return { inserted: true, alreadyExisted: false, word: normalized };
 }
 
@@ -507,6 +757,16 @@ export async function deleteCustomWord(rawWord, session = null) {
     p_role: creds.role
   });
   if (error) throw error;
+
+  const cleanNormalized = normalizeSpellPhrase(cleanWord);
+  const nextRows = customDictRows.filter(
+    (row) => row.rawPerkataan !== cleanWord && row.perkataan !== cleanNormalized
+  );
+  if (nextRows.length !== customDictRows.length) {
+    customDictRows = nextRows;
+    rebuildCustomDictWordsFromRows();
+    emitDictionaryUpdate('word-deleted', { word: cleanNormalized });
+  }
   return true;
 }
 
@@ -521,7 +781,13 @@ export async function deleteCustomWordById(rowId, rawWord = '', session = null) 
       p_email: creds.email,
       p_role: creds.role
     });
-    if (!error) return true;
+    if (!error) {
+      if (removeLocalWordById(numericId)) {
+        rebuildCustomDictWordsFromRows();
+        emitDictionaryUpdate('word-deleted', { id: numericId });
+      }
+      return true;
+    }
 
     const errCode = String(error.code || '');
     const errMsg = String(error.message || '').toLowerCase();
@@ -544,14 +810,30 @@ export async function cleanupDuplicateCustomWords(duplicateEntries, session = nu
     .map((item) => Number(item?.id))
     .filter((idVal) => Number.isFinite(idVal) && idVal > 0);
 
+  if (targetIds.length === 0) {
+    return 0;
+  }
+
   const { data, error } = await client.rpc('cleanup_kamus_ejaan_duplicates', {
-    p_ids: targetIds.length > 0 ? targetIds : null,
+    p_ids: targetIds,
     p_email: creds.email,
     p_role: creds.role
   });
 
   if (!error) {
-    return typeof data === 'number' ? data : targetIds.length;
+    const removedCount = typeof data === 'number' ? data : targetIds.length;
+    if (removedCount === targetIds.length && removedCount > 0) {
+      const idSet = new Set(targetIds.map(String));
+      const nextRows = customDictRows.filter((row) => !idSet.has(String(row.id)));
+      if (nextRows.length !== customDictRows.length) {
+        customDictRows = nextRows;
+        rebuildCustomDictWordsFromRows();
+        emitDictionaryUpdate('words-cleaned', { count: removedCount });
+      }
+    } else if (removedCount > 0) {
+      scheduleCustomDictReload();
+    }
+    return removedCount;
   }
 
   const errCode = String(error.code || '');
@@ -579,17 +861,23 @@ export async function addCustomCorrection(rawWrong, rawRight, session = null) {
     return {
       inserted: false,
       alreadyExisted: false,
+      isExactDuplicate: false,
+      isConflict: false,
       kata_salah: cleanSalah,
       kata_betul: cleanBetul
     };
   }
 
   if (customTypoMap.has(cleanSalah)) {
+    const existingBetul = customTypoMap.get(cleanSalah);
+    const isExactPair = existingBetul === cleanBetul;
     return {
       inserted: false,
       alreadyExisted: true,
+      isExactDuplicate: isExactPair,
+      isConflict: !isExactPair,
       kata_salah: cleanSalah,
-      kata_betul: customTypoMap.get(cleanSalah)
+      kata_betul: existingBetul
     };
   }
 
@@ -604,13 +892,23 @@ export async function addCustomCorrection(rawWrong, rawRight, session = null) {
 
   if (error) {
     if (isDuplicateKeyError(error)) {
-      customTypoMap.set(cleanSalah, cleanBetul);
+      const hasExisting = customTypoMap.has(cleanSalah);
+      const existingBetul = hasExisting ? customTypoMap.get(cleanSalah) : cleanBetul;
+      if (!hasExisting) {
+        customTypoMap.set(cleanSalah, cleanBetul);
+      }
       emitDictionaryUpdate('correction-exists', { kata_salah: cleanSalah });
+      if (!customTypoRows.some((row) => row.kata_salah === cleanSalah)) {
+        scheduleCustomTypoReload();
+      }
+      const isExactPair = existingBetul === cleanBetul;
       return {
         inserted: false,
         alreadyExisted: true,
+        isExactDuplicate: isExactPair,
+        isConflict: !isExactPair,
         kata_salah: cleanSalah,
-        kata_betul: cleanBetul
+        kata_betul: existingBetul
       };
     }
     throw error;
@@ -621,10 +919,12 @@ export async function addCustomCorrection(rawWrong, rawRight, session = null) {
     kata_salah: cleanSalah,
     kata_betul: cleanBetul
   });
-  loadCustomCorrections(true).catch(() => {});
+  scheduleCustomTypoReload();
   return {
     inserted: true,
     alreadyExisted: false,
+    isExactDuplicate: false,
+    isConflict: false,
     kata_salah: cleanSalah,
     kata_betul: cleanBetul
   };
@@ -640,6 +940,11 @@ export async function deleteCustomCorrectionById(rowId, session = null) {
     p_role: creds.role
   });
   if (error) throw error;
+
+  if (removeLocalCorrectionById(numericId)) {
+    rebuildCustomTypoMapFromRows();
+    emitDictionaryUpdate('correction-deleted', { id: numericId });
+  }
   return true;
 }
 
@@ -654,14 +959,31 @@ export async function cleanupDuplicateCustomCorrections(duplicateEntries, sessio
     .map((item) => Number(item?.id))
     .filter((idVal) => Number.isFinite(idVal) && idVal > 0);
 
+  if (targetIds.length === 0) {
+    return 0;
+  }
+
   const { data, error } = await client.rpc('cleanup_kamus_pembetulan_duplicates', {
-    p_ids: targetIds.length > 0 ? targetIds : null,
+    p_ids: targetIds,
     p_email: creds.email,
     p_role: creds.role
   });
 
   if (error) throw error;
-  return typeof data === 'number' ? data : targetIds.length;
+
+  const removedCount = typeof data === 'number' ? data : targetIds.length;
+  if (removedCount === targetIds.length && removedCount > 0) {
+    const idSet = new Set(targetIds.map(String));
+    const nextRows = customTypoRows.filter((row) => !idSet.has(String(row.id)));
+    if (nextRows.length !== customTypoRows.length) {
+      customTypoRows = nextRows;
+      rebuildCustomTypoMapFromRows();
+      emitDictionaryUpdate('corrections-cleaned', { count: removedCount });
+    }
+  } else if (removedCount > 0) {
+    scheduleCustomTypoReload();
+  }
+  return removedCount;
 }
 
 export function analyzeCustomDictionaryEntries(rows = customDictRows) {
@@ -672,7 +994,8 @@ export function analyzeCustomDictionaryEntries(rows = customDictRows) {
     if (!isRepeatedInTable) {
       seenNormalized.add(normalized);
     }
-    const isBuiltInDup = !isRepeatedInTable && isBuiltInDictionaryWord(normalized);
+    const rawForCheck = row.rawPerkataan || normalized;
+    const isBuiltInDup = !isRepeatedInTable && isBuiltInDictionaryWord(rawForCheck);
     const isDuplicate = isRepeatedInTable || isBuiltInDup;
     let duplicateLabel = 'UNIK';
     if (isRepeatedInTable) {
@@ -695,39 +1018,63 @@ export function analyzeCustomDictionaryEntries(rows = customDictRows) {
 }
 
 export function analyzeCustomCorrectionEntries(rows = customTypoRows) {
-  const seenSalah = new Set();
+  const seenPairs = new Set();
+  const seenSalahToBetul = new Map();
   return rows.map((row) => {
     const normalizedSalah = row.kata_salah;
-    const isRepeatedInTable = seenSalah.has(normalizedSalah);
-    if (!isRepeatedInTable) {
-      seenSalah.add(normalizedSalah);
+    const normalizedBetul = row.kata_betul;
+    const pairKey = `${normalizedSalah}\u0000${normalizedBetul}`;
+    const isExactDuplicate = seenPairs.has(pairKey);
+    const hasSeenSalah = seenSalahToBetul.has(normalizedSalah);
+    const firstBetul = hasSeenSalah ? seenSalahToBetul.get(normalizedSalah) : null;
+    const isConflict = !isExactDuplicate && hasSeenSalah && firstBetul !== normalizedBetul;
+
+    if (!isExactDuplicate) {
+      seenPairs.add(pairKey);
     }
-    const isSameWord = normalizedSalah === row.kata_betul;
+    if (!hasSeenSalah) {
+      seenSalahToBetul.set(normalizedSalah, normalizedBetul);
+    }
+
+    const isSameWord = normalizedSalah === normalizedBetul;
+    const rawSalahForCheck = row.rawKataSalah || normalizedSalah;
     const isAlreadyValidWord =
-      !isRepeatedInTable &&
+      !isExactDuplicate &&
       !normalizedSalah.includes(' ') &&
-      (customDictWords.has(normalizedSalah) || isBuiltInDictionaryWord(normalizedSalah));
-    const isDuplicate = isRepeatedInTable || isSameWord || isAlreadyValidWord;
+      (customDictWords.has(normalizedSalah) || isBuiltInDictionaryWord(rawSalahForCheck));
+
+    let statusKey = 'UNIQUE';
     let duplicateLabel = 'UNIK';
-    if (isRepeatedInTable) {
-      duplicateLabel = 'DUPLICATE (BERGANDA)';
+    if (isExactDuplicate) {
+      statusKey = 'EXACT_DUP';
+      duplicateLabel = 'DUPLICATE (SALINAN SAMA)';
+    } else if (isConflict) {
+      statusKey = 'CONFLICT';
+      duplicateLabel = 'KONFLIK (KATA SILAP SAMA)';
     } else if (isSameWord) {
-      duplicateLabel = 'DUPLICATE (KATA SAMA)';
+      statusKey = 'SAME_WORD';
+      duplicateLabel = 'KATA SAMA';
     } else if (isAlreadyValidWord) {
-      duplicateLabel = 'DUPLICATE (KAMUS SAH)';
+      statusKey = 'VALID_WORD';
+      duplicateLabel = 'SEDIA ADA (KAMUS SAH)';
     }
+
     return {
       id: row.id,
       rawKataSalah: row.rawKataSalah,
       rawKataBetul: row.rawKataBetul,
       kata_salah: normalizedSalah,
-      kata_betul: row.kata_betul,
+      kata_betul: normalizedBetul,
       ditambah_oleh: row.ditambah_oleh,
       created_at: row.created_at,
-      isRepeatedInTable,
+      isRepeatedInTable: isExactDuplicate,
+      isExactDuplicate,
+      isConflict,
+      conflictingBetul: isConflict ? firstBetul : null,
       isSameWord,
       isAlreadyValidWord,
-      isDuplicate,
+      isDuplicate: isExactDuplicate,
+      statusKey,
       duplicateLabel
     };
   });
@@ -830,7 +1177,7 @@ export async function scanMemosForSpelling(memos, options = {}) {
   return { tajuk: titleResults, dari: dariResults };
 }
 
-export async function updateMemoSpellField(memoId, scope, newValue, session = null) {
+export async function updateMemoSpellField(memoId, scope, newValue, session = null, options = {}) {
   const rawScope = normalizeSpellScope(scope);
   if (rawScope === 'DARI' && !isSuperAdminUser(session)) {
     throw new Error(
@@ -857,22 +1204,39 @@ export async function updateMemoSpellField(memoId, scope, newValue, session = nu
   }
 
   const updatePayload = { [meta.dbField]: cleanValue };
-  const { error } = await client
+  const { data: updatedData, error } = await client
     .from('memo_rekod')
     .update(updatePayload)
-    .eq('id', memoId);
+    .eq('id', memoId)
+    .select('*')
+    .maybeSingle();
 
   if (error) {
     throw error;
   }
 
-  await CacheService.clearStore('memo_rekod').catch(() => {});
+  const persistedRow =
+    updatedData && updatedData.id !== undefined && updatedData.id !== null
+      ? updatedData
+      : options?.existingMemo &&
+          options.existingMemo.id !== undefined &&
+          options.existingMemo.id !== null
+        ? { ...options.existingMemo, ...updatePayload }
+        : null;
+
+  if (persistedRow) {
+    await CacheService.upsertRecord('memo_rekod', persistedRow).catch(() => {});
+  } else {
+    await CacheService.clearStore('memo_rekod').catch(() => {});
+  }
+
   const remainingIssues = analyzeTitleSpelling(cleanValue, customDictWords);
 
   return {
     id: memoId,
     field: meta.dbField,
     value: cleanValue,
+    updatedRow: persistedRow,
     remainingIssues
   };
 }
@@ -907,6 +1271,7 @@ export async function applyBulkSpellFieldFixes(candidates, scope, session = null
   let failCount = 0;
   const updatedItems = [];
   const clearedIds = [];
+  const persistedRows = [];
 
   for (let i = 0; i < list.length; i += 1) {
     const item = list[i];
@@ -936,18 +1301,30 @@ export async function applyBulkSpellFieldFixes(candidates, scope, session = null
       continue;
     }
 
-    const { error } = await client
+    const { data: updatedData, error } = await client
       .from('memo_rekod')
       .update({ [meta.dbField]: cleanValue })
-      .eq('id', item.memo.id);
+      .eq('id', item.memo.id)
+      .select('*')
+      .maybeSingle();
 
     if (!error) {
       successCount += 1;
+      const persistedRow =
+        updatedData && updatedData.id !== undefined && updatedData.id !== null
+          ? updatedData
+          : item.memo && item.memo.id !== undefined && item.memo.id !== null
+            ? { ...item.memo, [meta.dbField]: cleanValue }
+            : null;
+      if (persistedRow) {
+        persistedRows.push(persistedRow);
+      }
       const remainingIssues = analyzeTitleSpelling(cleanValue, customDictWords);
       updatedItems.push({
         id: item.memo.id,
         field: meta.dbField,
         value: cleanValue,
+        updatedRow: persistedRow,
         remainingIssues
       });
       if (remainingIssues.length === 0) {
@@ -958,7 +1335,11 @@ export async function applyBulkSpellFieldFixes(candidates, scope, session = null
     }
   }
 
-  if (successCount > 0) {
+  if (persistedRows.length > 0) {
+    await Promise.all(
+      persistedRows.map((row) => CacheService.upsertRecord('memo_rekod', row).catch(() => {}))
+    );
+  } else if (successCount > 0) {
     await CacheService.clearStore('memo_rekod').catch(() => {});
   }
 
@@ -967,6 +1348,7 @@ export async function applyBulkSpellFieldFixes(candidates, scope, session = null
 
 async function cleanupCustomDictChannel(resetBackoff = true) {
   if (resetBackoff) {
+    clearCustomDictReloadTimer();
     if (customDictReconnectTimer !== null) {
       globalThis.clearTimeout(customDictReconnectTimer);
       customDictReconnectTimer = null;
@@ -987,6 +1369,7 @@ async function cleanupCustomDictChannel(resetBackoff = true) {
 
 async function cleanupCustomTypoChannel(resetBackoff = true) {
   if (resetBackoff) {
+    clearCustomTypoReloadTimer();
     if (customTypoReconnectTimer !== null) {
       globalThis.clearTimeout(customTypoReconnectTimer);
       customTypoReconnectTimer = null;
@@ -1095,22 +1478,36 @@ async function subscribeCustomDictionaryRealtime(forceResubscribe = false) {
             (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') &&
             payload.new?.perkataan
           ) {
-            const addedWord = normalizeSpellPhrase(payload.new.perkataan);
-            const alreadyExists = customDictWords.has(addedWord);
-            if (addedWord) {
-              customDictWords.add(addedWord);
-              customDictLoaded = true;
-              if (!alreadyExists) {
-                emitDictionaryUpdate('realtime-word-added', { word: addedWord });
+            if (customDictLoaded && payload.new.id !== undefined && payload.new.id !== null) {
+              clearCustomDictReloadTimer();
+              const rowsChanged = upsertLocalWordRow(payload.new);
+              if (rowsChanged) {
+                rebuildCustomDictWordsFromRows();
+                emitDictionaryUpdate(
+                  payload.eventType === 'INSERT'
+                    ? 'realtime-word-added'
+                    : 'realtime-word-updated',
+                  { id: payload.new.id, word: normalizeSpellPhrase(payload.new.perkataan) }
+                );
               }
+              return;
             }
-            loadCustomDictionary(true);
+            const addedWord = normalizeSpellPhrase(payload.new.perkataan);
+            if (addedWord && !customDictWords.has(addedWord)) {
+              customDictWords.add(addedWord);
+              emitDictionaryUpdate('realtime-word-added', { word: addedWord });
+            }
+            scheduleCustomDictReload();
           } else if (payload.eventType === 'DELETE') {
             const deletedId = payload.old?.id;
             if (deletedId !== undefined && deletedId !== null) {
-              customDictRows = customDictRows.filter((row) => String(row.id) !== String(deletedId));
+              if (removeLocalWordById(deletedId)) {
+                rebuildCustomDictWordsFromRows();
+                emitDictionaryUpdate('realtime-word-deleted', { id: deletedId });
+              }
+              return;
             }
-            loadCustomDictionary(true);
+            scheduleCustomDictReload();
           }
         }
       );
@@ -1191,8 +1588,46 @@ async function subscribeCustomCorrectionsRealtime(forceResubscribe = false) {
           schema: getTargetSchema(),
           table: 'memo_kamus_pembetulan'
         },
-        () => {
-          loadCustomCorrections(true);
+        (payload) => {
+          if (!payload || !payload.eventType) return;
+          if (
+            (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') &&
+            payload.new?.kata_salah &&
+            payload.new?.kata_betul
+          ) {
+            if (
+              customTypoLoaded &&
+              payload.new.id !== undefined &&
+              payload.new.id !== null
+            ) {
+              clearCustomTypoReloadTimer();
+              const rowsChanged = upsertLocalCorrectionRow(payload.new);
+              if (rowsChanged) {
+                rebuildCustomTypoMapFromRows();
+                emitDictionaryUpdate(
+                  payload.eventType === 'INSERT'
+                    ? 'realtime-correction-added'
+                    : 'realtime-correction-updated',
+                  {
+                    id: payload.new.id,
+                    kata_salah: normalizeSpellPhrase(payload.new.kata_salah)
+                  }
+                );
+              }
+              return;
+            }
+            scheduleCustomTypoReload();
+          } else if (payload.eventType === 'DELETE') {
+            const deletedId = payload.old?.id;
+            if (deletedId !== undefined && deletedId !== null) {
+              if (removeLocalCorrectionById(deletedId)) {
+                rebuildCustomTypoMapFromRows();
+                emitDictionaryUpdate('realtime-correction-deleted', { id: deletedId });
+              }
+              return;
+            }
+            scheduleCustomTypoReload();
+          }
         }
       );
 

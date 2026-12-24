@@ -180,20 +180,51 @@ export function clearAnalysisCache() {
   titleAnalysisCache.clear();
 }
 
+function areSetsEqual(setA, setB) {
+  if (setA.size !== setB.size) return false;
+  for (const value of setA) {
+    if (!setB.has(value)) return false;
+  }
+  return true;
+}
+
+function areMapsEqual(mapA, mapB) {
+  if (mapA.size !== mapB.size) return false;
+  for (const [key, value] of mapA.entries()) {
+    if (!mapB.has(key) || mapB.get(key) !== value) return false;
+  }
+  return true;
+}
+
 export function setSpellcheckCustomData({ words, typoMap } = {}) {
-  if (words instanceof Set) {
-    activeCustomDictWords = new Set(words);
-  } else if (Array.isArray(words)) {
-    activeCustomDictWords = new Set(words.map(normalizeSpellPhrase).filter(Boolean));
+  let hasChanged = false;
+
+  if (words instanceof Set || Array.isArray(words)) {
+    const nextWords =
+      words instanceof Set
+        ? words
+        : new Set(words.map(normalizeSpellPhrase).filter(Boolean));
+    if (!areSetsEqual(activeCustomDictWords, nextWords)) {
+      activeCustomDictWords = new Set(nextWords);
+      hasChanged = true;
+    }
   }
 
   if (typoMap instanceof Map) {
-    activeCustomTypoMap = new Map(typoMap);
-    cachedSortedPhraseEntries = buildSortedPhraseEntries(activeCustomTypoMap);
+    if (!areMapsEqual(activeCustomTypoMap, typoMap)) {
+      activeCustomTypoMap = new Map(typoMap);
+      cachedSortedPhraseEntries = buildSortedPhraseEntries(activeCustomTypoMap);
+      hasChanged = true;
+    }
+  }
+
+  if (!hasChanged) {
+    return false;
   }
 
   customDataVersion += 1;
   titleAnalysisCache.clear();
+  return true;
 }
 
 export function setOfficerNames(pegawaiList) {
@@ -382,7 +413,7 @@ export function isAcronymToken(rawToken, contextInfo = null, customTypoMapOverri
   }
 
   if (
-    /^[eiEI][A-Z]{2,}[A-Za-z0-9]*$/.test(token) ||
+    /^[ei][A-Z]{2,}[A-Za-z0-9]*$/.test(token) ||
     /^[a-z]{1,2}[A-Z]{2,}[A-Za-z0-9]*$/.test(token)
   ) {
     return true;
@@ -407,7 +438,8 @@ export function isAcronymToken(rawToken, contextInfo = null, customTypoMapOverri
 }
 
 export function isBuiltInDictionaryWord(rawWord) {
-  const upper = normalizeSpellPhrase(rawWord);
+  const rawNormalized = normalizeSpellApostrophes(rawWord).replace(/\s+/g, ' ').trim();
+  const upper = rawNormalized.toUpperCase();
   if (!upper) return false;
   if (upper.length <= 1) return true;
   if (/\d/.test(upper)) return true;
@@ -417,7 +449,7 @@ export function isBuiltInDictionaryWord(rawWord) {
   if (cachedOfficerNameTokens.has(upper)) return true;
   if (MALAYSIAN_GIVEN_NAMES.has(upper)) return true;
   if (hasCommonTypo(upper)) return false;
-  if (isAcronymToken(upper, null, new Map())) return true;
+  if (isAcronymToken(rawNormalized, null, new Map())) return true;
   if (isValidMalayWord(upper)) return true;
   if (isValidEnglishWord(upper)) return true;
   return false;
@@ -446,10 +478,11 @@ export function isKnownWord(
   if (hasCommonTypo(upper) || typoMap.has(upper)) return false;
   if (isAcronymToken(rawWord, contextInfo, typoMap)) return true;
 
-  if (upper.includes('-')) {
-    const parts = upper.split('-').filter(Boolean);
+  const normalizedRaw = normalizeSpellApostrophes(rawWord);
+  if (normalizedRaw.includes('-')) {
+    const parts = normalizedRaw.split('-').filter(Boolean);
     if (parts.length > 1) {
-      if (HYPHEN_PREFIXES.includes(parts[0])) {
+      if (HYPHEN_PREFIXES.includes(parts[0].toUpperCase())) {
         return isKnownWord(parts.slice(1).join('-'), customDict, contextInfo, typoMap);
       }
       return parts.every((part) => isKnownWord(part, customDict, contextInfo, typoMap));
@@ -780,9 +813,12 @@ export function analyzeTitleSpelling(titleText, customDictOverride = null, optio
     ) {
       continue;
     }
+    const originalTokenTrimmed = normalizeSpellApostrophes(token).replace(/^\.+|\.+$/g, '');
+    const tokenForKnownCheck = originalTokenTrimmed || item.cleanAlpha || token;
+
     if (token.includes('/')) {
       if (/\d/.test(token) || PERSON_RELATION_MARKERS.has(item.cleanAlpha)) continue;
-      const slashParts = item.cleanAlpha.split('/').filter(Boolean);
+      const slashParts = tokenForKnownCheck.split('/').filter(Boolean);
       if (
         slashParts.length > 1 &&
         slashParts.every((part) => isKnownWord(part, activeDict, contextInfo, activeTypoMap))
@@ -791,7 +827,7 @@ export function analyzeTitleSpelling(titleText, customDictOverride = null, optio
       }
     }
     if (token.includes('&')) {
-      const ampParts = item.cleanAlpha.split('&').filter(Boolean);
+      const ampParts = tokenForKnownCheck.split('&').filter(Boolean);
       if (
         ampParts.length > 1 &&
         ampParts.every((part) => isKnownWord(part, activeDict, contextInfo, activeTypoMap))
@@ -805,7 +841,7 @@ export function analyzeTitleSpelling(titleText, customDictOverride = null, optio
       }
     }
 
-    if (!isKnownWord(item.cleanAlpha || token, activeDict, contextInfo, activeTypoMap)) {
+    if (!isKnownWord(tokenForKnownCheck, activeDict, contextInfo, activeTypoMap)) {
       const upperToken = (item.cleanAlpha || token).toUpperCase();
       issues.push({
         word: upperToken,
