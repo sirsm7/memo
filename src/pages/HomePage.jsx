@@ -20,8 +20,12 @@ function MenuCard({
   accentClass,
   iconWrapClass,
   badgeText,
+  badgeCount = 0,
+  badgeCountLabel = '',
   onClick
 }) {
+  const safeBadgeCount = Math.max(0, Number(badgeCount) || 0);
+
   return (
     <button
       type="button"
@@ -35,10 +39,21 @@ function MenuCard({
           >
             <Icon className="w-7 h-7" aria-hidden="true" />
           </div>
-          {badgeText && (
-            <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-              {badgeText}
-            </span>
+          {(safeBadgeCount > 0 || badgeText) && (
+            <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0">
+              {safeBadgeCount > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[22px] h-6 px-2.5 rounded-full text-[11px] font-extrabold bg-amber-700 text-white tabular-nums whitespace-nowrap shrink-0">
+                  {badgeCountLabel
+                    ? `${safeBadgeCount} ${badgeCountLabel}`
+                    : safeBadgeCount}
+                </span>
+              )}
+              {badgeText && (
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
+                  {badgeText}
+                </span>
+              )}
+            </div>
           )}
         </div>
         <div>
@@ -65,15 +80,18 @@ function MenuCard({
 export function HomePage({
   session = null,
   onNavigate,
-  onOpenLogin,
-  onLogout,
   memoCount = 0,
-  pegawaiCount = 0
+  pegawaiCount = 0,
+  pendingDelegationCount = 0
 }) {
   const isAdmin = isSystemAdminUser(session);
   const isManager = isManagerUser(session);
   const isPerakam = isPerakamUser(session);
   const hasStaffSession = Boolean(session?.email && session?.role);
+  const safePendingDelegationCount = Math.max(
+    0,
+    Number(pendingDelegationCount) || 0
+  );
 
   const handleSelectTab = (tabName) => {
     if (typeof onNavigate === 'function') {
@@ -137,6 +155,8 @@ export function HomePage({
         iconWrapClass:
           'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-400',
         badgeText: isManager ? session.role : 'Delegasi',
+        badgeCount: safePendingDelegationCount,
+        badgeCountLabel: 'belum diagih',
         onClick: () => handleSelectTab('tppd')
       });
     }
@@ -218,27 +238,7 @@ export function HomePage({
               </span>
             </div>
           )}
-          {hasStaffSession ? (
-            typeof onLogout === 'function' && (
-              <button
-                type="button"
-                onClick={onLogout}
-                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-950 dark:text-red-300 border border-red-200 dark:border-red-800 transition-colors cursor-pointer"
-              >
-                Log Keluar
-              </button>
-            )
-          ) : (
-            typeof onOpenLogin === 'function' && (
-              <button
-                type="button"
-                onClick={onOpenLogin}
-                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white shadow-xs transition-colors duration-150 cursor-pointer"
-              >
-                Log Masuk Staf
-              </button>
-            )
-          )}
+          
         </div>
       </div>
 
@@ -254,6 +254,8 @@ export function HomePage({
             accentClass={card.accentClass}
             iconWrapClass={card.iconWrapClass}
             badgeText={card.badgeText}
+            badgeCount={card.badgeCount}
+            badgeCountLabel={card.badgeCountLabel}
             onClick={card.onClick}
           />
         ))}

@@ -51,7 +51,13 @@ import {
   subscribeDbStatus,
   verifyDatabaseConnection
 } from './lib/config.js';
-import { formatDateMY, stripSektorCode } from './lib/formatters.js';
+import {
+  formatDateMY,
+  isPendingManagerMemo,
+  normalizeEmail,
+  normalizeRole,
+  stripSektorCode
+} from './lib/formatters.js';
 import { CacheService } from './lib/idb-cache.js';
 import { RealtimeService } from './lib/realtime.js';
 import {
@@ -745,6 +751,42 @@ function MemoAppShell() {
     });
   };
 
+  const pendingDelegationCount = useMemo(() => {
+    if (!session || !canAccessTab('tppd', session)) {
+      return 0;
+    }
+    const list = Array.isArray(memos) ? memos.filter(Boolean) : [];
+    if (isSystemAdminUser(session)) {
+      return list.filter((m) => isPendingManagerMemo(m)).length;
+    }
+    const normalizedRole = normalizeRole(session?.role);
+    const managerUnit = String(session?.managerUnit || '').trim();
+    if (normalizedRole === 'TPPD') {
+      const activeSessionEmail = normalizeEmail(session?.email);
+      if (!managerUnit || !activeSessionEmail) {
+        return 0;
+      }
+      return list.filter((m) => {
+        if (!isPendingManagerMemo(m)) return false;
+        const unitMatch = String(m.unit || '').trim() === managerUnit;
+        const emailMatch = String(m.emel_penerima || '')
+          .toLowerCase()
+          .includes(activeSessionEmail);
+        return unitMatch && emailMatch;
+      }).length;
+    }
+    const managerSektor = String(session?.managerSektor || '').trim();
+    if (!managerSektor || !managerUnit) {
+      return 0;
+    }
+    return list.filter(
+      (m) =>
+        isPendingManagerMemo(m) &&
+        String(m.sektor || '').trim() === managerSektor &&
+        String(m.unit || '').trim() === managerUnit
+    ).length;
+  }, [memos, session]);
+
   const navItems = useMemo(() => {
     const items = [{ key: 'utama', label: 'Utama', icon: Home }];
 
@@ -758,7 +800,13 @@ function MemoAppShell() {
     );
 
     if (session && canAccessTab('tppd', session)) {
-      items.push({ key: 'tppd', label: 'Delegasi', icon: ClipboardList });
+      items.push({
+        key: 'tppd',
+        label: 'Delegasi',
+        icon: ClipboardList,
+        badge: pendingDelegationCount,
+        badgeClass: 'bg-amber-700 text-white'
+      });
     }
     if (session && canAccessTab('admin', session)) {
       items.push({ key: 'admin', label: 'Pentadbir', icon: ShieldCheck });
@@ -772,7 +820,7 @@ function MemoAppShell() {
 
     items.push({ key: 'about', label: 'Tentang', icon: Info });
     return items;
-  }, [session, spellcheckIssueCount]);
+  }, [session, pendingDelegationCount, spellcheckIssueCount]);
 
   const showSyncBar =
     dbState.initialized && dbState.connected && isLoadingData && memos.length === 0;
@@ -847,9 +895,9 @@ function MemoAppShell() {
                     <span className="hidden md:inline">{item.label}</span>
                     {typeof item.badge === 'number' && item.badge > 0 && (
                       <span
-                        className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-extrabold bg-red-600 text-white tabular-nums ${
-                          isActive ? 'ring-1 ring-white/40' : ''
-                        }`}
+                        className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-extrabold tabular-nums ${
+                          item.badgeClass || 'bg-red-600 text-white'
+                        } ${isActive ? 'ring-1 ring-white/40' : ''}`}
                       >
                         {item.badge}
                       </span>
@@ -936,13 +984,9 @@ function MemoAppShell() {
           <HomePage
             session={session}
             onNavigate={handleNavigate}
-            onOpenLogin={() => {
-              setLoginInfoMessage('');
-              setLoginOpen(true);
-            }}
-            onLogout={handleLogout}
             memoCount={memos.length}
             pegawaiCount={pegawaiList.length}
+            pendingDelegationCount={pendingDelegationCount}
           />
         ) : activeTab === 'daftar' ? (
           <RegisterPage
@@ -1003,13 +1047,9 @@ function MemoAppShell() {
           <HomePage
             session={session}
             onNavigate={handleNavigate}
-            onOpenLogin={() => {
-              setLoginInfoMessage('');
-              setLoginOpen(true);
-            }}
-            onLogout={handleLogout}
             memoCount={memos.length}
             pegawaiCount={pegawaiList.length}
+            pendingDelegationCount={pendingDelegationCount}
           />
         )}
       </main>
