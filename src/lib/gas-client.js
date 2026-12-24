@@ -5,11 +5,11 @@ import {
   resolveFileMimeType
 } from './formatters.js';
 
-export const MAX_UPLOAD_SIZE_MB = 5;
+export const MAX_UPLOAD_SIZE_MB = 10;
 export const MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024;
 
 const DEFAULT_GAS_TIMEOUT_MS = 45000;
-const UPLOAD_GAS_TIMEOUT_MS = 60000;
+const UPLOAD_GAS_TIMEOUT_MS = 120000;
 
 function createRequestSignal(externalSignal, timeoutMs) {
   const controller = new AbortController();

@@ -254,7 +254,32 @@ export async function loginStaff(email, password) {
   let adminRecord = null;
   let isSupabaseAuthSession = false;
 
-  if (client.auth && typeof client.auth.signInWithPassword === 'function') {
+  const { data: rpcRows, error: rpcError } = await client.rpc('verify_staff_login', {
+    p_email: cleanEmail,
+    p_password: cleanPass
+  });
+
+  if (rpcError) {
+    const msgLower = String(rpcError.message || '').toLowerCase();
+    if (
+      msgLower.includes('fetch') ||
+      msgLower.includes('network') ||
+      msgLower.includes('timeout')
+    ) {
+      await verifyDatabaseConnection({ silent: true });
+      throw new Error('Sambungan ke pangkalan data terputus semasa pengesahan.');
+    }
+    throw new Error('Emel atau Kata Laluan salah.');
+  }
+
+  const matched = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+  const matchedRole = matched?.email ? normalizeRole(matched.role) : '';
+  const shouldTrySupabaseAuth =
+    client.auth &&
+    typeof client.auth.signInWithPassword === 'function' &&
+    (!matched?.email || matchedRole === 'SUPER ADMIN');
+
+  if (shouldTrySupabaseAuth) {
     const { data: authData, error: authError } = await client.auth.signInWithPassword({
       email: cleanEmail,
       password: cleanPass
@@ -282,25 +307,6 @@ export async function loginStaff(email, password) {
   }
 
   if (!adminRecord) {
-    const { data: rpcRows, error: rpcError } = await client.rpc('verify_staff_login', {
-      p_email: cleanEmail,
-      p_password: cleanPass
-    });
-
-    if (rpcError) {
-      const msgLower = String(rpcError.message || '').toLowerCase();
-      if (
-        msgLower.includes('fetch') ||
-        msgLower.includes('network') ||
-        msgLower.includes('timeout')
-      ) {
-        await verifyDatabaseConnection({ silent: true });
-        throw new Error('Sambungan ke pangkalan data terputus semasa pengesahan.');
-      }
-      throw new Error('Emel atau Kata Laluan salah.');
-    }
-
-    const matched = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
     if (!matched || !matched.email) {
       throw new Error('Emel atau Kata Laluan salah.');
     }

@@ -26,12 +26,115 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+const MAX_UPLOAD_SIZE_MB = 10;
+const MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024;
+const MAX_EMAIL_SUBJECT_CHARS = 200;
+const MAX_EMAIL_SUBJECT_UTF8_BYTES = 200;
+
 function sanitizeSafeUrl(url) {
   const cleanUrl = String(url || '').trim();
   if (/^https?:\/\//i.test(cleanUrl)) {
     return escapeHtml(cleanUrl);
   }
   return '#';
+}
+
+function getUtf8CharByteLength(ch) {
+  const cp = ch.codePointAt(0);
+  if (cp <= 0x7f) return 1;
+  if (cp <= 0x7ff) return 2;
+  if (cp <= 0xffff) return 3;
+  return 4;
+}
+
+function countUtf8Bytes(text) {
+  let total = 0;
+  const chars = Array.from(String(text || ''));
+  for (let i = 0; i < chars.length; i += 1) {
+    total += getUtf8CharByteLength(chars[i]);
+  }
+  return total;
+}
+
+function sanitizeEmailSubject(rawSubject, prefix) {
+  const cleanPrefix = String(prefix || '')
+    .replace(/[\r\n\t\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  const fullPrefix = cleanPrefix ? cleanPrefix + ' ' : '';
+
+  const cleanBody = String(rawSubject || '')
+    .replace(/[\r\n\t\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim() || 'TIADA TAJUK';
+
+  const combined = fullPrefix + cleanBody;
+  const combinedChars = Array.from(combined);
+  if (
+    combined.length <= MAX_EMAIL_SUBJECT_CHARS &&
+    countUtf8Bytes(combined) <= MAX_EMAIL_SUBJECT_UTF8_BYTES
+  ) {
+    return combined;
+  }
+
+  const ellipsis = '...';
+  const maxChars = MAX_EMAIL_SUBJECT_CHARS - ellipsis.length;
+  const maxBytes = MAX_EMAIL_SUBJECT_UTF8_BYTES - ellipsis.length;
+  const targetChars = maxChars - fullPrefix.length;
+  const targetBytes = maxBytes - countUtf8Bytes(fullPrefix);
+
+  if (targetChars <= 0 || targetBytes <= 0) {
+    let fallback = '';
+    let usedFallbackChars = 0;
+    let usedFallbackBytes = 0;
+    for (let i = 0; i < combinedChars.length; i += 1) {
+      const ch = combinedChars[i];
+      const chLen = ch.length;
+      const chBytes = getUtf8CharByteLength(ch);
+      if (usedFallbackChars + chLen > maxChars || usedFallbackBytes + chBytes > maxBytes) {
+        break;
+      }
+      fallback += ch;
+      usedFallbackChars += chLen;
+      usedFallbackBytes += chBytes;
+    }
+    return fallback.trim() + ellipsis;
+  }
+
+  const bodyChars = Array.from(cleanBody);
+  let truncated = '';
+  let usedChars = 0;
+  let usedBytes = 0;
+
+  for (let i = 0; i < bodyChars.length; i += 1) {
+    const ch = bodyChars[i];
+    const chLen = ch.length;
+    const chBytes = getUtf8CharByteLength(ch);
+    if (usedChars + chLen > targetChars || usedBytes + chBytes > targetBytes) {
+      break;
+    }
+    truncated += ch;
+    usedChars += chLen;
+    usedBytes += chBytes;
+  }
+
+  let trimmedBody = truncated.replace(/\s+$/g, '');
+  const lastSpace = trimmedBody.lastIndexOf(' ');
+  if (lastSpace > Math.floor(trimmedBody.length * 0.6)) {
+    trimmedBody = trimmedBody.slice(0, lastSpace).trim();
+  }
+
+  return fullPrefix + trimmedBody + ellipsis;
+}
+
+function deleteCalendarEventObjectSafe(event) {
+  try {
+    if (event && typeof event.deleteEvent === 'function') {
+      event.deleteEvent();
+    }
+  } catch {
+    return;
+  }
 }
 
 function doPost(e) {
@@ -83,12 +186,29 @@ function doPost(e) {
 
 function handleUpload(formData) {
   const cfg = getScriptConfig();
-  const fileBase64 = formData.fileBase64;
-  const fileName = String(formData.fileName || 'dokumen').trim();
+  const cleanBase64 = String(formData.fileBase64 || '').replace(/\s+/g, '');
+  if (!cleanBase64) {
+    throw new Error('Fail muat naik kosong atau tidak sah.');
+  }
+
+  const paddingLen = cleanBase64.endsWith('==') ? 2 : (cleanBase64.endsWith('=') ? 1 : 0);
+  const estimatedBytes = Math.floor((cleanBase64.length * 3) / 4) - paddingLen;
+  if (estimatedBytes > MAX_UPLOAD_SIZE_BYTES) {
+    throw new Error(`Saiz fail melebihi had maksimum ${MAX_UPLOAD_SIZE_MB}MB di pelayan.`);
+  }
+
+  const fileName = String(formData.fileName || 'dokumen').trim() || 'dokumen';
   const mimeType = formData.fileMimeType;
 
   const resolvedMimeType = mimeType || 'application/octet-stream';
-  const rawBytes = Utilities.base64Decode(fileBase64);
+  const rawBytes = Utilities.base64Decode(cleanBase64);
+  if (!rawBytes || rawBytes.length <= 0) {
+    throw new Error('Fail yang dinyahkod kosong dan tidak boleh dimuat naik.');
+  }
+  if (rawBytes.length > MAX_UPLOAD_SIZE_BYTES) {
+    throw new Error(`Saiz fail melebihi had maksimum ${MAX_UPLOAD_SIZE_MB}MB di pelayan.`);
+  }
+
   const blob = Utilities.newBlob(rawBytes, resolvedMimeType, fileName);
 
   const parentFolder = DriveApp.getFolderById(cfg.DRIVE_PARENT_FOLDER_ID);
@@ -133,61 +253,66 @@ function handleNotify(data) {
     sendInvites: true
   });
 
-  event.setColor(colorId);
+  try {
+    event.setColor(colorId);
 
-  if (emailArray.length > 0) {
-    const subject = tajuk;
-    const picNames = (data.namaArray && data.namaArray.length > 0) ? data.namaArray.join(', ') : 'Pegawai Penerima';
-    const safeTajuk = escapeHtml(tajuk);
-    const safePicNames = escapeHtml(picNames);
-    const safeRujukan = escapeHtml(rujukan);
-    const safeSektorUnit = escapeHtml(`${sektor} ${unit ? '(' + unit + ')' : ''}`);
-    const safeFileUrl = sanitizeSafeUrl(fileUrl);
-    const safeWebAppUrl = sanitizeSafeUrl(cfg.WEB_APP_URL);
+    if (emailArray.length > 0) {
+      const subject = sanitizeEmailSubject(tajuk);
+      const picNames = (data.namaArray && data.namaArray.length > 0) ? data.namaArray.join(', ') : 'Pegawai Penerima';
+      const safeTajuk = escapeHtml(tajuk);
+      const safePicNames = escapeHtml(picNames);
+      const safeRujukan = escapeHtml(rujukan);
+      const safeSektorUnit = escapeHtml(`${sektor} ${unit ? '(' + unit + ')' : ''}`);
+      const safeFileUrl = sanitizeSafeUrl(fileUrl);
+      const safeWebAppUrl = sanitizeSafeUrl(cfg.WEB_APP_URL);
 
-    const htmlBody = `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden;">
-        <div style="background-color: #059669; padding: 20px; text-align: center;">
-          <h2 style="color: white; margin: 0;">MEMO &amp; SURAT BAHARU</h2>
-          <p style="color: #d1fae5; margin: 5px 0 0 0; font-size: 14px;">Tindakan dan Perhatian Anda Diperlukan</p>
-        </div>
-        <div style="padding: 30px; background-color: #ffffff;">
-          <p style="color: #334155; font-size: 16px; margin-top: 0;">Assalamualaikum dan Salam Sejahtera,</p>
-          <p style="color: #475569; line-height: 1.6;">Harap maklum, anda telah ditugaskan sebagai <b>Pegawai Penerima (PIC)</b> untuk dokumen rasmi berikut. Sila ambil tindakan segera.</p>
-
-          <div style="background-color: #ecfdf5; border-left: 4px solid #10b981; padding: 15px; margin: 20px 0;">
-            <p style="margin: 0 0 10px 0;"><strong>Perkara:</strong> ${safeTajuk}</p>
-            <p style="margin: 0 0 10px 0;"><strong>Ditugaskan kepada:</strong> ${safePicNames}</p>
-            <p style="margin: 0 0 10px 0;"><strong>No. Rujukan:</strong> ${safeRujukan}</p>
-            <p style="margin: 0 0 10px 0;"><strong>Sektor/Unit:</strong> ${safeSektorUnit}</p>
-            <p style="margin: 0;"><strong>Salinan Asal:</strong> <a href="${safeFileUrl}" style="color: #059669; text-decoration: none; font-weight: bold;">Lihat / Muat Turun Dokumen</a></p>
+      const htmlBody = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden;">
+          <div style="background-color: #059669; padding: 20px; text-align: center;">
+            <h2 style="color: white; margin: 0;">MEMO &amp; SURAT BAHARU</h2>
+            <p style="color: #d1fae5; margin: 5px 0 0 0; font-size: 14px;">Tindakan dan Perhatian Anda Diperlukan</p>
           </div>
+          <div style="padding: 30px; background-color: #ffffff;">
+            <p style="color: #334155; font-size: 16px; margin-top: 0;">Assalamualaikum dan Salam Sejahtera,</p>
+            <p style="color: #475569; line-height: 1.6;">Harap maklum, anda telah ditugaskan sebagai <b>Pegawai Penerima (PIC)</b> untuk dokumen rasmi berikut. Sila ambil tindakan segera.</p>
 
-          <p style="color: #475569; font-size: 13px; line-height: 1.6;"><em>Sistem juga telah menjana jemputan RSVP terus ke kalendar rasmi anda. Sila sahkan penerimaan di kalendar atau layari pautan sistem di bawah.</em></p>
+            <div style="background-color: #ecfdf5; border-left: 4px solid #10b981; padding: 15px; margin: 20px 0;">
+              <p style="margin: 0 0 10px 0;"><strong>Perkara:</strong> ${safeTajuk}</p>
+              <p style="margin: 0 0 10px 0;"><strong>Ditugaskan kepada:</strong> ${safePicNames}</p>
+              <p style="margin: 0 0 10px 0;"><strong>No. Rujukan:</strong> ${safeRujukan}</p>
+              <p style="margin: 0 0 10px 0;"><strong>Sektor/Unit:</strong> ${safeSektorUnit}</p>
+              <p style="margin: 0;"><strong>Salinan Asal:</strong> <a href="${safeFileUrl}" style="color: #059669; text-decoration: none; font-weight: bold;">Lihat / Muat Turun Dokumen</a></p>
+            </div>
 
-          <div style="text-align: center; margin: 30px 0;">
-            <a href="${safeWebAppUrl}" style="background-color: #059669; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Akses Sistem Pangkalan Data</a>
+            <p style="color: #475569; font-size: 13px; line-height: 1.6;"><em>Sistem juga telah menjana jemputan RSVP terus ke kalendar rasmi anda. Sila sahkan penerimaan di kalendar atau layari pautan sistem di bawah.</em></p>
+
+            <div style="text-align: center; margin: 30px 0;">
+              <a href="${safeWebAppUrl}" style="background-color: #059669; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Akses Sistem Pangkalan Data</a>
+            </div>
           </div>
         </div>
-      </div>
-    `;
+      `;
 
-    const effectiveUser = Session.getEffectiveUser().getEmail();
-    const bccList = [effectiveUser].filter(e => e && e.trim() !== '').join(',');
-    MailApp.sendEmail({
-      to: emailArray.join(','),
-      bcc: bccList,
-      subject: subject,
-      htmlBody: htmlBody,
-      name: 'Sistem Memo@AG'
-    });
+      const effectiveUser = Session.getEffectiveUser().getEmail();
+      const bccList = [effectiveUser].filter(e => e && e.trim() !== '').join(',');
+      MailApp.sendEmail({
+        to: emailArray.join(','),
+        bcc: bccList,
+        subject: subject,
+        htmlBody: htmlBody,
+        name: 'Sistem Memo@AG'
+      });
+    }
+
+    return {
+      status: 'success',
+      calendarEventId: event.getId(),
+      message: 'Kalendar dan Emel RSVP dihantar.'
+    };
+  } catch (notifyErr) {
+    deleteCalendarEventObjectSafe(event);
+    throw notifyErr;
   }
-
-  return {
-    status: 'success',
-    calendarEventId: event.getId(),
-    message: 'Kalendar dan Emel RSVP dihantar.'
-  };
 }
 
 function handleNotifyManager(data) {
@@ -217,66 +342,81 @@ function handleNotifyManager(data) {
     sendInvites: true
   });
 
-  event.setColor(colorId);
+  try {
+    event.setColor(colorId);
 
-  const subject = tajuk;
-  const safeTajuk = escapeHtml(tajuk);
-  const safeRujukan = escapeHtml(rujukan);
-  const safeUnitSektor = escapeHtml(unit || sektor);
-  const safeFileUrl = sanitizeSafeUrl(fileUrl);
-  const safeMagicLink = sanitizeSafeUrl(magicLink);
+    const subject = sanitizeEmailSubject(tajuk);
+    const safeTajuk = escapeHtml(tajuk);
+    const safeRujukan = escapeHtml(rujukan);
+    const safeUnitSektor = escapeHtml(unit || sektor);
+    const safeFileUrl = sanitizeSafeUrl(fileUrl);
+    const safeMagicLink = sanitizeSafeUrl(magicLink);
 
-  const htmlBody = `
-    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden;">
-      <div style="background-color: #4f46e5; padding: 20px; text-align: center;">
-        <h2 style="color: white; margin: 0;">MEMO &amp; SURAT BAHARU</h2>
-        <p style="color: #e0e7ff; margin: 5px 0 0 0; font-size: 14px;">Memerlukan Pengesahan &amp; Penugasan Anda</p>
-      </div>
-      <div style="padding: 30px; background-color: #ffffff;">
-        <p style="color: #334155; font-size: 16px; margin-top: 0;">Assalamualaikum dan Salam Sejahtera,</p>
-        <p style="color: #475569; line-height: 1.6;">Terdapat satu (1) dokumen baharu yang didaftarkan di dalam sistem dan telah dihalakan ke sektor/unit anda. Sila tetapkan Pegawai Bertanggungjawab (PIC) dengan kadar segera.</p>
-
-        <div style="background-color: #f8fafc; border-left: 4px solid #6366f1; padding: 15px; margin: 20px 0;">
-          <p style="margin: 0 0 10px 0;"><strong>Tajuk:</strong> ${safeTajuk}</p>
-          <p style="margin: 0 0 10px 0;"><strong>Rujukan:</strong> ${safeRujukan}</p>
-          <p style="margin: 0 0 10px 0;"><strong>Unit Sasaran:</strong> ${safeUnitSektor}</p>
-          <p style="margin: 0;"><strong>Salinan Asal:</strong> <a href="${safeFileUrl}" style="color: #4f46e5; text-decoration: none; font-weight: bold;">Lihat Dokumen</a></p>
+    const htmlBody = `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden;">
+        <div style="background-color: #4f46e5; padding: 20px; text-align: center;">
+          <h2 style="color: white; margin: 0;">MEMO &amp; SURAT BAHARU</h2>
+          <p style="color: #e0e7ff; margin: 5px 0 0 0; font-size: 14px;">Memerlukan Pengesahan &amp; Penugasan Anda</p>
         </div>
+        <div style="padding: 30px; background-color: #ffffff;">
+          <p style="color: #334155; font-size: 16px; margin-top: 0;">Assalamualaikum dan Salam Sejahtera,</p>
+          <p style="color: #475569; line-height: 1.6;">Terdapat satu (1) dokumen baharu yang didaftarkan di dalam sistem dan telah dihalakan ke sektor/unit anda. Sila tetapkan Pegawai Bertanggungjawab (PIC) dengan kadar segera.</p>
 
-        <div style="text-align: center; margin: 30px 0;">
-          <a href="${safeMagicLink}" style="background-color: #4f46e5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Log Masuk &amp; Tugaskan PIC</a>
+          <div style="background-color: #f8fafc; border-left: 4px solid #6366f1; padding: 15px; margin: 20px 0;">
+            <p style="margin: 0 0 10px 0;"><strong>Tajuk:</strong> ${safeTajuk}</p>
+            <p style="margin: 0 0 10px 0;"><strong>Rujukan:</strong> ${safeRujukan}</p>
+            <p style="margin: 0 0 10px 0;"><strong>Unit Sasaran:</strong> ${safeUnitSektor}</p>
+            <p style="margin: 0;"><strong>Salinan Asal:</strong> <a href="${safeFileUrl}" style="color: #4f46e5; text-decoration: none; font-weight: bold;">Lihat Dokumen</a></p>
+          </div>
+
+          <div style="text-align: center; margin: 30px 0;">
+            <a href="${safeMagicLink}" style="background-color: #4f46e5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Log Masuk &amp; Tugaskan PIC</a>
+          </div>
         </div>
       </div>
-    </div>
-  `;
+    `;
 
-  if (emailArray.length > 0) {
-    const effectiveUser = Session.getEffectiveUser().getEmail();
-    const bccList = [effectiveUser, cfg.ADMIN_NOTIFICATION_EMAIL].filter(e => e && e.trim() !== '').join(',');
-    MailApp.sendEmail({
-      to: emailArray.join(','),
-      bcc: bccList,
-      subject: subject,
-      htmlBody: htmlBody,
-      name: 'Sistem Memo@AG'
-    });
+    if (emailArray.length > 0) {
+      const effectiveUser = Session.getEffectiveUser().getEmail();
+      const bccList = [effectiveUser, cfg.ADMIN_NOTIFICATION_EMAIL].filter(e => e && e.trim() !== '').join(',');
+      MailApp.sendEmail({
+        to: emailArray.join(','),
+        bcc: bccList,
+        subject: subject,
+        htmlBody: htmlBody,
+        name: 'Sistem Memo@AG'
+      });
+    }
+  } catch (notifyErr) {
+    deleteCalendarEventObjectSafe(event);
+    throw notifyErr;
   }
 
-  sendAdminDelegationAlert({
-    emailArray: emailArray,
-    sektor: sektor,
-    unit: unit,
-    rujukan: rujukan,
-    tajuk: tajuk,
-    fileUrl: fileUrl,
-    magicLink: magicLink,
-    calendarEventId: event.getId()
-  }, cfg);
+  const calendarEventId = event.getId();
+  let adminAlertSent = true;
+  if (cfg.ADMIN_NOTIFICATION_EMAIL) {
+    try {
+      sendAdminDelegationAlert({
+        emailArray: emailArray,
+        sektor: sektor,
+        unit: unit,
+        rujukan: rujukan,
+        tajuk: tajuk,
+        fileUrl: fileUrl,
+        magicLink: magicLink,
+        calendarEventId: calendarEventId
+      }, cfg);
+    } catch {
+      adminAlertSent = false;
+    }
+  }
 
   return {
     status: 'success',
-    calendarEventId: event.getId(),
-    message: 'Kalendar dan Emel Pengurusan berjaya dihantar.'
+    calendarEventId: calendarEventId,
+    message: adminAlertSent
+      ? 'Kalendar dan Emel Pengurusan berjaya dihantar.'
+      : 'Kalendar dan Emel Pengurusan berjaya dihantar, tetapi pemakluman admin gagal.'
   };
 }
 
@@ -295,7 +435,7 @@ function sendAdminDelegationAlert(data, cfg) {
   const calendarEventId = data.calendarEventId || '';
   const delegationList = emailArray.length > 0 ? emailArray.join(', ') : 'Tiada emel delegasi direkodkan';
 
-  const subject = tajuk;
+  const subject = sanitizeEmailSubject(tajuk);
   const safeTajuk = escapeHtml(tajuk);
   const safeRujukan = escapeHtml(rujukan);
   const safeSektorUnit = escapeHtml(`${sektor} ${unit ? '(' + unit + ')' : ''}`);
@@ -351,7 +491,7 @@ function handleNotifyExtraEmailsOnly(data) {
     return { status: 'success', message: 'Tiada emel tambahan baharu. Tiada notifikasi dihantar.' };
   }
 
-  const subject = tajuk;
+  const subject = sanitizeEmailSubject(tajuk);
   const delegasiName = data.delegasiNama || 'Pengurusan Sektor / Unit';
   const picNamesArray = Array.isArray(data.picNames) ? data.picNames : [];
   const picNamesStr = newEmailsArray.map((email, index) => picNamesArray[index] || email).join(', ');
@@ -435,7 +575,7 @@ function handleNotifyDelegationSelfConfirmation(data) {
     ? 'Anda telah memilih diri sendiri sebagai PIC tindakan bagi dokumen ini. Rekod delegasi telah ditutup dan tindakan telah direkodkan dalam sistem.'
     : 'Anda telah memilih diri sendiri bersama PIC tambahan. Rekod delegasi telah ditutup, dan PIC tambahan yang berkaitan telah dimaklumkan melalui emel.';
 
-  const subject = tajuk;
+  const subject = sanitizeEmailSubject(tajuk);
   const safeDelegasiNama = escapeHtml(delegasiNama);
   const safeTajuk = escapeHtml(tajuk);
   const safeRujukan = escapeHtml(rujukan);
@@ -654,7 +794,7 @@ function handleNotifyMemoUpdated(data) {
     };
   }
 
-  const subject = '[KEMASKINI] ' + cleanTajuk;
+  const subject = sanitizeEmailSubject(cleanTajuk, '[KEMASKINI]');
   const picNamesStr = cleanNames.length > 0 ? cleanNames.join(', ') : 'Pegawai Penerima';
   const sektorUnitText = `${sektor}${unit ? ' (' + unit + ')' : ''}`;
   const safeTajuk = escapeHtml(cleanTajuk);
