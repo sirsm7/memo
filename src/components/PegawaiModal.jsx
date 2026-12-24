@@ -309,7 +309,7 @@ export function PegawaiModal({
             aria-invalid={Boolean(errorMessage) || undefined}
             aria-describedby={errorMessage ? errorBoxId : undefined}
             placeholder="CTH: AHMAD BIN ABU"
-            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm font-semibold text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm font-semibold text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
           />
         </div>
 
@@ -326,7 +326,7 @@ export function PegawaiModal({
             onChange={handleSektorChange}
             required
             disabled={isSubmitting}
-            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
           >
             <option value="">-- PILIH SEKTOR --</option>
             {sektorOptions.map((item) => (
@@ -355,7 +355,7 @@ export function PegawaiModal({
                 }}
                 disabled={isSubmitting}
                 placeholder="MASUKKAN SEKTOR BARU (CTH: 01 SEKTOR PENGURUSAN)"
-                className="w-full min-h-[44px] px-3.5 py-2.5 border border-indigo-400 dark:border-indigo-700 rounded-lg text-sm font-semibold uppercase-input bg-indigo-50 dark:bg-indigo-950/40 text-slate-800 dark:text-slate-100 placeholder-indigo-400 dark:placeholder-indigo-300/70 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                className="w-full min-h-[44px] px-3.5 py-2.5 border border-teal-400 dark:border-teal-700 rounded-lg text-sm font-semibold uppercase-input bg-teal-50 dark:bg-teal-950/40 text-slate-800 dark:text-slate-100 placeholder-teal-600/70 dark:placeholder-teal-300/70 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
               />
             </div>
           )}
@@ -374,7 +374,7 @@ export function PegawaiModal({
             onChange={handleUnitChange}
             required
             disabled={isSubmitting}
-            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
           >
             <option value="">-- PILIH UNIT --</option>
             {unitOptions.map((item) => (
@@ -403,7 +403,7 @@ export function PegawaiModal({
                 }}
                 disabled={isSubmitting}
                 placeholder="MASUKKAN UNIT BARU"
-                className="w-full min-h-[44px] px-3.5 py-2.5 border border-indigo-400 dark:border-indigo-700 rounded-lg text-sm font-semibold uppercase-input bg-indigo-50 dark:bg-indigo-950/40 text-slate-800 dark:text-slate-100 placeholder-indigo-400 dark:placeholder-indigo-300/70 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                className="w-full min-h-[44px] px-3.5 py-2.5 border border-teal-400 dark:border-teal-700 rounded-lg text-sm font-semibold uppercase-input bg-teal-50 dark:bg-teal-950/40 text-slate-800 dark:text-slate-100 placeholder-teal-600/70 dark:placeholder-teal-300/70 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
               />
             </div>
           )}
@@ -430,7 +430,7 @@ export function PegawaiModal({
             required
             disabled={isSubmitting}
             placeholder="cth@moe.gov.my"
-            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
           />
         </div>
 
@@ -446,7 +446,7 @@ export function PegawaiModal({
           <button
             type="submit"
             disabled={isSubmitting}
-            className="min-h-[44px] px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            className="min-h-[44px] px-6 py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-bold rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-colors duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {isSubmitting ? (
               <>

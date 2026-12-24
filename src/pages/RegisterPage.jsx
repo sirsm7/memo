@@ -808,7 +808,7 @@ export function RegisterPage({
     <section className="p-5 sm:p-8 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700 pb-4">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+          <p className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
             Pendaftaran Rekod
           </p>
           <h1 className="text-xl sm:text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight">
@@ -844,9 +844,9 @@ export function RegisterPage({
           </div>
         )}
 
-        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs">
+        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
-            <h2 className="text-sm font-extrabold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider">
+            <h2 className="text-sm font-extrabold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
               Langkah 1: Muat Naik Salinan Dokumen <span className="text-red-500">*</span>
             </h2>
             {isUploadReady && (
@@ -864,9 +864,9 @@ export function RegisterPage({
             }}
             onDragLeave={() => setIsDragOver(false)}
             onDrop={handleDrop}
-            className={`border-2 border-dashed rounded-xl p-5 sm:p-6 text-center transition-colors ${
+            className={`border-2 border-dashed rounded-xl p-5 sm:p-6 text-center transition-colors duration-150 ${
               isDragOver
-                ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
+                ? 'border-teal-600 bg-teal-50/70 dark:border-teal-400 dark:bg-teal-950/40'
                 : isUploadReady
                   ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20'
                   : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40'
@@ -891,11 +891,11 @@ export function RegisterPage({
                 className="flex flex-col items-center gap-3 py-2"
               >
                 <Loader2
-                  className="w-8 h-8 text-indigo-600 dark:text-indigo-400 animate-spin motion-reduce:animate-none"
+                  className="w-8 h-8 text-teal-700 dark:text-teal-400 animate-spin motion-reduce:animate-none"
                   aria-hidden="true"
                 />
                 <div className="space-y-1">
-                  <p className="text-sm font-bold text-indigo-800 dark:text-indigo-200">
+                  <p className="text-sm font-bold text-teal-800 dark:text-teal-200">
                     {uploadStage || 'Memuat naik dokumen ke Google Drive...'}
                   </p>
                   {selectedFile && (
@@ -938,7 +938,7 @@ export function RegisterPage({
                     href={uploadedFileUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 inline-flex items-center gap-1.5"
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800 transition-colors duration-150 inline-flex items-center gap-1.5"
                   >
                     <span>Lihat Fail Drive</span>
                     <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -957,14 +957,14 @@ export function RegisterPage({
             ) : (
               <>
                 <UploadCloud
-                  className="w-8 h-8 mx-auto text-indigo-600 dark:text-indigo-400 mb-2"
+                  className="w-8 h-8 mx-auto text-teal-700 dark:text-teal-400 mb-2"
                   aria-hidden="true"
                 />
                 <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
                   Seret dan lepas fail di sini, atau{' '}
                   <label
                     htmlFor={fileInputId}
-                    className="inline-flex min-h-[44px] items-center text-indigo-600 dark:text-indigo-400 underline cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center text-teal-700 hover:text-teal-800 dark:text-teal-300 dark:hover:text-teal-200 underline transition-colors duration-150 cursor-pointer"
                   >
                     pilih fail daripada peranti
                   </label>
@@ -992,12 +992,12 @@ export function RegisterPage({
 
         <fieldset
           disabled={isStepLocked || isSubmitting}
-          className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs transition-opacity ${
+          className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs transition-opacity ${
             isStepLocked ? 'opacity-60' : ''
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
-            <h2 className="text-sm font-extrabold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider">
+            <h2 className="text-sm font-extrabold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
               Langkah 2: Maklumat Pendaftaran
             </h2>
             {isStepLocked && (
@@ -1051,12 +1051,12 @@ export function RegisterPage({
 
         <fieldset
           disabled={isStepLocked || isSubmitting}
-          className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs transition-opacity ${
+          className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs transition-opacity ${
             isStepLocked ? 'opacity-60' : ''
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
-            <h2 className="text-sm font-extrabold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider">
+            <h2 className="text-sm font-extrabold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
               Langkah 3: Butiran Surat &amp; Rekod Masa
             </h2>
             {isStepLocked && (
@@ -1087,7 +1087,7 @@ export function RegisterPage({
                 aria-describedby={errorMessage ? errorBoxId : undefined}
                 onChange={(e) => updateField('noRujukan', e.target.value)}
                 placeholder="CTH: KPM.600-1/2/3"
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm font-bold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm font-bold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 transition-colors duration-150 disabled:opacity-60"
               />
             </div>
 
@@ -1104,7 +1104,7 @@ export function RegisterPage({
                 value={form.noTambahan}
                 onChange={(e) => updateField('noTambahan', e.target.value)}
                 placeholder="Pilihan"
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 transition-colors duration-150 disabled:opacity-60"
               />
             </div>
 
@@ -1121,7 +1121,7 @@ export function RegisterPage({
                 required
                 value={form.tarikhSurat}
                 onChange={(e) => updateField('tarikhSurat', e.target.value)}
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm tabular-nums text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm tabular-nums text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 transition-colors duration-150 disabled:opacity-60"
               />
             </div>
 
@@ -1138,7 +1138,7 @@ export function RegisterPage({
                 required
                 value={form.tarikhTerima}
                 onChange={(e) => updateField('tarikhTerima', e.target.value)}
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm tabular-nums text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm tabular-nums text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 transition-colors duration-150 disabled:opacity-60"
               />
             </div>
 
@@ -1177,7 +1177,7 @@ export function RegisterPage({
                   setDariCaret(e.target.selectionStart ?? e.target.value.length);
                 }}
                 placeholder="CTH: BAHAGIAN PENGURUSAN SEKOLAH HARIAN"
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 transition-colors duration-150 disabled:opacity-60"
               />
               <SpellcheckAssistant
                 value={form.dari}
@@ -1237,7 +1237,7 @@ export function RegisterPage({
                   );
                 }}
                 placeholder="Masukkan tajuk rasmi surat atau memo..."
-                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 transition-colors duration-150 disabled:opacity-60"
               />
               <SpellcheckAssistant
                 value={form.tajukProgram}
@@ -1275,7 +1275,7 @@ export function RegisterPage({
         </fieldset>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
-          <div className="min-h-[24px] flex items-center text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+          <div className="min-h-[24px] flex items-center text-xs font-semibold text-teal-700 dark:text-teal-300">
             {isSubmitting && submitStage && (
               <span className="inline-flex items-center gap-2">
                 <Loader2
@@ -1305,7 +1305,7 @@ export function RegisterPage({
             <button
               type="submit"
               disabled={isStepLocked || isSubmitting}
-              className="min-h-[44px] px-6 py-2.5 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              className="min-h-[44px] px-6 py-2.5 rounded-xl text-sm font-bold bg-teal-700 hover:bg-teal-800 text-white shadow-sm inline-flex items-center justify-center gap-2 transition-colors duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {isSubmitting ? (
                 <>

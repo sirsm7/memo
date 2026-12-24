@@ -46,7 +46,7 @@ export class ErrorBoundary extends Component {
         <main
           role="alert"
           aria-live="assertive"
-          className="min-h-dvh bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex items-center justify-center p-4 sm:p-8"
+          className="min-h-dvh bg-canvas dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex items-center justify-center p-4 sm:p-8"
         >
           <section className="max-w-lg w-full bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-red-200 dark:border-red-900/60 p-6 sm:p-8 text-center">
             <div className="w-16 h-16 mx-auto mb-5 rounded-full bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 flex items-center justify-center">
@@ -78,7 +78,7 @@ export class ErrorBoundary extends Component {
               <button
                 type="button"
                 onClick={this.handleReload}
-                className="min-h-[44px] px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-xl shadow-sm transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="min-h-[44px] px-5 py-2.5 bg-teal-700 hover:bg-teal-800 text-white text-sm font-bold rounded-xl shadow-sm transition-colors duration-150 inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <RefreshCw className="w-4 h-4" aria-hidden="true" />
                 <span>Muat Semula Halaman</span>

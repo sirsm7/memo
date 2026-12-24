@@ -318,12 +318,12 @@ export function RecipientPicker({
         >
           {searchLabel}{' '}
           {searchHint && (
-            <span className="text-indigo-600 dark:text-indigo-400">{searchHint}</span>
+            <span className="text-teal-700 dark:text-teal-300">{searchHint}</span>
           )}
         </label>
         <div className="relative">
           <Search
-            className="w-4 h-4 text-indigo-500 dark:text-indigo-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            className="w-4 h-4 text-teal-700 dark:text-teal-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
             aria-hidden="true"
           />
           <input
@@ -345,7 +345,7 @@ export function RecipientPicker({
             aria-activedescendant={activeOptionId}
             aria-autocomplete="list"
             placeholder={resolvedSearchPlaceholder}
-            className="w-full min-h-[44px] pl-10 pr-11 py-2.5 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-colors text-sm font-semibold text-slate-800 dark:text-slate-100 placeholder-indigo-400 dark:placeholder-indigo-400/80 disabled:opacity-60 disabled:cursor-not-allowed"
+            className="w-full min-h-[44px] pl-10 pr-11 py-2.5 bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 focus:bg-white dark:focus:bg-slate-900 transition-colors duration-150 text-sm font-semibold text-slate-800 dark:text-slate-100 placeholder-teal-600/70 dark:placeholder-teal-300/70 disabled:opacity-60 disabled:cursor-not-allowed"
           />
           {searchQuery && !disabled && (
             <button
@@ -393,10 +393,10 @@ export function RecipientPicker({
                     aria-selected={isAlreadySelected}
                     onMouseEnter={() => setActiveOptionIdx(idx)}
                     onClick={() => handleSelectFromSearch(p)}
-                    className={`w-full min-h-[44px] text-left px-3.5 py-2.5 border-b last:border-b-0 border-slate-100 dark:border-slate-800 transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                    className={`w-full min-h-[44px] text-left px-3.5 py-2.5 border-b last:border-b-0 border-slate-100 dark:border-slate-800 transition-colors duration-150 cursor-pointer flex items-center justify-between gap-2 ${
                       isActive
-                        ? 'bg-indigo-50 dark:bg-indigo-950/60'
-                        : 'hover:bg-indigo-50/70 dark:hover:bg-indigo-950/40'
+                        ? 'bg-teal-50 dark:bg-teal-950/60'
+                        : 'hover:bg-teal-50/70 dark:hover:bg-teal-950/40'
                     }`}
                   >
                     <span className="min-w-0 flex-1">
@@ -433,7 +433,7 @@ export function RecipientPicker({
           onChange={handleSektorSelect}
           required={required}
           disabled={disabled}
-          className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100 dark:disabled:bg-slate-800 disabled:opacity-70 disabled:cursor-not-allowed transition-colors"
+          className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:bg-slate-100 dark:disabled:bg-slate-800 disabled:opacity-70 disabled:cursor-not-allowed transition-colors duration-150"
         >
           <option value="">{sektorPlaceholder}</option>
           {sektorOptions.map((opt) => (
@@ -457,7 +457,7 @@ export function RecipientPicker({
           onChange={handleUnitSelect}
           required={required}
           disabled={disabled || !sektor}
-          className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100 dark:disabled:bg-slate-800 disabled:opacity-70 disabled:cursor-not-allowed transition-colors"
+          className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:bg-slate-100 dark:disabled:bg-slate-800 disabled:opacity-70 disabled:cursor-not-allowed transition-colors duration-150"
         >
           <option value="">{sektor ? unitPlaceholder : unitDisabledPlaceholder}</option>
           {unitOptions.map((opt) => (
@@ -474,7 +474,7 @@ export function RecipientPicker({
             {recipientsLabel} {required && <span className="text-red-500">*</span>}
           </span>
           {selectedRecipients.length > 0 && (
-            <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
+            <span className="text-[11px] font-bold text-teal-800 dark:text-teal-300 tabular-nums">
               {selectedRecipients.length} dipilih
             </span>
           )}
@@ -482,7 +482,7 @@ export function RecipientPicker({
 
         <div
           aria-live="polite"
-          className="flex flex-wrap items-center gap-2 mb-3 min-h-[52px] p-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg shadow-xs focus-within:ring-2 focus-within:ring-indigo-500"
+          className="flex flex-wrap items-center gap-2 mb-3 min-h-[52px] p-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg shadow-xs focus-within:ring-2 focus-within:ring-teal-600 dark:focus-within:ring-teal-400"
         >
           {selectedRecipients.length === 0 ? (
             <span className="text-sm text-slate-500 dark:text-slate-400 italic px-1">
@@ -492,7 +492,7 @@ export function RecipientPicker({
             selectedRecipients.map((item) => (
               <span
                 key={normalizeEmail(item.emel)}
-                className="inline-flex items-center max-w-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 text-xs font-bold pl-3 pr-1 rounded-full border border-indigo-200 dark:border-indigo-800 shadow-xs"
+                className="inline-flex items-center max-w-full bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 text-xs font-bold pl-3 pr-1 rounded-full border border-teal-200 dark:border-teal-800 shadow-xs"
               >
                 <span className="truncate py-1.5">{item.nama}</span>
                 <button
@@ -500,7 +500,7 @@ export function RecipientPicker({
                   onClick={() => removeRecipient(item.emel)}
                   disabled={disabled}
                   aria-label={`Buang ${item.nama}`}
-                  className="ml-1 min-h-[36px] min-w-[36px] sm:min-h-[44px] sm:min-w-[44px] -my-1 flex items-center justify-center rounded-full text-indigo-500 hover:text-red-600 hover:bg-red-50 dark:text-indigo-300 dark:hover:text-red-400 dark:hover:bg-red-950/50 transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="ml-1 min-h-[36px] min-w-[36px] sm:min-h-[44px] sm:min-w-[44px] -my-1 flex items-center justify-center rounded-full text-teal-700 hover:text-red-600 hover:bg-red-50 dark:text-teal-300 dark:hover:text-red-400 dark:hover:bg-red-950/50 transition-colors duration-150 cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <X className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
@@ -523,7 +523,7 @@ export function RecipientPicker({
                   type="button"
                   onClick={handleToggleAllInUnit}
                   disabled={disabled || unitPegawaiList.length === 0}
-                  className="min-h-[44px] px-3 py-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-200 bg-indigo-100 hover:bg-indigo-200 dark:bg-indigo-950/70 dark:hover:bg-indigo-900/70 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="min-h-[44px] px-3 py-1.5 text-xs font-bold text-teal-800 dark:text-teal-200 bg-teal-100 hover:bg-teal-200 dark:bg-teal-950/70 dark:hover:bg-teal-900/70 rounded-lg transition-colors duration-150 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Pilih Semua / Batal
                 </button>
@@ -542,10 +542,10 @@ export function RecipientPicker({
                       <label
                         key={p.id ?? `${p.emel_rasmi}-${idx}`}
                         htmlFor={checkId}
-                        className={`min-h-[44px] flex items-center px-2.5 py-2 rounded-lg border transition-colors cursor-pointer select-none ${
+                        className={`min-h-[44px] flex items-center px-2.5 py-2 rounded-lg border transition-colors duration-150 cursor-pointer select-none ${
                           isChecked
-                            ? 'bg-indigo-50/90 dark:bg-indigo-950/50 border-indigo-200 dark:border-indigo-800'
-                            : 'border-transparent hover:bg-indigo-50/60 dark:hover:bg-slate-800/80 hover:border-indigo-100 dark:hover:border-slate-700'
+                            ? 'bg-teal-50/90 dark:bg-teal-950/50 border-teal-200 dark:border-teal-800'
+                            : 'border-transparent hover:bg-teal-50/60 dark:hover:bg-slate-800/80 hover:border-teal-100 dark:hover:border-slate-700'
                         } ${disabled ? 'opacity-60 cursor-not-allowed' : ''}`}
                       >
                         <input
@@ -554,7 +554,7 @@ export function RecipientPicker({
                           checked={isChecked}
                           disabled={disabled}
                           onChange={(event) => handleToggleRecipient(p, event.target.checked)}
-                          className="w-4 h-4 text-indigo-600 rounded border-slate-300 dark:border-slate-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                          className="w-4 h-4 accent-teal-700 dark:accent-teal-400 text-teal-700 rounded border-slate-300 dark:border-slate-600 focus:ring-teal-600 dark:focus:ring-teal-400 cursor-pointer shrink-0"
                         />
                         <span className="ml-3 text-sm font-medium text-slate-800 dark:text-slate-100 min-w-0 flex-1 break-words">
                           {p.nama}

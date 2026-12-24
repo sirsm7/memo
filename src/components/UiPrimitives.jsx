@@ -154,7 +154,7 @@ export function DbMaintenanceScreen({ reason = '', onRetry, isRetrying = false }
           type="button"
           onClick={onRetry}
           disabled={isRetrying || typeof onRetry !== 'function'}
-          className="min-h-[44px] px-6 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl shadow-sm transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+          className="min-h-[44px] px-6 py-3 bg-teal-700 hover:bg-teal-800 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl shadow-sm transition-colors duration-150 inline-flex items-center justify-center gap-2 cursor-pointer"
         >
           <RefreshCw
             className={`w-4 h-4 ${isRetrying ? 'animate-spin motion-reduce:animate-none' : ''}`}
@@ -244,7 +244,7 @@ export function PaginationBar({
         {' daripada '}
         <span className="font-bold text-slate-800 dark:text-slate-100">{safeTotal}</span>
         {` ${itemLabel} (Halaman `}
-        <span className="font-bold text-indigo-600 dark:text-indigo-400">{safePage}</span>
+        <span className="font-bold text-teal-700 dark:text-teal-300">{safePage}</span>
         {`/${totalPages})`}
       </p>
       <div className="flex items-center gap-2 shrink-0">
@@ -298,7 +298,7 @@ export function ThemeToggle({ theme = null, onToggle = null, className = '' }) {
       aria-pressed={isDark}
       aria-label={isDark ? 'Tukar ke mod cerah' : 'Tukar ke mod gelap'}
       title={isDark ? 'Mod Cerah' : 'Mod Gelap'}
-      className={`min-h-[44px] min-w-[44px] px-3 py-2 text-xs font-bold text-slate-600 hover:text-indigo-600 dark:text-slate-200 dark:hover:text-indigo-300 transition-colors bg-white dark:bg-slate-800 rounded-full shadow-sm border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center gap-1.5 cursor-pointer ${className}`}
+      className={`min-h-[44px] min-w-[44px] px-3 py-2 text-xs font-bold text-slate-600 hover:text-teal-700 hover:bg-teal-50/60 dark:text-slate-200 dark:hover:text-teal-300 dark:hover:bg-slate-700 transition-colors duration-150 bg-white dark:bg-slate-800 rounded-full shadow-sm border border-slate-200/80 dark:border-slate-700 inline-flex items-center justify-center gap-1.5 cursor-pointer ${className}`}
     >
       {isDark ? (
         <Sun className="w-4 h-4 text-amber-400" aria-hidden="true" />

@@ -26,7 +26,7 @@ function MenuCard({
     <button
       type="button"
       onClick={onClick}
-      className={`group text-left w-full bg-white dark:bg-slate-900 rounded-2xl p-6 sm:p-7 border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-lg transition-all cursor-pointer flex flex-col justify-between gap-5 focus:outline-none focus:ring-2 focus:ring-indigo-500 ${accentClass}`}
+      className={`group text-left w-full bg-white dark:bg-slate-900 rounded-2xl p-6 sm:p-7 border border-slate-200/80 dark:border-slate-800 shadow-sm hover:shadow-lg transition-all duration-150 cursor-pointer flex flex-col justify-between gap-5 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 ${accentClass}`}
     >
       <div className="space-y-4">
         <div className="flex items-start justify-between gap-3">
@@ -42,7 +42,7 @@ function MenuCard({
           )}
         </div>
         <div>
-          <h2 className="text-lg font-extrabold text-slate-800 dark:text-slate-100 tracking-tight group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+          <h2 className="text-lg font-extrabold text-slate-800 dark:text-slate-100 tracking-tight group-hover:text-teal-700 dark:group-hover:text-teal-300 transition-colors duration-150">
             {title}
           </h2>
           <p className="text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
@@ -51,7 +51,7 @@ function MenuCard({
         </div>
       </div>
 
-      <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 pt-2 border-t border-slate-100 dark:border-slate-800">
+      <div className="flex items-center gap-1.5 text-xs font-bold text-teal-700 dark:text-teal-300 pt-2 border-t border-slate-100 dark:border-slate-800">
         <span>Buka Modul</span>
         <ArrowRight
           className="w-4 h-4 transition-transform group-hover:translate-x-1 motion-reduce:group-hover:translate-x-0"
@@ -118,9 +118,9 @@ export function HomePage({
         description:
           'Daftarkan surat baharu dengan semakan ejaan automatik dan agihan penerima rentas sektor.',
         icon: FilePlus2,
-        accentClass: 'hover:border-indigo-300 dark:hover:border-indigo-700',
+        accentClass: 'hover:border-teal-300 dark:hover:border-teal-700',
         iconWrapClass:
-          'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-400',
+          'bg-teal-50 text-teal-700 dark:bg-teal-950/70 dark:text-teal-300',
         badgeText: isPerakam ? 'Mod Perakam' : 'Operasi',
         onClick: () => handleSelectTab('daftar')
       });
@@ -186,9 +186,9 @@ export function HomePage({
 
   return (
     <section className="p-5 sm:p-8 space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-5">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-gradient-to-r from-teal-50/60 via-slate-50 to-white dark:from-slate-800/80 dark:via-slate-800/60 dark:to-slate-800/60 border border-slate-200/80 dark:border-slate-700 rounded-2xl p-5">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+          <p className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
             Menu Utama Memo@AG
           </p>
           <h1 className="text-xl sm:text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight mt-0.5">
@@ -233,7 +233,7 @@ export function HomePage({
               <button
                 type="button"
                 onClick={onOpenLogin}
-                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white shadow-xs transition-colors duration-150 cursor-pointer"
               >
                 Log Masuk Staf
               </button>

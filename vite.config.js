@@ -17,15 +17,15 @@ export default defineConfig({
         short_name: 'Memo@AG',
         description: 'Platform pengurusan memo dan surat rasmi rentas sektor PPD Alor Gajah.',
         lang: 'ms',
-        theme_color: '#4f46e5',
-        background_color: '#f8fafc',
+        theme_color: '#0f766e',
+        background_color: '#f4f7f9',
         display: 'standalone',
         start_url: '/',
         scope: '/',
         icons: [
           {
             src: '/assets/icoppdag.png',
-            sizes: '900x700',
+            sizes: '450x350',
             type: 'image/png',
             purpose: 'any'
           }
@@ -37,6 +37,7 @@ export default defineConfig({
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [
           /^\/api\//,
+          /^\/assets\//,
           /^\/sw\.js$/,
           /^\/registerSW\.js$/,
           /^\/manifest\.webmanifest$/

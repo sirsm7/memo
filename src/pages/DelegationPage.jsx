@@ -552,7 +552,7 @@ export function DelegationPage({
           <div
             role="status"
             aria-live="polite"
-            className="px-4 py-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-xs font-bold text-indigo-800 dark:text-indigo-200 space-y-2 tabular-nums"
+            className="px-4 py-3 rounded-xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 text-xs font-bold text-teal-800 dark:text-teal-200 space-y-2 tabular-nums"
           >
             <div className="flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-2 min-w-0">
@@ -568,13 +568,13 @@ export function DelegationPage({
               value={percent}
               max={100}
               aria-label={`Kemajuan delegasi pukal: ${percent}%`}
-              className="block h-2.5 w-full overflow-hidden rounded-full appearance-none bg-indigo-100 dark:bg-indigo-900/70 [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-indigo-100 dark:[&::-webkit-progress-bar]:bg-indigo-900/70 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-indigo-600 dark:[&::-webkit-progress-value]:bg-indigo-400 [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-indigo-600 dark:[&::-moz-progress-bar]:bg-indigo-400"
+              className="block h-2.5 w-full overflow-hidden rounded-full appearance-none bg-teal-100 dark:bg-teal-900/70 [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-teal-100 dark:[&::-webkit-progress-bar]:bg-teal-900/70 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-teal-700 dark:[&::-webkit-progress-value]:bg-teal-400 [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-teal-700 dark:[&::-moz-progress-bar]:bg-teal-400"
             />
           </div>
         );
       })()}
 
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 shadow-xs">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3 shadow-xs">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             {[
@@ -592,9 +592,9 @@ export function DelegationPage({
                   setManualDeselectedAsalIds(new Set());
                   setCurrentPage(1);
                 }}
-                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer tabular-nums ${
+                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-colors duration-150 cursor-pointer tabular-nums ${
                   statusFilter === tab.key
-                    ? 'bg-indigo-600 text-white shadow-xs'
+                    ? 'bg-teal-700 text-white shadow-xs'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
                 }`}
               >
@@ -676,7 +676,7 @@ export function DelegationPage({
               ))}
             </select>
             {isAsalMode && (
-              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 tabular-nums whitespace-nowrap">
+              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border border-teal-200 dark:border-teal-800 tabular-nums whitespace-nowrap">
                 {selectedMatchingAsalCount}/{allMatchingAsalIds.length} surat sepadan ditanda (semua halaman)
               </span>
             )}
@@ -693,8 +693,8 @@ export function DelegationPage({
         )}
 
         {selectedIds.size > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 rounded-xl px-4 py-2.5">
-            <span className="text-xs font-bold text-indigo-800 dark:text-indigo-200 tabular-nums">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 rounded-xl px-4 py-2.5">
+            <span className="text-xs font-bold text-teal-800 dark:text-teal-200 tabular-nums">
               {selectedIds.size} rekod dipilih untuk penugasan pukal
             </span>
             <div className="flex items-center gap-2">
@@ -718,9 +718,9 @@ export function DelegationPage({
         )}
       </div>
 
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
         {isRefreshing && (
-          <div className="px-4 py-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50/70 dark:bg-indigo-950/40 border-b border-indigo-100 dark:border-indigo-900 flex items-center gap-2">
+          <div className="px-4 py-2 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50/70 dark:bg-teal-950/40 border-b border-teal-100 dark:border-teal-900 flex items-center gap-2">
             <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
             <span>Menyegarkan senarai delegasi...</span>
           </div>
@@ -754,7 +754,7 @@ export function DelegationPage({
                         }
                         checked={headerChecked}
                         onChange={toggleSelectPage}
-                        className="w-4 h-4 rounded border-slate-300 text-indigo-600 cursor-pointer"
+                        className="w-4 h-4 rounded border-slate-300 accent-teal-700 dark:accent-teal-400 text-teal-700 focus:ring-teal-600 dark:focus:ring-teal-400 cursor-pointer"
                       />
                     </label>
                   </th>
@@ -781,8 +781,8 @@ export function DelegationPage({
                       key={memo.id}
                       className={
                         isChecked
-                          ? 'bg-indigo-50/70 dark:bg-indigo-950/30'
-                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors'
+                          ? 'bg-teal-50/70 dark:bg-teal-950/30'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors duration-150'
                       }
                     >
                       <td className="p-1.5 text-center align-top">
@@ -792,7 +792,7 @@ export function DelegationPage({
                             aria-label={`Pilih memo ${memo.no_rujukan || memo.id}`}
                             checked={isChecked}
                             onChange={() => toggleSelectOne(memo.id)}
-                            className="w-4 h-4 rounded border-slate-300 text-indigo-600 cursor-pointer"
+                            className="w-4 h-4 rounded border-slate-300 accent-teal-700 dark:accent-teal-400 text-teal-700 focus:ring-teal-600 dark:focus:ring-teal-400 cursor-pointer"
                           />
                         </label>
                       </td>
@@ -808,7 +808,7 @@ export function DelegationPage({
                             href={memo.file_url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex min-h-[44px] items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                            className="inline-flex min-h-[44px] items-center gap-1 text-[11px] font-bold text-teal-700 dark:text-teal-300 hover:underline transition-colors duration-150"
                           >
                             <span>Salinan</span>
                             <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -861,7 +861,7 @@ export function DelegationPage({
                         <button
                           type="button"
                           onClick={() => openSingleAssign(memo)}
-                          className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer"
+                          className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white shadow-xs transition-colors duration-150 cursor-pointer"
                         >
                           {pending ? 'Tetapkan PIC' : 'Ubah Hala'}
                         </button>

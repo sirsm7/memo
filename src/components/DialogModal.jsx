@@ -28,7 +28,7 @@ const SIZE_CLASSES = Object.freeze({
 });
 
 const BUTTON_VARIANTS = Object.freeze({
-  primary: 'bg-indigo-600 hover:bg-indigo-700 text-white',
+  primary: 'bg-teal-700 hover:bg-teal-800 text-white',
   success: 'bg-emerald-600 hover:bg-emerald-700 text-white',
   warning: 'bg-amber-600 hover:bg-amber-700 text-white',
   danger: 'bg-red-600 hover:bg-red-700 text-white'
@@ -38,7 +38,7 @@ const TONE_META = Object.freeze({
   info: {
     Icon: Info,
     defaultTitle: 'Makluman',
-    iconWrap: 'bg-indigo-100 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-400',
+    iconWrap: 'bg-teal-100 text-teal-700 dark:bg-teal-950/70 dark:text-teal-300',
     buttonVariant: 'primary'
   },
   success: {
@@ -241,7 +241,7 @@ export function DialogModal({
           <header
             className={
               isBrandHeader
-                ? 'relative bg-indigo-600 dark:bg-indigo-700 text-white px-6 py-5 text-center shrink-0'
+                ? 'relative bg-teal-700 dark:bg-teal-800 text-white px-6 py-5 text-center shrink-0'
                 : 'bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 px-5 py-3.5 flex items-center justify-between gap-3 shrink-0'
             }
           >
@@ -263,7 +263,7 @@ export function DialogModal({
                   id={subtitleId}
                   className={
                     isBrandHeader
-                      ? 'text-indigo-100 text-sm mt-1'
+                      ? 'text-teal-100 text-sm mt-1'
                       : 'text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed'
                   }
                 >
@@ -279,8 +279,8 @@ export function DialogModal({
                 aria-label="Tutup dialog"
                 className={
                   isBrandHeader
-                    ? 'absolute top-2.5 right-2.5 min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-indigo-100 hover:text-white hover:bg-indigo-500/50 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed'
-                    : 'min-h-[44px] min-w-[44px] -my-1.5 -mr-2 rounded-xl flex items-center justify-center text-slate-500 hover:text-red-600 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-red-400 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed'
+                    ? 'absolute top-2.5 right-2.5 min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-teal-100 hover:text-white hover:bg-teal-800/60 dark:hover:bg-teal-700/70 transition-colors duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed'
+                    : 'min-h-[44px] min-w-[44px] -my-1.5 -mr-2 rounded-xl flex items-center justify-center text-slate-500 hover:text-red-600 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-red-400 dark:hover:bg-slate-700 transition-colors duration-150 cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed'
                 }
               >
                 <X className="w-5 h-5" aria-hidden="true" />

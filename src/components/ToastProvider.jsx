@@ -54,15 +54,15 @@ const VARIANT_STYLES = Object.freeze({
     Icon: AlertTriangle
   },
   info: {
-    container: 'border-indigo-200 border-l-indigo-600 dark:border-indigo-800/80 dark:border-l-indigo-400',
-    icon: 'text-indigo-600 dark:text-indigo-400',
-    title: 'text-indigo-800 dark:text-indigo-300',
+    container: 'border-teal-200 border-l-teal-700 dark:border-teal-800/80 dark:border-l-teal-400',
+    icon: 'text-teal-700 dark:text-teal-400',
+    title: 'text-teal-800 dark:text-teal-300',
     Icon: Info
   },
   loading: {
-    container: 'border-indigo-200 border-l-indigo-600 dark:border-indigo-800/80 dark:border-l-indigo-400',
-    icon: 'text-indigo-600 dark:text-indigo-400',
-    title: 'text-indigo-800 dark:text-indigo-300',
+    container: 'border-teal-200 border-l-teal-700 dark:border-teal-800/80 dark:border-l-teal-400',
+    icon: 'text-teal-700 dark:text-teal-400',
+    title: 'text-teal-800 dark:text-teal-300',
     Icon: Loader2
   }
 });

@@ -108,7 +108,7 @@ function getRoleBadgeClass(role) {
     return 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/70 dark:text-purple-200 dark:border-purple-800';
   }
   if (upper === 'TPPD') {
-    return 'bg-indigo-100 text-indigo-800 border-indigo-200 dark:bg-indigo-950/70 dark:text-indigo-200 dark:border-indigo-800';
+    return 'bg-teal-100 text-teal-800 border-teal-200 dark:bg-teal-950/70 dark:text-teal-200 dark:border-teal-800';
   }
   if (upper === 'PERAKAM') {
     return 'bg-amber-100 text-amber-900 border-amber-200 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-800';
@@ -128,14 +128,14 @@ function SortIndicator({ sortState, column }) {
   if (sortState.direction === 'asc') {
     return (
       <ArrowUp
-        className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0"
+        className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0"
         aria-hidden="true"
       />
     );
   }
   return (
     <ArrowDown
-      className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0"
+      className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0"
       aria-hidden="true"
     />
   );
@@ -1051,7 +1051,7 @@ export function AdminPage({
               <button
                 type="button"
                 onClick={onBack}
-                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white transition-colors duration-150 cursor-pointer"
               >
                 Kembali ke Menu Utama
               </button>
@@ -1136,9 +1136,9 @@ export function AdminPage({
               aria-selected={isSelected}
               aria-controls={panelId}
               onClick={() => handleTabSelect(tab.id)}
-              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer tabular-nums inline-flex items-center gap-2 disabled:opacity-50 ${
+              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-colors duration-150 cursor-pointer tabular-nums inline-flex items-center gap-2 disabled:opacity-50 ${
                 isSelected
-                  ? 'bg-indigo-600 text-white shadow-xs'
+                  ? 'bg-teal-700 text-white shadow-xs'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
               }`}
             >
@@ -1167,7 +1167,7 @@ export function AdminPage({
               className={`px-4 py-3.5 rounded-xl border text-xs font-bold space-y-2 tabular-nums ${
                 batchProgress.mode === 'delete'
                   ? 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'
-                  : 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200'
+                  : 'bg-teal-50 dark:bg-teal-950/60 border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-200'
               }`}
             >
               <div className="flex items-center justify-between gap-3">
@@ -1187,13 +1187,13 @@ export function AdminPage({
                 className={`block h-2.5 w-full overflow-hidden rounded-full appearance-none ${
                   batchProgress.mode === 'delete'
                     ? 'bg-red-100 dark:bg-red-900/70 [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-red-100 dark:[&::-webkit-progress-bar]:bg-red-900/70 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-red-600 dark:[&::-webkit-progress-value]:bg-red-400 [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-red-600 dark:[&::-moz-progress-bar]:bg-red-400'
-                    : 'bg-indigo-100 dark:bg-indigo-900/70 [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-indigo-100 dark:[&::-webkit-progress-bar]:bg-indigo-900/70 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-indigo-600 dark:[&::-webkit-progress-value]:bg-indigo-400 [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-indigo-600 dark:[&::-moz-progress-bar]:bg-indigo-400'
+                    : 'bg-teal-100 dark:bg-teal-900/70 [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-teal-100 dark:[&::-webkit-progress-bar]:bg-teal-900/70 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-teal-700 dark:[&::-webkit-progress-value]:bg-teal-400 [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-teal-700 dark:[&::-moz-progress-bar]:bg-teal-400'
                 }`}
               />
             </div>
           )}
 
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
             <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div className="relative flex-1 max-w-md">
                 <Search
@@ -1273,7 +1273,7 @@ export function AdminPage({
                         <button
                           type="button"
                           onClick={() => toggleMemoSort('id')}
-                          className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                          className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-300 transition-colors duration-150 cursor-pointer"
                         >
                           <span>ID</span>
                           <SortIndicator sortState={memoSort} column="id" />
@@ -1286,7 +1286,7 @@ export function AdminPage({
                         <button
                           type="button"
                           onClick={() => toggleMemoSort('no_rujukan')}
-                          className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                          className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-300 transition-colors duration-150 cursor-pointer"
                         >
                           <span>Rujukan &amp; Tajuk Surat</span>
                           <SortIndicator sortState={memoSort} column="no_rujukan" />
@@ -1299,7 +1299,7 @@ export function AdminPage({
                         <button
                           type="button"
                           onClick={() => toggleMemoSort('tarikh_terima')}
-                          className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                          className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-300 transition-colors duration-150 cursor-pointer"
                         >
                           <span>Tarikh &amp; Masa</span>
                           <SortIndicator sortState={memoSort} column="tarikh_terima" />
@@ -1341,7 +1341,7 @@ export function AdminPage({
                                 href={memo.file_url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex min-h-[44px] items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                                className="inline-flex min-h-[44px] items-center gap-1 text-[11px] font-bold text-teal-700 dark:text-teal-300 hover:underline transition-colors duration-150"
                               >
                                 <span>Dokumen</span>
                                 <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -1352,7 +1352,7 @@ export function AdminPage({
                             <div className="font-bold text-slate-800 dark:text-slate-100">
                               {formatDateMY(memo.tarikh_terima)}
                             </div>
-                            <div className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 mt-0.5">
+                            <div className="text-[11px] font-bold text-teal-700 dark:text-teal-300 mt-0.5">
                               {memo.masa_rekod || '-'}
                             </div>
                           </td>
@@ -1416,7 +1416,7 @@ export function AdminPage({
                                   setMemoModalOpen(true);
                                 }}
                                 aria-label={`Sunting memo ${memo.id}`}
-                                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer disabled:opacity-40"
+                                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 transition-colors duration-150 cursor-pointer disabled:opacity-40"
                               >
                                 <Pencil className="w-4 h-4" aria-hidden="true" />
                               </button>
@@ -1463,7 +1463,7 @@ export function AdminPage({
           id={`${baseId}-panel-PEGAWAI`}
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-PEGAWAI`}
-          className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden"
+          className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden"
         >
           <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-md">
@@ -1515,7 +1515,7 @@ export function AdminPage({
                       <button
                         type="button"
                         onClick={() => togglePegawaiSort('nama')}
-                        className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                        className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-300 transition-colors duration-150 cursor-pointer"
                       >
                         <span>Nama Pegawai</span>
                         <SortIndicator sortState={pegawaiSort} column="nama" />
@@ -1528,7 +1528,7 @@ export function AdminPage({
                       <button
                         type="button"
                         onClick={() => togglePegawaiSort('sektor')}
-                        className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                        className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-300 transition-colors duration-150 cursor-pointer"
                       >
                         <span>Sektor / Unit</span>
                         <SortIndicator sortState={pegawaiSort} column="sektor" />
@@ -1541,7 +1541,7 @@ export function AdminPage({
                       <button
                         type="button"
                         onClick={() => togglePegawaiSort('emel_rasmi')}
-                        className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                        className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-300 transition-colors duration-150 cursor-pointer"
                       >
                         <span>Emel Rasmi</span>
                         <SortIndicator sortState={pegawaiSort} column="emel_rasmi" />
@@ -1581,7 +1581,7 @@ export function AdminPage({
                                 setPegawaiModalOpen(true);
                               }}
                               aria-label={`Sunting pegawai ${p.nama}`}
-                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer"
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 transition-colors duration-150 cursor-pointer"
                             >
                               <Pencil className="w-4 h-4" aria-hidden="true" />
                             </button>
@@ -1628,11 +1628,11 @@ export function AdminPage({
           aria-labelledby={`${baseId}-tab-SISTEM`}
           className="space-y-5"
         >
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
             <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
                 <KeyRound
-                  className="w-4 h-4 text-indigo-600 dark:text-indigo-400"
+                  className="w-4 h-4 text-teal-700 dark:text-teal-400"
                   aria-hidden="true"
                 />
                 <span>Senarai Akses Staf &amp; Pentadbir</span>
@@ -1723,7 +1723,7 @@ export function AdminPage({
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-            <div className="lg:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xs">
+            <div className="lg:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 space-y-4 shadow-xs">
               <div>
                 <h2 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 uppercase tracking-wider">
                   Sandaran &amp; Pemulihan Data 1-to-1 (JSON)
@@ -1747,7 +1747,7 @@ export function AdminPage({
                   type="button"
                   disabled={!isSuperAdmin || isMigratingUi}
                   onClick={handleExportBackup}
-                  className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-2 cursor-pointer disabled:opacity-40"
+                  className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white transition-colors duration-150 inline-flex items-center gap-2 cursor-pointer disabled:opacity-40"
                 >
                   <Download className="w-4 h-4" aria-hidden="true" />
                   <span>Eksport Sandaran JSON</span>
@@ -1800,7 +1800,7 @@ export function AdminPage({
               )}
             </div>
 
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xs">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 space-y-4 shadow-xs">
               <div>
                 <h2 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 uppercase tracking-wider">
                   Kamus Khas Ejaan

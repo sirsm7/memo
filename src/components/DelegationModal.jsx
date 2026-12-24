@@ -581,15 +581,15 @@ export function DelegationModal({
           </div>
         )}
 
-        <div className="bg-indigo-50 dark:bg-indigo-950/40 p-4 rounded-xl border border-indigo-200 dark:border-indigo-800/80 space-y-2">
-          <p className="text-xs font-bold text-indigo-800 dark:text-indigo-200 uppercase flex items-center gap-1.5">
+        <div className="bg-teal-50 dark:bg-teal-950/40 p-4 rounded-xl border border-teal-200 dark:border-teal-800/80 space-y-2">
+          <p className="text-xs font-bold text-teal-800 dark:text-teal-200 uppercase flex items-center gap-1.5">
             <Info className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>Maklumat Penugasan Rekod</span>
           </p>
 
           {isBulk ? (
-            <div className="flex items-center gap-2 text-indigo-900 dark:text-indigo-100 bg-indigo-100/80 dark:bg-indigo-900/50 p-2.5 rounded-lg border border-indigo-200 dark:border-indigo-700">
-              <Copy className="w-5 h-5 shrink-0 text-indigo-700 dark:text-indigo-300" aria-hidden="true" />
+            <div className="flex items-center gap-2 text-teal-900 dark:text-teal-100 bg-teal-100/80 dark:bg-teal-900/50 p-2.5 rounded-lg border border-teal-200 dark:border-teal-700">
+              <Copy className="w-5 h-5 shrink-0 text-teal-700 dark:text-teal-300" aria-hidden="true" />
               <span className="text-sm font-bold tabular-nums">
                 Mod Pukal: {effectiveSelectedMemos.length} Surat dipilih untuk penugasan serentak.
               </span>
@@ -597,7 +597,7 @@ export function DelegationModal({
           ) : (
             <div className="space-y-2">
               <div>
-                <p className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider">
+                <p className="text-[10px] font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
                   Perkara / Tajuk Surat
                 </p>
                 <p className="text-sm font-semibold text-slate-800 dark:text-slate-100 leading-snug break-words">
@@ -605,7 +605,7 @@ export function DelegationModal({
                 </p>
               </div>
               <div>
-                <p className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider">
+                <p className="text-[10px] font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
                   No. Rujukan
                 </p>
                 <p className="text-sm font-semibold text-slate-800 dark:text-slate-100 leading-snug break-words">
@@ -694,7 +694,7 @@ export function DelegationModal({
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center gap-2.5 text-xs font-bold text-indigo-800 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 rounded-xl px-3.5 py-2.5 tabular-nums"
+            className="flex items-center gap-2.5 text-xs font-bold text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 rounded-xl px-3.5 py-2.5 tabular-nums"
           >
             <Loader2
               className="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0"
@@ -716,7 +716,7 @@ export function DelegationModal({
           <button
             type="submit"
             disabled={isSubmitting}
-            className="min-h-[44px] px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            className="min-h-[44px] px-6 py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-bold rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-colors duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {isSubmitting ? (
               <>

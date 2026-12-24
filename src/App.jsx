@@ -106,7 +106,7 @@ function AboutView({ onBack }) {
     <section className="p-5 sm:p-8 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700 pb-4">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+          <p className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
             Maklumat Sistem
           </p>
           <h1 className="text-xl sm:text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight">
@@ -124,7 +124,7 @@ function AboutView({ onBack }) {
       </div>
 
       <article className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 sm:p-6 space-y-2.5">
-        <h2 className="text-sm font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+        <h2 className="text-sm font-extrabold uppercase tracking-wider text-teal-800 dark:text-teal-300">
           Objektif &amp; Latar Belakang
         </h2>
         <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -138,11 +138,11 @@ function AboutView({ onBack }) {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <article className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-2.5 shadow-xs">
           <div className="flex items-center gap-3">
-            <span className="w-8 h-8 rounded-full bg-indigo-600 text-white text-sm font-extrabold flex items-center justify-center shrink-0 tabular-nums">
+            <span className="w-8 h-8 rounded-full bg-teal-700 text-white text-sm font-extrabold flex items-center justify-center shrink-0 tabular-nums">
               1
             </span>
             <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
-              <FilePlus2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
+              <FilePlus2 className="w-4 h-4 text-teal-700 dark:text-teal-300 shrink-0" aria-hidden="true" />
               <span>1 Pendaftaran Surat</span>
             </h3>
           </div>
@@ -205,7 +205,7 @@ function AboutView({ onBack }) {
 
         <article className="bg-slate-900 dark:bg-slate-800 text-white border border-slate-800 dark:border-slate-700 rounded-2xl p-5 space-y-3 flex flex-col justify-between">
           <div className="space-y-2.5">
-            <h2 className="text-sm font-extrabold uppercase tracking-wider text-indigo-300 inline-flex items-center gap-2">
+            <h2 className="text-sm font-extrabold uppercase tracking-wider text-teal-300 inline-flex items-center gap-2">
               <HelpCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Sokongan &amp; Bantuan Teknikal</span>
             </h2>
@@ -255,6 +255,7 @@ function MemoAppShell() {
   const [loginOpen, setLoginOpen] = useState(false);
   const [loginInfoMessage, setLoginInfoMessage] = useState('');
   const [pendingDelegasiRedirect, setPendingDelegasiRedirect] = useState(false);
+  const [logoError, setLogoError] = useState(false);
 
   const mountedRef = useRef(true);
   const sessionRef = useRef(null);
@@ -777,8 +778,8 @@ function MemoAppShell() {
     dbState.initialized && dbState.connected && isLoadingData && memos.length === 0;
 
   return (
-    <div className="min-h-dvh bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col">
-      <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-40 shadow-xs">
+    <div className="min-h-dvh bg-canvas dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col">
+      <header className="bg-gradient-to-r from-teal-50/50 via-white to-white dark:from-slate-900 dark:via-slate-900 dark:to-slate-900 border-b border-slate-200/80 dark:border-slate-800 sticky top-0 z-40 shadow-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
@@ -786,16 +787,30 @@ function MemoAppShell() {
             onClick={() => handleNavigate('utama')}
             className="min-h-[44px] text-left flex items-center gap-3 cursor-pointer disabled:cursor-default group shrink-0 min-w-0"
           >
-            <img
-              src="/assets/icoppdag.png"
-              alt="Logo PPD Alor Gajah"
-              className="w-10 h-10 object-contain rounded-lg shrink-0"
-            />
+            {logoError ? (
+              <span
+                role="img"
+                aria-label="Fail logo PPD Alor Gajah gagal dimuat"
+                title="Fail /assets/icoppdag.png gagal dimuat"
+                className="w-11 h-11 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-dashed border-amber-400 dark:border-amber-600 text-amber-800 dark:text-amber-200 flex items-center justify-center text-xs font-extrabold tracking-tight shrink-0"
+              >
+                AG
+              </span>
+            ) : (
+              <span className="w-11 h-11 rounded-xl bg-white dark:bg-slate-100 border border-slate-200/80 dark:border-slate-600 shadow-xs flex items-center justify-center p-1 shrink-0">
+                <img
+                  src="/assets/icoppdag.png"
+                  alt="Logo PPD Alor Gajah"
+                  onError={() => setLogoError(true)}
+                  className="w-full h-full object-contain rounded-md"
+                />
+              </span>
+            )}
             <div className="min-w-0">
-              <span className="block text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 group-disabled:group-hover:text-slate-900 dark:group-disabled:group-hover:text-white transition-colors leading-tight">
+              <span className="block text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white group-hover:text-teal-700 dark:group-hover:text-teal-300 group-disabled:group-hover:text-slate-900 dark:group-disabled:group-hover:text-white transition-colors duration-150 leading-tight">
                 Memo@AG
               </span>
-              <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 leading-snug max-w-[260px] sm:max-w-xs">
+              <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 leading-snug max-w-[260px] sm:max-w-xs">
                 Platform pengurusan memo dan surat rasmi rentas sektor.
               </span>
             </div>
@@ -822,10 +837,10 @@ function MemoAppShell() {
                     title={item.label}
                     aria-current={isActive ? 'page' : undefined}
                     onClick={() => handleNavigate(item.key)}
-                    className={`min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    className={`min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                       isActive
-                        ? 'bg-indigo-600 text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                        ? 'bg-teal-700 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-teal-50 hover:text-teal-800 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-teal-200'
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -881,7 +896,7 @@ function MemoAppShell() {
                     setLoginInfoMessage('');
                     setLoginOpen(true);
                   }}
-                  className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white shadow-xs inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer"
                 >
                   <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>Log Masuk</span>
@@ -893,13 +908,13 @@ function MemoAppShell() {
 
       <main
         aria-busy={isLoadingData || undefined}
-        className="flex-1 max-w-7xl w-full mx-auto bg-white dark:bg-slate-900 sm:my-6 sm:rounded-2xl border-y sm:border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden"
+        className="flex-1 max-w-7xl w-full mx-auto bg-white dark:bg-slate-900 sm:my-6 sm:rounded-2xl border-y sm:border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden"
       >
         {showSyncBar && (
           <div
             role="status"
             aria-live="polite"
-            className="bg-indigo-50/80 dark:bg-indigo-950/40 border-b border-indigo-100 dark:border-indigo-900 px-4 sm:px-6 py-2 flex items-center gap-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300"
+            className="bg-teal-50/80 dark:bg-teal-950/40 border-b border-teal-100 dark:border-teal-900 px-4 sm:px-6 py-2 flex items-center gap-2 text-xs font-semibold text-teal-800 dark:text-teal-300"
           >
             <Loader2
               className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none shrink-0"

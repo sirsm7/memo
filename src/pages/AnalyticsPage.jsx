@@ -404,11 +404,11 @@ export function AnalyticsPage({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 tabular-nums">
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs">
           <div className="flex items-center justify-between text-xs font-bold text-slate-500 dark:text-slate-400">
             <span>Jumlah Surat</span>
             <FileText
-              className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0"
+              className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0"
               aria-hidden="true"
             />
           </div>
@@ -436,8 +436,8 @@ export function AnalyticsPage({
             {summary.pending}
           </p>
           <div className="flex flex-wrap items-center gap-1.5 mt-2.5 text-[11px] font-bold">
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
-              <span className="w-2 h-2 rounded-full bg-indigo-500" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+              <span className="w-2 h-2 rounded-full bg-teal-600 dark:bg-teal-400" aria-hidden="true" />
               <span>TPPD {summary.pendingTppd}</span>
             </span>
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
@@ -620,10 +620,10 @@ export function AnalyticsPage({
       </div>
 
       {summary.breakdown.length > 0 && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs space-y-3">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs space-y-3">
           <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
             <BarChart3
-              className="w-4 h-4 text-indigo-600 dark:text-indigo-400"
+              className="w-4 h-4 text-teal-700 dark:text-teal-400"
               aria-hidden="true"
             />
             <span>Pecahan Rekod Mengikut Sektor</span>
@@ -643,7 +643,7 @@ export function AnalyticsPage({
                   value={item.count}
                   max={summary.maxCount}
                   aria-label={`${item.label}: ${item.count} rekod`}
-                  className="block h-2.5 w-full overflow-hidden rounded-full appearance-none bg-slate-100 dark:bg-slate-800 [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-slate-100 dark:[&::-webkit-progress-bar]:bg-slate-800 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-indigo-600 dark:[&::-webkit-progress-value]:bg-indigo-500 [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-indigo-600 dark:[&::-moz-progress-bar]:bg-indigo-500"
+                  className="block h-2.5 w-full overflow-hidden rounded-full appearance-none bg-slate-100 dark:bg-slate-800 [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-slate-100 dark:[&::-webkit-progress-bar]:bg-slate-800 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-teal-700 dark:[&::-webkit-progress-value]:bg-teal-400 [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-teal-700 dark:[&::-moz-progress-bar]:bg-teal-400"
                 />
               </div>
             ))}
@@ -688,9 +688,9 @@ export function AnalyticsPage({
                     <tr
                       key={memo.id}
                       onClick={canSelect ? () => onSelectMemo(memo) : undefined}
-                      className={`transition-colors ${
+                      className={`transition-colors duration-150 ${
                         canSelect
-                          ? 'hover:bg-indigo-50/60 dark:hover:bg-indigo-950/30 cursor-pointer'
+                          ? 'hover:bg-teal-50/60 dark:hover:bg-teal-950/30 cursor-pointer'
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                       }`}
                     >
@@ -701,7 +701,7 @@ export function AnalyticsPage({
                         <div className="font-bold text-slate-800 dark:text-slate-100">
                           {formatDateMY(memo.tarikh_terima)}
                         </div>
-                        <div className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 mt-0.5">
+                        <div className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 mt-0.5">
                           {memo.masa_rekod || '-'}
                         </div>
                       </td>
@@ -714,7 +714,7 @@ export function AnalyticsPage({
                               onSelectMemo(memo);
                             }}
                             aria-label={`Lihat butiran ${refLabel}`}
-                            className="min-h-[44px] inline-flex items-center text-left font-bold text-slate-800 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline rounded-lg cursor-pointer"
+                            className="min-h-[44px] inline-flex items-center text-left font-bold text-slate-800 dark:text-slate-100 hover:text-teal-700 dark:hover:text-teal-300 hover:underline transition-colors duration-150 rounded-lg cursor-pointer"
                           >
                             {refLabel}
                           </button>
@@ -737,7 +737,7 @@ export function AnalyticsPage({
                         {memo.tajuk_program || '-'}
                       </td>
                       <td className="p-3 align-top space-y-1.5">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 break-words">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border border-teal-200 dark:border-teal-800 break-words">
                           {stripSektorCode(memo.sektor) || '-'}
                         </span>
                         <div className="text-[11px] text-slate-700 dark:text-slate-200 font-medium break-words">
@@ -763,7 +763,7 @@ export function AnalyticsPage({
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={(e) => e.stopPropagation()}
-                              className="w-full min-h-[44px] px-3 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 inline-flex items-center justify-center gap-1"
+                              className="w-full min-h-[44px] px-3 py-1.5 rounded-lg text-[11px] font-bold bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800 transition-colors duration-150 inline-flex items-center justify-center gap-1"
                             >
                               <span>Buka</span>
                               <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -784,7 +784,7 @@ export function AnalyticsPage({
                                   setMemoModalOpen(true);
                                 }}
                                 aria-label={`Edit memo ${memo.id}`}
-                                className="flex-1 min-h-[44px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-indigo-100 text-indigo-700 dark:bg-slate-800 dark:hover:bg-indigo-950/60 dark:text-indigo-300 border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center gap-1 cursor-pointer"
+                                className="flex-1 min-h-[44px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-teal-100 text-teal-800 dark:bg-slate-800 dark:hover:bg-teal-950/60 dark:text-teal-300 border border-slate-200 dark:border-slate-700 transition-colors duration-150 inline-flex items-center justify-center gap-1 cursor-pointer"
                               >
                                 <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                 <span>Edit</span>

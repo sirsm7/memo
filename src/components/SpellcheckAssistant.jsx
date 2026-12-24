@@ -238,16 +238,16 @@ export function SpellcheckAssistant({
       className={`${hasContent ? 'mt-2.5 space-y-2.5' : ''} ${className}`}
     >
       {hasContent && hasCompletions && (
-        <section className="p-3 bg-indigo-50/90 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/80 rounded-xl shadow-xs space-y-2">
+        <section className="p-3 bg-teal-50/90 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/80 rounded-xl shadow-xs space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-800 dark:text-indigo-200 min-w-0">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-teal-800 dark:text-teal-200 min-w-0">
               <Zap
-                className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0"
+                className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0"
                 aria-hidden="true"
               />
               <span className="truncate">Cadangan Perkataan (Klik untuk Isi Pantas)</span>
             </div>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-100 dark:bg-indigo-900/70 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700 whitespace-nowrap tabular-nums">
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-100 dark:bg-teal-900/70 text-teal-800 dark:text-teal-200 border border-teal-200 dark:border-teal-700 whitespace-nowrap tabular-nums">
               {analysis.activeCtx.upperWord}
             </span>
           </div>
@@ -267,7 +267,7 @@ export function SpellcheckAssistant({
                     true
                   )
                 }
-                className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-indigo-600 text-indigo-700 hover:text-white dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-600 dark:hover:text-white border border-indigo-300 dark:border-indigo-700 shadow-xs transition-colors cursor-pointer"
+                className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-teal-700 text-teal-800 hover:text-white dark:bg-slate-900 dark:text-teal-300 dark:hover:bg-teal-700 dark:hover:text-white border border-teal-300 dark:border-teal-700 shadow-xs transition-colors duration-150 cursor-pointer"
               >
                 {word}
               </button>
@@ -330,8 +330,8 @@ export function SpellcheckAssistant({
                         }
                         className={
                           isHigh
-                            ? 'min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-100 hover:bg-emerald-200 text-emerald-900 dark:bg-emerald-950/70 dark:hover:bg-emerald-900/80 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 transition-colors cursor-pointer'
-                            : 'min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700 transition-colors cursor-pointer'
+                            ? 'min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-100 hover:bg-emerald-200 text-emerald-900 dark:bg-emerald-950/70 dark:hover:bg-emerald-900/80 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 transition-colors duration-150 cursor-pointer'
+                            : 'min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-200 border border-teal-200 dark:border-teal-700 transition-colors duration-150 cursor-pointer'
                         }
                       >
                         {sug.word}

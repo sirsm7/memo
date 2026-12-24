@@ -811,7 +811,7 @@ export function AdminSpellcheckTab({
               <button
                 type="button"
                 onClick={onBack}
-                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white transition-colors duration-150 cursor-pointer"
               >
                 Kembali ke Menu Utama
               </button>
@@ -830,7 +830,7 @@ export function AdminSpellcheckTab({
       {!embedded ? (
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-700 pb-4">
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+            <p className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
               Audit Linguistik • BM &amp; EN
             </p>
             <h1 className="text-xl sm:text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight">
@@ -941,7 +941,7 @@ export function AdminSpellcheckTab({
         </div>
       </div>
 
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 shadow-xs">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3 shadow-xs">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -953,10 +953,10 @@ export function AdminSpellcheckTab({
                 setFullEditMemoId(null);
                 handleCloseInlineDict();
               }}
-              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer tabular-nums disabled:opacity-50 ${
+              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-colors duration-150 cursor-pointer tabular-nums disabled:opacity-50 ${
                 activeScope === 'TAJUK'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                  ? 'bg-teal-700 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
               }`}
             >
               <span>Tajuk Surat</span>
@@ -981,10 +981,10 @@ export function AdminSpellcheckTab({
                   setFullEditMemoId(null);
                   handleCloseInlineDict();
                 }}
-                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer tabular-nums disabled:opacity-50 ${
+                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-colors duration-150 cursor-pointer tabular-nums disabled:opacity-50 ${
                   activeScope === 'DARI'
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                    ? 'bg-teal-700 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
                 }`}
               >
                 <span>Daripada Siapa</span>
@@ -1047,7 +1047,7 @@ export function AdminSpellcheckTab({
                 bulkCandidates.length === 0
               }
               onClick={handleBulkFix}
-              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 tabular-nums"
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white transition-colors duration-150 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 tabular-nums"
             >
               <Sparkles className="w-4 h-4" aria-hidden="true" />
               <span>
@@ -1061,9 +1061,9 @@ export function AdminSpellcheckTab({
       </div>
 
       {fullEditMemoId !== null && (
-        <div className="bg-indigo-50/90 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
+        <div className="bg-teal-50/90 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-indigo-800 dark:text-indigo-200 tabular-nums">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-teal-800 dark:text-teal-200 tabular-nums">
               {scopeMeta.fullEditBtnLabel} — Rekod #{fullEditMemoId}
             </h3>
             <button
@@ -1071,7 +1071,7 @@ export function AdminSpellcheckTab({
               disabled={savingMemoId === fullEditMemoId}
               onClick={() => setFullEditMemoId(null)}
               aria-label="Tutup penyunting penuh"
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer disabled:opacity-40"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-teal-100 dark:hover:bg-teal-900/60 transition-colors duration-150 cursor-pointer disabled:opacity-40"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -1101,12 +1101,12 @@ export function AdminSpellcheckTab({
               setFullEditText(e.target.value);
               setFullEditCaret(e.target.selectionStart ?? e.target.value.length);
             }}
-            className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 uppercase-input text-sm font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+            className="w-full px-3.5 py-2.5 rounded-xl border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-900 uppercase-input text-sm font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 transition-colors duration-150 disabled:opacity-60"
           />
 
           {editorAnalysis.completions.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 mr-1">
+              <span className="text-[11px] font-bold text-teal-800 dark:text-teal-300 mr-1">
                 Autolengkap:
               </span>
               {editorAnalysis.completions.map((word) => (
@@ -1122,7 +1122,7 @@ export function AdminSpellcheckTab({
                       true
                     )
                   }
-                  className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-300 cursor-pointer"
+                  className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-teal-700 text-teal-800 hover:text-white dark:bg-slate-900 dark:text-teal-300 dark:hover:bg-teal-700 dark:hover:text-white border border-teal-300 dark:border-teal-700 transition-colors duration-150 cursor-pointer"
                 >
                   {word}
                 </button>
@@ -1160,7 +1160,7 @@ export function AdminSpellcheckTab({
               type="button"
               disabled={savingMemoId === fullEditMemoId || isBulkFixing || !dbConnected}
               onClick={() => handleSaveField(fullEditMemoId, fullEditText, activeScope)}
-              className="min-h-[44px] px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="min-h-[44px] px-5 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white transition-colors duration-150 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               {savingMemoId === fullEditMemoId ? (
                 <Loader2
@@ -1176,7 +1176,7 @@ export function AdminSpellcheckTab({
         </div>
       )}
 
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
         {pagedResults.length === 0 ? (
           <EmptyState
             icon={CheckCircle2}
@@ -1224,7 +1224,7 @@ export function AdminSpellcheckTab({
                         <div className="font-mono font-bold text-slate-500 dark:text-slate-400">
                           #{memo.id}
                         </div>
-                        <div className="font-extrabold text-indigo-600 dark:text-indigo-400 break-words">
+                        <div className="font-extrabold text-teal-700 dark:text-teal-300 break-words">
                           {memo.no_rujukan || 'TIADA RUJUKAN'}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -1289,10 +1289,10 @@ export function AdminSpellcheckTab({
                                     onClick={() =>
                                       handleInlineSuggestion(item, iss, sug.word)
                                     }
-                                    className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-40 ${
+                                    className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors duration-150 cursor-pointer disabled:opacity-40 ${
                                       sug.confidence === 'HIGH'
                                         ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                        : 'bg-white hover:bg-indigo-50 text-indigo-700 dark:bg-slate-900 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-700'
+                                        : 'bg-white hover:bg-teal-50 text-teal-800 dark:bg-slate-900 dark:hover:bg-teal-950/60 dark:text-teal-300 border border-teal-300 dark:border-teal-700'
                                     }`}
                                   >
                                     {sug.word}
@@ -1308,7 +1308,7 @@ export function AdminSpellcheckTab({
                                         ? handleCloseInlineDict()
                                         : handleOpenInlineDict(memo.id, iss)
                                     }
-                                    className="min-h-[44px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                                    className="min-h-[44px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800 transition-colors duration-150 inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
                                   >
                                     <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                                     <span>Kamus</span>
@@ -1347,7 +1347,7 @@ export function AdminSpellcheckTab({
                                       }
                                     }}
                                     placeholder="Taip perkataan sah / pembetulan..."
-                                    className="flex-1 min-w-[160px] min-h-[44px] px-3 py-1.5 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 uppercase-input text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                    className="flex-1 min-w-[160px] min-h-[44px] px-3 py-1.5 rounded-lg border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-900 uppercase-input text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400"
                                   />
                                   <button
                                     type="button"
@@ -1385,7 +1385,7 @@ export function AdminSpellcheckTab({
                               href={memo.file_url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 inline-flex items-center justify-center gap-1.5"
+                              className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800 transition-colors duration-150 inline-flex items-center justify-center gap-1.5"
                             >
                               <span>Buka Surat</span>
                               <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
