@@ -118,16 +118,7 @@ export function DelegationModal({
   const mountedRef = useRef(true);
   const wasOpenRef = useRef(false);
   const submittingRef = useRef(false);
-  const latestInitRef = useRef({
-    isBulk,
-    isSuperAdmin,
-    activeAsalKey,
-    targetMemo,
-    effectiveSelectedMemos,
-    pegawaiList,
-    hasGlobalScope,
-    managerSektor: session?.managerSektor
-  });
+  const latestInitRef = useRef(null);
 
   const [sektor, setSektor] = useState('');
   const [unit, setUnit] = useState('');
