@@ -11,7 +11,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'script',
-      includeAssets: ['assets/icoppdag.png'],
+      includeManifestIcons: false,
       manifest: {
         name: 'Memo@AG | PPD Alor Gajah',
         short_name: 'Memo@AG',
