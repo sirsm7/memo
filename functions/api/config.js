@@ -37,5 +37,3 @@ export async function onRequestGet(context) {
     headers
   });
 }
-
-export const onRequest = onRequestGet;

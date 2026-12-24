@@ -161,6 +161,7 @@ function ToastItem({ toast, onDismiss }) {
 
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
+  const containerRef = useRef(null);
   const timersRef = useRef(new Map());
   const sequenceRef = useRef(0);
 
@@ -314,9 +315,60 @@ export function ToastProvider({ children }) {
     [showToast]
   );
 
+  const hasToasts = toasts.length > 0;
+  const latestToastId = hasToasts ? toasts[toasts.length - 1].id : '';
+
   useEffect(() => {
+    const containerEl = containerRef.current;
+    if (!containerEl || typeof containerEl.showPopover !== 'function') {
+      return;
+    }
+
+    const supportsMatch = typeof containerEl.matches === 'function';
+    const isOpen = supportsMatch && containerEl.matches(':popover-open');
+
+    if (!hasToasts) {
+      if (isOpen && typeof containerEl.hidePopover === 'function') {
+        try {
+          containerEl.hidePopover();
+        } catch {
+          return;
+        }
+      }
+      return;
+    }
+
+    try {
+      const hasOpenDialog =
+        typeof document !== 'undefined' &&
+        Boolean(document.querySelector('dialog[open]'));
+      if (isOpen && hasOpenDialog && typeof containerEl.hidePopover === 'function') {
+        containerEl.hidePopover();
+      }
+      if (!isOpen || (hasOpenDialog && typeof containerEl.hidePopover === 'function')) {
+        containerEl.showPopover();
+      }
+    } catch {
+      return;
+    }
+  }, [hasToasts, latestToastId]);
+
+  useEffect(() => {
+    const containerEl = containerRef.current;
     return () => {
       clearAllTimers();
+      if (containerEl && typeof containerEl.hidePopover === 'function') {
+        try {
+          if (
+            typeof containerEl.matches === 'function' &&
+            containerEl.matches(':popover-open')
+          ) {
+            containerEl.hidePopover();
+          }
+        } catch {
+          return;
+        }
+      }
     };
   }, [clearAllTimers]);
 
@@ -356,8 +408,10 @@ export function ToastProvider({ children }) {
     <ToastContext.Provider value={contextValue}>
       {children}
       <div
+        ref={containerRef}
+        popover="manual"
         aria-label="Notifikasi sistem"
-        className="pointer-events-none fixed top-4 right-4 z-[9999] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2.5"
+        className={`pointer-events-none fixed top-4 right-4 bottom-auto left-auto z-[9999] m-0 w-[calc(100vw-2rem)] max-w-sm overflow-visible border-0 bg-transparent p-0 flex-col gap-2.5 ${hasToasts ? 'flex' : 'hidden'}`}
       >
         <div aria-live="assertive" aria-relevant="additions text" className="flex flex-col gap-2.5">
           {urgentToasts.map((toast) => (

@@ -12,12 +12,21 @@ import {
 import { isGasConfigured, notifyExtraEmailsGas } from '../lib/gas-client.js';
 import { CacheService } from '../lib/idb-cache.js';
 
-function parseInitialRecipients(memo) {
+function parseInitialRecipients(memo, pegawaiList = []) {
   if (!memo?.emel_penerima) {
     return [];
   }
   const emails = splitCsvList(memo.emel_penerima);
   const names = splitCsvList(memo.nama_penerima);
+  const pegawaiByEmail = new Map();
+
+  (Array.isArray(pegawaiList) ? pegawaiList : []).forEach((pegawai) => {
+    const key = normalizeEmail(pegawai?.emel_rasmi);
+    if (key && pegawai?.nama && !pegawaiByEmail.has(key)) {
+      pegawaiByEmail.set(key, String(pegawai.nama).trim());
+    }
+  });
+
   const seen = new Set();
   const result = [];
 
@@ -29,7 +38,7 @@ function parseInitialRecipients(memo) {
     seen.add(key);
     result.push({
       emel: email,
-      nama: names[idx] || email
+      nama: pegawaiByEmail.get(key) || names[idx] || email
     });
   });
 
@@ -66,6 +75,7 @@ export function MemoEditModal({
 
   const noRujukanRef = useRef(null);
   const mountedRef = useRef(true);
+  const pegawaiListRef = useRef(pegawaiList);
 
   const [noRujukan, setNoRujukan] = useState('');
   const [noTambahan, setNoTambahan] = useState('');
@@ -89,6 +99,10 @@ export function MemoEditModal({
   }, []);
 
   useEffect(() => {
+    pegawaiListRef.current = pegawaiList;
+  }, [pegawaiList]);
+
+  useEffect(() => {
     if (!open || !memo) {
       return undefined;
     }
@@ -102,7 +116,7 @@ export function MemoEditModal({
     setMasaRekod(String(memo.masa_rekod || '').trim());
     setSektor(String(memo.sektor || ''));
     setUnit(String(memo.unit || ''));
-    setSelectedRecipients(parseInitialRecipients(memo));
+    setSelectedRecipients(parseInitialRecipients(memo, pegawaiListRef.current));
     setErrorMessage('');
     setRecipientError('');
 
@@ -178,6 +192,15 @@ export function MemoEditModal({
       return;
     }
 
+    const cleanSektor = String(sektor || '').trim();
+    const cleanUnit = String(unit || '').trim();
+    if (!cleanSektor || !cleanUnit) {
+      const msg = 'Sila pilih Sektor dan Unit sebelum menyimpan kemaskini.';
+      setRecipientError(msg);
+      setErrorMessage(msg);
+      return;
+    }
+
     if (selectedRecipients.length === 0) {
       const msg = 'Sila pilih sekurang-kurangnya 1 pegawai penerima dari senarai unit.';
       setRecipientError(msg);
@@ -220,8 +243,8 @@ export function MemoEditModal({
       tarikh_surat: cleanTarikhSurat,
       tarikh_terima: cleanTarikhTerima,
       masa_rekod: cleanMasaRekod,
-      sektor,
-      unit,
+      sektor: cleanSektor,
+      unit: cleanUnit,
       nama_penerima: names.join(', '),
       emel_penerima: emails.join(', ')
     };
@@ -253,8 +276,8 @@ export function MemoEditModal({
         if (isGasConfigured()) {
           try {
             await notifyExtraEmailsGas({
-              sektor,
-              unit,
+              sektor: cleanSektor,
+              unit: cleanUnit,
               newEmailsOnly: newlyAddedEmails,
               delegasiNama: actualDelegasiNama,
               picNames: newlyAddedNames,
@@ -518,9 +541,25 @@ export function MemoEditModal({
           <RecipientPicker
             pegawaiList={pegawaiList}
             sektor={sektor}
-            onSektorChange={setSektor}
+            onSektorChange={(nextSektor) => {
+              setSektor(nextSektor);
+              if (recipientError) {
+                setRecipientError('');
+              }
+              if (errorMessage) {
+                setErrorMessage('');
+              }
+            }}
             unit={unit}
-            onUnitChange={setUnit}
+            onUnitChange={(nextUnit) => {
+              setUnit(nextUnit);
+              if (recipientError) {
+                setRecipientError('');
+              }
+              if (errorMessage) {
+                setErrorMessage('');
+              }
+            }}
             selectedRecipients={selectedRecipients}
             onSelectedChange={handleSelectedRecipientsChange}
             isGlobalScope={true}
@@ -534,6 +573,7 @@ export function MemoEditModal({
             recipientsLabel="Pilih Penerima / PIC"
             listHeightClass="h-44"
             errorMessage={recipientError}
+            required={true}
             disabled={isSubmitting}
             idPrefix="memo-edit-recipient"
           />

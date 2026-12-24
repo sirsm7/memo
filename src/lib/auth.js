@@ -13,6 +13,7 @@ import {
   normalizeRole,
   safeJsonParse
 } from './formatters.js';
+import { CacheService } from './idb-cache.js';
 
 const PUBLIC_TABS = Object.freeze(['utama', 'analisis', 'kalendar', 'about']);
 
@@ -124,7 +125,7 @@ export function canAccessTab(tabName, session) {
   if (tabName === 'daftar') {
     return Boolean(isPerakamUser(session) || isSystemAdminUser(session));
   }
-  if (tabName === 'admin') {
+  if (tabName === 'admin' || tabName === 'ejaan') {
     return isSystemAdminUser(session);
   }
   if (tabName === 'tppd') {
@@ -217,6 +218,7 @@ export async function restoreStaffSession() {
 
   if (!isServerVerified) {
     clearStoredStaffSession();
+    await CacheService.clearStore('memo_admin').catch(() => {});
     return null;
   }
 
@@ -353,10 +355,10 @@ export async function logoutStaff() {
       await client.auth.signOut();
     }
   } catch {
+    return;
+  } finally {
     clearStoredStaffSession();
     cleanupLegacyLocalStorageAuth();
-    return;
+    await CacheService.clearStore('memo_admin').catch(() => {});
   }
-  clearStoredStaffSession();
-  cleanupLegacyLocalStorageAuth();
 }

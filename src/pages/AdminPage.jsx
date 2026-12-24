@@ -29,7 +29,8 @@ import {
   getEnvReady,
   getSupabase,
   getTargetSchema,
-  isDbConnected
+  isDbConnected,
+  verifySuperAdminServer
 } from '../lib/config.js';
 import {
   formatDateMY,
@@ -217,11 +218,14 @@ export function AdminPage({
         throw new Error('Klien Supabase belum sedia.');
       }
 
-      const calId = String(memo.calendar_event_id || '').trim();
+      const rawCalId = String(memo.calendar_event_id || '').trim();
+      const calId = rawCalId.startsWith('PENDING_')
+        ? rawCalId.slice('PENDING_'.length).trim()
+        : rawCalId;
       if (
         calId &&
-        calId !== 'RESOLVED_NO_CAL' &&
-        !calId.startsWith('PENDING_') &&
+        calId !== 'SYNC' &&
+        !calId.startsWith('RESOLVED') &&
         isGasConfigured()
       ) {
         await deleteCalendarEventGas(calId).catch(() => {});
@@ -285,6 +289,10 @@ export function AdminPage({
       showError('Akses Ditolak: Hanya SUPER ADMIN boleh memadam akses sistem.');
       return;
     }
+    if (!dbConnected || !isDbConnected()) {
+      showError('Tiada sambungan langsung ke pangkalan data.');
+      return;
+    }
     if (normalizeEmail(adminRow.email) === normalizeEmail(session?.email)) {
       showWarning('Anda tidak boleh memadam akaun sesi yang sedang aktif.');
       return;
@@ -307,6 +315,13 @@ export function AdminPage({
       const client = getSupabase();
       if (!client || typeof client.rpc !== 'function') {
         throw new Error('Klien Supabase belum sedia.');
+      }
+
+      const isVerified = await verifySuperAdminServer({ requireAuthSession: true });
+      if (!isVerified) {
+        throw new Error(
+          'Akses ditolak: Sesi pentadbir tidak disahkan di pelayan. Sila log masuk menggunakan akaun SUPER ADMIN berdaftar.'
+        );
       }
 
       const { error } = await client.rpc('admin_delete_user', {
@@ -538,7 +553,7 @@ export function AdminPage({
                     <th className="p-3">Rujukan &amp; Tarikh</th>
                     <th className="p-3">Tajuk Surat</th>
                     <th className="p-3">Sektor / Unit</th>
-                    <th className="p-3 text-center w-32">Tindakan</th>
+                    <th className="p-3 text-center w-36">Tindakan</th>
                   </tr>
                 </thead>
                 <tbody className="text-xs divide-y divide-slate-100 dark:divide-slate-800">
@@ -561,7 +576,7 @@ export function AdminPage({
                               href={memo.file_url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline mt-0.5"
+                              className="inline-flex min-h-[44px] items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
                             >
                               <span>Dokumen</span>
                               <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -593,18 +608,18 @@ export function AdminPage({
                                 setMemoModalOpen(true);
                               }}
                               aria-label={`Sunting memo ${memo.id}`}
-                              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer"
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer"
                             >
-                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                              <Pencil className="w-4 h-4" aria-hidden="true" />
                             </button>
                             <button
                               type="button"
                               disabled={busyRowKey !== null}
                               onClick={() => handleDeleteMemo(memo)}
                               aria-label={`Padam memo ${memo.id}`}
-                              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 cursor-pointer disabled:opacity-40"
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 cursor-pointer disabled:opacity-40"
                             >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
                             </button>
                             {isBusy && <span className="text-[10px]">...</span>}
                           </div>
@@ -680,7 +695,7 @@ export function AdminPage({
                     <th className="p-3">Nama Pegawai</th>
                     <th className="p-3">Sektor / Unit</th>
                     <th className="p-3">Emel Rasmi</th>
-                    <th className="p-3 text-center w-28">Tindakan</th>
+                    <th className="p-3 text-center w-36">Tindakan</th>
                   </tr>
                 </thead>
                 <tbody className="text-xs divide-y divide-slate-100 dark:divide-slate-800">
@@ -711,18 +726,18 @@ export function AdminPage({
                                 setPegawaiModalOpen(true);
                               }}
                               aria-label={`Sunting pegawai ${p.nama}`}
-                              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer"
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer"
                             >
-                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                              <Pencil className="w-4 h-4" aria-hidden="true" />
                             </button>
                             <button
                               type="button"
                               disabled={busyRowKey !== null}
                               onClick={() => handleDeletePegawai(p)}
                               aria-label={`Padam pegawai ${p.nama}`}
-                              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 cursor-pointer disabled:opacity-40"
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 cursor-pointer disabled:opacity-40"
                             >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
                             </button>
                             {isBusy && <span className="text-[10px]">...</span>}
                           </div>
@@ -801,7 +816,7 @@ export function AdminPage({
                             disabled={busyRowKey !== null}
                             onClick={() => handleDeleteAdmin(adm)}
                             aria-label={`Padam akses ${adm.email}`}
-                            className="min-h-[36px] px-3 py-1 rounded-lg text-[11px] font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 cursor-pointer disabled:opacity-40"
+                            className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 cursor-pointer disabled:opacity-40"
                           >
                             {isBusy ? '...' : 'Padam'}
                           </button>
@@ -973,7 +988,14 @@ export function AdminPage({
         open={dictModalOpen}
         onClose={() => setDictModalOpen(false)}
         session={session}
-        onDictionaryChanged={triggerRefresh}
+        onDictionaryChanged={() => {
+          if (mountedRef.current) {
+            setDictCounts({
+              words: getCustomWordRows().length,
+              typos: getCustomCorrectionRows().length
+            });
+          }
+        }}
       />
     </section>
   );

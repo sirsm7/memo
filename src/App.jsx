@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   BarChart3,
   BookOpen,
   CalendarDays,
   ClipboardList,
   FilePlus2,
   Home,
+  Info,
+  Loader2,
   LogIn,
   LogOut,
+  RefreshCw,
   ShieldCheck,
   Wifi,
   WifiOff
@@ -42,11 +46,12 @@ import {
 import {
   getEnvReady,
   getSupabase,
-  getTargetSchema,
   isDbConnected,
-  subscribeDbConnectionState,
+  reloadAppConfig,
+  subscribeDbStatus,
   verifyDatabaseConnection
 } from './lib/config.js';
+import { formatDateMY, stripSektorCode } from './lib/formatters.js';
 import { CacheService } from './lib/idb-cache.js';
 import { RealtimeService } from './lib/realtime.js';
 import {
@@ -85,6 +90,74 @@ function applyThemeToDom(nextTheme) {
   }
 }
 
+function sanitizeAdminRow(item) {
+  return {
+    id: item?.id ?? null,
+    email: item?.email || '',
+    role: item?.role || '',
+    created_at: item?.created_at ?? null
+  };
+}
+
+function AboutView({ onBack }) {
+  return (
+    <section className="p-5 sm:p-8 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700 pb-4">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+            Maklumat Sistem
+          </p>
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight">
+            Tentang Memo@AG
+          </h1>
+        </div>
+        <button
+          type="button"
+          onClick={onBack}
+          className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-2 transition-colors cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          <span>Kembali ke Menu</span>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <article className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 space-y-2.5">
+          <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
+            Tujuan Portal
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            Memo@AG ialah platform pengurusan, pendaftaran, agihan, dan semakan memo serta surat rasmi rentas sektor bagi Pejabat Pendidikan Daerah (PPD) Alor Gajah.
+          </p>
+          <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            Semua aliran kerja utama seperti semakan ejaan dwibahasa (BM &amp; EN), penugasan Pegawai Penerima (PIC), notifikasi e-mel, dan rekod kalendar diselaraskan secara berpusat.
+          </p>
+        </article>
+
+        <article className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 space-y-2.5">
+          <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
+            Tahap Akses Pengguna
+          </h2>
+          <ul className="space-y-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            <li>
+              <strong className="text-slate-800 dark:text-slate-100">Awam:</strong> Semakan status memo, analisis pecahan sektor, dan paparan kalendar.
+            </li>
+            <li>
+              <strong className="text-slate-800 dark:text-slate-100">Perakam:</strong> Pendaftaran surat baharu, muat naik salinan dokumen, dan bantuan ejaan masa nyata.
+            </li>
+            <li>
+              <strong className="text-slate-800 dark:text-slate-100">TPPD / Ketua Sektor / Ketua Unit:</strong> Delegasi dan penetapan PIC tunggal atau pukal.
+            </li>
+            <li>
+              <strong className="text-slate-800 dark:text-slate-100">Admin / Super Admin:</strong> Pengurusan direktori pegawai, kawalan akses, kamus khas, imbasan ejaan pukal, dan sandaran data.
+            </li>
+          </ul>
+        </article>
+      </div>
+    </section>
+  );
+}
+
 function MemoAppShell() {
   const { showAlert } = useDialog();
   const { showError, showInfo, showSuccess } = useToast();
@@ -112,6 +185,7 @@ function MemoAppShell() {
   const mountedRef = useRef(true);
   const sessionRef = useRef(null);
   const fetchSeqRef = useRef(0);
+  const realtimeRefreshTimerRef = useRef(null);
 
   sessionRef.current = session;
 
@@ -127,7 +201,14 @@ function MemoAppShell() {
     setTheme(nextTheme);
   }, []);
 
-  const loadAllDatasets = useCallback(async (currentSession = null) => {
+  const clearPendingRealtimeRefresh = useCallback(() => {
+    if (realtimeRefreshTimerRef.current !== null) {
+      window.clearTimeout(realtimeRefreshTimerRef.current);
+      realtimeRefreshTimerRef.current = null;
+    }
+  }, []);
+
+  const loadAllDatasets = useCallback(async (currentSession) => {
     fetchSeqRef.current += 1;
     const seq = fetchSeqRef.current;
 
@@ -136,68 +217,108 @@ function MemoAppShell() {
     }
 
     try {
-      const [cachedMemos, cachedPegawai] = await Promise.all([
-        CacheService.getAll('memo_rekod', 'id', false).catch(() => []),
-        CacheService.getAll('memo_pegawai', 'nama', false).catch(() => [])
-      ]);
-
-      if (mountedRef.current && seq === fetchSeqRef.current) {
-        if (Array.isArray(cachedMemos) && cachedMemos.length > 0) {
-          setMemos(cachedMemos);
-        }
-        if (Array.isArray(cachedPegawai) && cachedPegawai.length > 0) {
-          setPegawaiList(cachedPegawai);
-          syncSpellcheckOfficerNames(cachedPegawai);
-        }
-      }
-
       await getEnvReady();
       const client = getSupabase();
       if (!isDbConnected() || !client || typeof client.from !== 'function') {
         return;
       }
 
-      const [memoRes, pegawaiRes] = await Promise.all([
-        client.from('memo_rekod').select('*').order('id', { ascending: false }),
-        client.from('memo_pegawai').select('*').order('nama', { ascending: true })
-      ]);
+      const activeSess =
+        currentSession === undefined ? sessionRef.current : currentSession;
 
-      if (!mountedRef.current || seq !== fetchSeqRef.current) {
-        return;
-      }
+      const memoTask = CacheService.fetchSWR(
+        'memo_rekod',
+        'id',
+        false,
+        (data) => {
+          if (!mountedRef.current || seq !== fetchSeqRef.current) {
+            return;
+          }
+          if (Array.isArray(data)) {
+            setMemos(data);
+          }
+        }
+      );
 
-      if (!memoRes.error && Array.isArray(memoRes.data)) {
-        setMemos(memoRes.data);
-        CacheService.putAll('memo_rekod', memoRes.data).catch(() => {});
-      }
+      const pegawaiTask = CacheService.fetchSWR(
+        'memo_pegawai',
+        'nama',
+        true,
+        (data) => {
+          if (!mountedRef.current || seq !== fetchSeqRef.current) {
+            return;
+          }
+          if (Array.isArray(data)) {
+            setPegawaiList(data);
+            syncSpellcheckOfficerNames(data);
+          }
+        }
+      );
 
-      if (!pegawaiRes.error && Array.isArray(pegawaiRes.data)) {
-        setPegawaiList(pegawaiRes.data);
-        syncSpellcheckOfficerNames(pegawaiRes.data);
-        CacheService.putAll('memo_pegawai', pegawaiRes.data).catch(() => {});
-      }
+      const adminTask = (async () => {
+        if (
+          !isSystemAdminUser(activeSess) ||
+          activeSess?.isSupabaseAuthSession !== true ||
+          typeof client.rpc !== 'function'
+        ) {
+          if (mountedRef.current && seq === fetchSeqRef.current) {
+            setAdmins([]);
+          }
+          return;
+        }
 
-      const activeSess = currentSession || sessionRef.current;
-      if (isSystemAdminUser(activeSess) && typeof client.rpc === 'function') {
-        const adminRes = await client.rpc('export_memo_admin_rows');
+        const cachedAdmins = await CacheService.getAll('memo_admin', 'id', true).catch(
+          () => []
+        );
         if (
           mountedRef.current &&
           seq === fetchSeqRef.current &&
-          !adminRes.error &&
-          Array.isArray(adminRes.data)
+          Array.isArray(cachedAdmins) &&
+          cachedAdmins.length > 0
         ) {
-          setAdmins(adminRes.data);
-          CacheService.putAll('memo_admin', adminRes.data).catch(() => {});
+          setAdmins(cachedAdmins.map(sanitizeAdminRow));
         }
-      } else if (mountedRef.current && seq === fetchSeqRef.current) {
-        setAdmins([]);
-      }
+
+        const adminRes = await client.rpc('get_admin_list');
+        if (!mountedRef.current || seq !== fetchSeqRef.current) {
+          return;
+        }
+
+        if (!adminRes.error && Array.isArray(adminRes.data)) {
+          const cleanAdmins = adminRes.data.map(sanitizeAdminRow);
+          setAdmins(cleanAdmins);
+          CacheService.setAll('memo_admin', cleanAdmins).catch(() => {});
+        } else if (String(adminRes.error?.code || '') === '42501') {
+          setAdmins([]);
+          CacheService.clearStore('memo_admin').catch(() => {});
+        }
+      })();
+
+      await Promise.all([memoTask, pegawaiTask, adminTask]);
+    } catch {
+      return;
     } finally {
       if (mountedRef.current && seq === fetchSeqRef.current) {
         setIsLoadingData(false);
       }
     }
   }, []);
+
+  const scheduleDatasetsRefresh = useCallback(
+    (delayMs = 450) => {
+      if (realtimeRefreshTimerRef.current !== null) {
+        window.clearTimeout(realtimeRefreshTimerRef.current);
+      }
+      realtimeRefreshTimerRef.current = window.setTimeout(() => {
+        realtimeRefreshTimerRef.current = null;
+        if (!mountedRef.current || !isDbConnected()) {
+          return;
+        }
+        loadAllDatasets(sessionRef.current).catch(() => {});
+      }, delayMs);
+    },
+    [loadAllDatasets]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -209,10 +330,12 @@ function MemoAppShell() {
     const bootstrap = async () => {
       try {
         await getEnvReady();
-        const isAlive = await verifyDatabaseConnection({
-          timeoutMs: 10000,
-          silent: true
-        });
+        const isAlive = isDbConnected()
+          ? true
+          : await verifyDatabaseConnection({
+              timeoutMs: 10000,
+              silent: true
+            });
         if (cancelled || !mountedRef.current) return;
 
         setDbState({
@@ -267,7 +390,7 @@ function MemoAppShell() {
 
     bootstrap();
 
-    const unsubDb = subscribeDbConnectionState((detail) => {
+    const unsubDb = subscribeDbStatus((detail) => {
       if (!mountedRef.current) return;
       const connected = Boolean(detail?.connected);
       setDbState({
@@ -281,25 +404,36 @@ function MemoAppShell() {
 
     const unsubSession = subscribeSessionInvalidated(() => {
       if (!mountedRef.current) return;
+      fetchSeqRef.current += 1;
+      clearPendingRealtimeRefresh();
       setSession(null);
       setAdmins([]);
       setActiveTab('utama');
+      CacheService.clearStore('memo_admin').catch(() => {});
       stopSpellcheckRealtime();
       showInfo('Sesi staf telah tamat. Sila log masuk semula.');
     });
 
-    const unsubRealtime = RealtimeService.subscribe(() => {
+    const unsubRealtime = RealtimeService.subscribe((eventDetail) => {
       if (!mountedRef.current) return;
-      loadAllDatasets(sessionRef.current).catch(() => {});
+      if (
+        eventDetail?.table === 'memo_admin' &&
+        (!isSystemAdminUser(sessionRef.current) ||
+          sessionRef.current?.isSupabaseAuthSession !== true)
+      ) {
+        return;
+      }
+      scheduleDatasetsRefresh(450);
     });
 
     const unsubSync = RealtimeService.subscribeSync(() => {
       if (!mountedRef.current) return;
-      loadAllDatasets(sessionRef.current).catch(() => {});
+      scheduleDatasetsRefresh(300);
     });
 
     return () => {
       cancelled = true;
+      clearPendingRealtimeRefresh();
       unsubDb();
       unsubSession();
       unsubRealtime();
@@ -307,36 +441,68 @@ function MemoAppShell() {
       RealtimeService.stop();
       stopSpellcheckRealtime();
     };
-  }, [loadAllDatasets, showInfo]);
+  }, [clearPendingRealtimeRefresh, loadAllDatasets, scheduleDatasetsRefresh, showInfo]);
 
   const handleRetryDb = async () => {
     if (isRetryingDb) return;
     setIsRetryingDb(true);
     try {
-      const isAlive = await verifyDatabaseConnection({
-        timeoutMs: 10000,
-        silent: false
-      });
+      if (!getSupabase()) {
+        await reloadAppConfig();
+      } else {
+        await verifyDatabaseConnection({
+          timeoutMs: 10000,
+          silent: false
+        });
+      }
       if (!mountedRef.current) return;
+      const connected = isDbConnected();
       setDbState({
         initialized: true,
-        connected: Boolean(isAlive),
-        reason: isAlive
+        connected,
+        reason: connected
           ? ''
           : 'Status: Tiada sambungan langsung ke pelayan pangkalan data.'
       });
-      if (isAlive) {
-        await loadAllDatasets(sessionRef.current);
+      if (connected) {
+        let activeSession = sessionRef.current;
+        if (!activeSession) {
+          const restored = await restoreStaffSession();
+          if (restored && mountedRef.current) {
+            activeSession = restored;
+            setSession(restored);
+          }
+        }
+        await loadAllDatasets(activeSession);
         RealtimeService.start();
+        if (isSystemAdminUser(activeSession)) {
+          ensureSpellcheckReady({ withRealtime: true, session: activeSession }).catch(
+            () => {}
+          );
+        }
         showSuccess('Sambungan pangkalan data berjaya dipulihkan.');
       }
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const reason = err?.message || 'Gagal menyambung ke pangkalan data.';
+      setDbState({
+        initialized: true,
+        connected: false,
+        reason
+      });
+      showError(reason);
     } finally {
       if (mountedRef.current) setIsRetryingDb(false);
     }
   };
 
   const handleNavigate = (tabName) => {
-    if (tabName === 'utama' || tabName === 'analisis' || tabName === 'kalendar') {
+    if (
+      tabName === 'utama' ||
+      tabName === 'analisis' ||
+      tabName === 'kalendar' ||
+      tabName === 'about'
+    ) {
       setActiveTab(tabName);
       return;
     }
@@ -381,8 +547,11 @@ function MemoAppShell() {
   };
 
   const handleLogout = async () => {
+    fetchSeqRef.current += 1;
+    clearPendingRealtimeRefresh();
     stopSpellcheckRealtime();
     await logoutStaff();
+    await CacheService.clearStore('memo_admin').catch(() => {});
     if (!mountedRef.current) return;
     setSession(null);
     setAdmins([]);
@@ -399,8 +568,9 @@ function MemoAppShell() {
       message: memo.tajuk_program || '-',
       details: [
         `Daripada: ${memo.dari || '-'}`,
-        `Sektor / Unit: ${memo.sektor || '-'} / ${memo.unit || 'Belum ditetapkan'}`,
-        `Tarikh Terima: ${memo.tarikh_terima || '-'} (${memo.masa_rekod || '08:00'})`,
+        `Sektor / Unit: ${stripSektorCode(memo.sektor) || '-'} / ${memo.unit || 'Belum ditetapkan'}`,
+        `Tarikh Surat: ${formatDateMY(memo.tarikh_surat)}`,
+        `Tarikh Terima: ${formatDateMY(memo.tarikh_terima)} (${memo.masa_rekod || '08:00'})`,
         `Penerima: ${memo.nama_penerima || 'Belum ditetapkan'}`
       ]
     });
@@ -421,8 +591,15 @@ function MemoAppShell() {
       items.push({ key: 'admin', label: 'Pentadbir', icon: ShieldCheck });
       items.push({ key: 'ejaan', label: 'Semak Ejaan', icon: BookOpen });
     }
+
+    items.push({ key: 'about', label: 'Tentang', icon: Info });
     return items;
   }, [session]);
+
+  const showOfflineBanner =
+    dbState.initialized && !dbState.connected && activeTab === 'utama';
+  const showSyncBar =
+    dbState.initialized && dbState.connected && isLoadingData && memos.length === 0;
 
   return (
     <div className="min-h-dvh bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col">
@@ -431,7 +608,7 @@ function MemoAppShell() {
           <button
             type="button"
             onClick={() => handleNavigate('utama')}
-            className="text-left flex items-center gap-3 cursor-pointer group"
+            className="min-h-[44px] text-left flex items-center gap-3 cursor-pointer group shrink-0"
           >
             <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white font-extrabold flex items-center justify-center shadow-sm">
               AG
@@ -441,12 +618,15 @@ function MemoAppShell() {
                 Memo@AG
               </span>
               <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Skema: {getTargetSchema()}
+                PPD Alor Gajah
               </span>
             </div>
           </button>
 
-          <nav aria-label="Navigasi utama" className="flex flex-wrap items-center gap-1.5">
+          <nav
+            aria-label="Navigasi utama"
+            className="flex flex-wrap items-center gap-1.5 min-w-0"
+          >
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.key;
@@ -454,24 +634,26 @@ function MemoAppShell() {
                 <button
                   key={item.key}
                   type="button"
+                  aria-label={item.label}
+                  title={item.label}
                   aria-current={isActive ? 'page' : undefined}
                   onClick={() => handleNavigate(item.key)}
-                  className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  className={`min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-indigo-600 text-white shadow-xs'
                       : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <Icon className="w-4 h-4" aria-hidden="true" />
+                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span className="hidden md:inline">{item.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <span
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+              className={`hidden sm:inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-full text-[11px] font-bold border ${
                 dbState.connected
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
                   : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
@@ -491,9 +673,10 @@ function MemoAppShell() {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-950 dark:text-red-300 border border-red-200 dark:border-red-800 inline-flex items-center gap-1.5 cursor-pointer"
+                aria-label="Log keluar"
+                className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-950 dark:text-red-300 border border-red-200 dark:border-red-800 inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <LogOut className="w-4 h-4" aria-hidden="true" />
+                <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span className="hidden sm:inline">Keluar</span>
               </button>
             ) : (
@@ -503,9 +686,9 @@ function MemoAppShell() {
                   setLoginInfoMessage('');
                   setLoginOpen(true);
                 }}
-                className="min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <LogIn className="w-4 h-4" aria-hidden="true" />
+                <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Log Masuk</span>
               </button>
             )}
@@ -513,12 +696,54 @@ function MemoAppShell() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto bg-white dark:bg-slate-900 sm:my-6 sm:rounded-2xl border-y sm:border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
-        {!dbState.initialized && isLoadingData ? (
+      <main
+        aria-busy={isLoadingData || undefined}
+        className="flex-1 max-w-7xl w-full mx-auto bg-white dark:bg-slate-900 sm:my-6 sm:rounded-2xl border-y sm:border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden"
+      >
+        {showOfflineBanner && (
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-800 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-semibold text-amber-900 dark:text-amber-200"
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="break-words">
+                {dbState.reason || 'Tiada sambungan langsung ke pangkalan data.'}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={handleRetryDb}
+              disabled={isRetryingDb}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isRetryingDb ? 'animate-spin motion-reduce:animate-none' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{isRetryingDb ? 'Menyemak...' : 'Semak Semula'}</span>
+            </button>
+          </div>
+        )}
+
+        {showSyncBar && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="bg-indigo-50/80 dark:bg-indigo-950/40 border-b border-indigo-100 dark:border-indigo-900 px-4 sm:px-6 py-2 flex items-center gap-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300"
+          >
+            <Loader2
+              className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none shrink-0"
+              aria-hidden="true"
+            />
+            <span>Menyegerakkan rekod terkini...</span>
+          </div>
+        )}
+
+        {!dbState.initialized ? (
           <DbInitialSkeleton />
-        ) : !dbState.initialized ? (
-          <DbInitialSkeleton />
-        ) : !dbState.connected && activeTab !== 'utama' ? (
+        ) : !dbState.connected && activeTab !== 'utama' && activeTab !== 'about' ? (
           <DbMaintenanceScreen
             reason={dbState.reason}
             onRetry={handleRetryDb}
@@ -583,6 +808,8 @@ function MemoAppShell() {
             onBack={() => setActiveTab('admin')}
             onRefresh={() => loadAllDatasets(sessionRef.current)}
           />
+        ) : activeTab === 'about' ? (
+          <AboutView onBack={() => setActiveTab('utama')} />
         ) : (
           <HomePage
             session={session}

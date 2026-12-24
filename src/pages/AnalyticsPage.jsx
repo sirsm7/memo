@@ -1,58 +1,40 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BarChart3,
   CheckCircle2,
   Clock,
+  Download,
   ExternalLink,
   FileText,
   Filter,
   RotateCcw,
   Search
 } from 'lucide-react';
+import { useToast } from '../components/ToastProvider.jsx';
 import { EmptyState, PaginationBar } from '../components/UiPrimitives.jsx';
 import {
+  exportRecordsToCsv,
   formatDateMY,
+  isPendingManagerMemo,
   isSafeHttpUrl,
   stripSektorCode
 } from '../lib/formatters.js';
 
 const PAGE_SIZE = 15;
 
-function isMemoPending(memo) {
-  if (!memo) return false;
-  const penerima = String(memo.nama_penerima || '').trim().toUpperCase();
-  const emel = String(memo.emel_penerima || '').trim().toUpperCase();
-  const unit = String(memo.unit || '').trim().toUpperCase();
-  return (
-    !penerima ||
-    penerima === 'BELUM DITETAPKAN' ||
-    penerima === 'MENUNGGU DELEGASI' ||
-    !emel ||
-    unit === 'BELUM DITETAPKAN'
-  );
-}
-
 export function AnalyticsPage({
   memos = [],
   onBack = null,
   onSelectMemo = null
 }) {
+  const { showError, showSuccess } = useToast();
   const [sektorFilter, setSektorFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
-
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   const safeMemos = useMemo(
     () => (Array.isArray(memos) ? memos.filter(Boolean) : []),
@@ -76,7 +58,7 @@ export function AnalyticsPage({
         return false;
       }
 
-      const pending = isMemoPending(m);
+      const pending = isPendingManagerMemo(m);
       if (statusFilter === 'PENDING' && !pending) return false;
       if (statusFilter === 'ASSIGNED' && pending) return false;
 
@@ -109,7 +91,7 @@ export function AnalyticsPage({
     const sektorCounts = new Map();
 
     filteredMemos.forEach((m) => {
-      if (isMemoPending(m)) {
+      if (isPendingManagerMemo(m)) {
         pending += 1;
       } else {
         assigned += 1;
@@ -154,6 +136,15 @@ export function AnalyticsPage({
     setCurrentPage(1);
   };
 
+  const handleExportCsv = () => {
+    try {
+      const { fileName, count } = exportRecordsToCsv(filteredMemos);
+      showSuccess(`Fail ${fileName} (${count} rekod) berjaya dieksport.`);
+    } catch (err) {
+      showError(err?.message || 'Gagal mengeksport rekod ke CSV.');
+    }
+  };
+
   return (
     <section className="p-5 sm:p-8 space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-700 pb-4">
@@ -165,16 +156,27 @@ export function AnalyticsPage({
             Semakan &amp; Analisis Memo
           </h1>
         </div>
-        {typeof onBack === 'function' && (
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
-            onClick={onBack}
-            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-2 transition-colors cursor-pointer self-start sm:self-auto"
+            onClick={handleExportCsv}
+            disabled={filteredMemos.length === 0}
+            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            <span>Kembali ke Menu</span>
+            <Download className="w-4 h-4" aria-hidden="true" />
+            <span>Eksport CSV</span>
           </button>
-        )}
+          {typeof onBack === 'function' && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              <span>Kembali ke Menu</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 tabular-nums">
@@ -296,7 +298,7 @@ export function AnalyticsPage({
                 setDateFrom(e.target.value);
                 setCurrentPage(1);
               }}
-              className="min-h-[38px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 tabular-nums text-slate-800 dark:text-slate-100"
+              className="min-h-[44px] px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 tabular-nums text-slate-800 dark:text-slate-100"
             />
           </label>
           <label className="flex items-center gap-2 text-slate-600 dark:text-slate-300 font-semibold">
@@ -308,7 +310,7 @@ export function AnalyticsPage({
                 setDateTo(e.target.value);
                 setCurrentPage(1);
               }}
-              className="min-h-[38px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 tabular-nums text-slate-800 dark:text-slate-100"
+              className="min-h-[44px] px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 tabular-nums text-slate-800 dark:text-slate-100"
             />
           </label>
         </div>
@@ -321,27 +323,24 @@ export function AnalyticsPage({
             <span>Pecahan Rekod Mengikut Sektor</span>
           </div>
           <div className="space-y-2.5">
-            {summary.breakdown.map((item) => {
-              const pct = Math.max(4, Math.round((item.count / summary.maxCount) * 100));
-              return (
-                <div key={item.label} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs font-semibold">
-                    <span className="text-slate-700 dark:text-slate-200 truncate pr-2">
-                      {item.label}
-                    </span>
-                    <span className="text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
-                      {item.count}
-                    </span>
-                  </div>
-                  <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-indigo-600 dark:bg-indigo-500 transition-all"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
+            {summary.breakdown.map((item) => (
+              <div key={item.label} className="space-y-1">
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span className="text-slate-700 dark:text-slate-200 truncate pr-2">
+                    {item.label}
+                  </span>
+                  <span className="text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
+                    {item.count}
+                  </span>
                 </div>
-              );
-            })}
+                <progress
+                  value={item.count}
+                  max={summary.maxCount}
+                  aria-label={`${item.label}: ${item.count} rekod`}
+                  className="block h-2.5 w-full overflow-hidden rounded-full appearance-none bg-slate-100 dark:bg-slate-800 [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-slate-100 dark:[&::-webkit-progress-bar]:bg-slate-800 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-indigo-600 dark:[&::-webkit-progress-value]:bg-indigo-500 [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-indigo-600 dark:[&::-moz-progress-bar]:bg-indigo-500"
+                />
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -367,25 +366,39 @@ export function AnalyticsPage({
               </thead>
               <tbody className="text-xs divide-y divide-slate-100 dark:divide-slate-800">
                 {pagedMemos.map((memo) => {
-                  const pending = isMemoPending(memo);
+                  const pending = isPendingManagerMemo(memo);
+                  const canSelect = typeof onSelectMemo === 'function';
+                  const refLabel = memo.no_rujukan || 'TIADA RUJUKAN';
                   return (
                     <tr
                       key={memo.id}
-                      onClick={() => {
-                        if (typeof onSelectMemo === 'function') {
-                          onSelectMemo(memo);
-                        }
-                      }}
+                      onClick={
+                        canSelect ? () => onSelectMemo(memo) : undefined
+                      }
                       className={`transition-colors ${
-                        typeof onSelectMemo === 'function'
+                        canSelect
                           ? 'hover:bg-indigo-50/60 dark:hover:bg-indigo-950/30 cursor-pointer'
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                       }`}
                     >
                       <td className="p-3 align-top tabular-nums">
-                        <div className="font-bold text-slate-800 dark:text-slate-100">
-                          {memo.no_rujukan || 'TIADA RUJUKAN'}
-                        </div>
+                        {canSelect ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectMemo(memo);
+                            }}
+                            aria-label={`Lihat butiran ${refLabel}`}
+                            className="min-h-[44px] inline-flex items-center text-left font-bold text-slate-800 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline rounded-lg cursor-pointer"
+                          >
+                            {refLabel}
+                          </button>
+                        ) : (
+                          <div className="font-bold text-slate-800 dark:text-slate-100">
+                            {refLabel}
+                          </div>
+                        )}
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                           Terima: {formatDateMY(memo.tarikh_terima)}
                         </div>
@@ -395,7 +408,7 @@ export function AnalyticsPage({
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline mt-1"
+                            className="inline-flex min-h-[44px] items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
                           >
                             <span>Salinan</span>
                             <ExternalLink className="w-3 h-3" aria-hidden="true" />

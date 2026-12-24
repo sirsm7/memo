@@ -116,6 +116,18 @@ export function DelegationModal({
   const baseId = reactId.replace(/:/g, '');
   const errorBoxId = `${baseId}-error`;
   const mountedRef = useRef(true);
+  const wasOpenRef = useRef(false);
+  const submittingRef = useRef(false);
+  const latestInitRef = useRef({
+    isBulk,
+    isSuperAdmin,
+    activeAsalKey,
+    targetMemo,
+    effectiveSelectedMemos,
+    pegawaiList,
+    hasGlobalScope,
+    managerSektor: session?.managerSektor
+  });
 
   const [sektor, setSektor] = useState('');
   const [unit, setUnit] = useState('');
@@ -123,6 +135,7 @@ export function DelegationModal({
   const [autoSelectMeta, setAutoSelectMeta] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [recipientError, setRecipientError] = useState('');
+  const [batchProgressText, setBatchProgressText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const normalizedRole = normalizeRole(session?.role);
@@ -153,33 +166,67 @@ export function DelegationModal({
   }, []);
 
   useEffect(() => {
+    latestInitRef.current = {
+      isBulk,
+      isSuperAdmin,
+      activeAsalKey,
+      targetMemo,
+      effectiveSelectedMemos,
+      pegawaiList,
+      hasGlobalScope,
+      managerSektor: session?.managerSektor
+    };
+  }, [
+    isBulk,
+    isSuperAdmin,
+    activeAsalKey,
+    targetMemo,
+    effectiveSelectedMemos,
+    pegawaiList,
+    hasGlobalScope,
+    session?.managerSektor
+  ]);
+
+  useEffect(() => {
     if (!open) {
+      wasOpenRef.current = false;
       return undefined;
     }
 
+    if (wasOpenRef.current || submittingRef.current) {
+      return undefined;
+    }
+    wasOpenRef.current = true;
+
+    const init = latestInitRef.current;
     setErrorMessage('');
     setRecipientError('');
+    setBatchProgressText('');
 
-    const safePegawai = Array.isArray(pegawaiList) ? pegawaiList : [];
-    const availableSektors = hasGlobalScope
+    const safePegawai = Array.isArray(init.pegawaiList) ? init.pegawaiList : [];
+    const availableSektors = init.hasGlobalScope
       ? Array.from(
           new Set(safePegawai.map((p) => p?.sektor).filter(Boolean))
         ).sort((a, b) => a.localeCompare(b))
-      : session?.managerSektor
-        ? [session.managerSektor]
+      : init.managerSektor
+        ? [init.managerSektor]
         : [];
 
-    const isSuperAdminBulkByAsal = Boolean(isBulk && isSuperAdmin && activeAsalKey);
-    const isSuperAdminSingleAsal = Boolean(!isBulk && isSuperAdmin && targetMemo);
+    const isSuperAdminBulkByAsal = Boolean(
+      init.isBulk && init.isSuperAdmin && init.activeAsalKey
+    );
+    const isSuperAdminSingleAsal = Boolean(
+      !init.isBulk && init.isSuperAdmin && init.targetMemo
+    );
     const targetAsalKey = isSuperAdminSingleAsal
-      ? extractPenerimaAsalKey(targetMemo)
-      : String(activeAsalKey || '').trim().toUpperCase();
+      ? extractPenerimaAsalKey(init.targetMemo)
+      : String(init.activeAsalKey || '').trim().toUpperCase();
 
-    const matchedAsalMemos = isBulk
-      ? effectiveSelectedMemos.filter(
+    const matchedAsalMemos = init.isBulk
+      ? init.effectiveSelectedMemos.filter(
           (row) => extractPenerimaAsalKey(row) === targetAsalKey
         )
-      : effectiveSelectedMemos;
+      : init.effectiveSelectedMemos;
 
     const preselectedAsal =
       isSuperAdminBulkByAsal || isSuperAdminSingleAsal
@@ -215,7 +262,7 @@ export function DelegationModal({
     }
 
     setSelectedRecipients([]);
-    if (!hasGlobalScope && availableSektors.length === 1) {
+    if (!init.hasGlobalScope && availableSektors.length === 1) {
       setSektor(availableSektors[0]);
       setUnit('');
     } else {
@@ -233,24 +280,15 @@ export function DelegationModal({
     }
 
     return undefined;
-  }, [
-    open,
-    isBulk,
-    isSuperAdmin,
-    activeAsalKey,
-    targetMemo,
-    effectiveSelectedMemos,
-    pegawaiList,
-    hasGlobalScope,
-    session?.managerSektor
-  ]);
+  }, [open]);
 
   const handleClose = () => {
-    if (isSubmitting) {
+    if (isSubmitting || submittingRef.current) {
       return;
     }
     setErrorMessage('');
     setRecipientError('');
+    setBatchProgressText('');
     if (typeof onClose === 'function') {
       onClose();
     }
@@ -268,7 +306,7 @@ export function DelegationModal({
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (isSubmitting) {
+    if (isSubmitting || submittingRef.current) {
       return;
     }
 
@@ -325,17 +363,18 @@ export function DelegationModal({
       actualDelegasiNama = session.managerUnit;
     }
 
-    const totalJobs = effectiveSelectedMemos.length;
+    const jobsSnapshot = [...effectiveSelectedMemos];
+    const totalJobs = jobsSnapshot.length;
     let successCount = 0;
     let errorCount = 0;
+    let notifyErrorCount = 0;
+    let notifyUnconfiguredCount = 0;
 
+    submittingRef.current = true;
     setErrorMessage('');
     setRecipientError('');
+    setBatchProgressText(`Menyediakan penugasan (${totalJobs} rekod)...`);
     setIsSubmitting(true);
-
-    if (typeof onClose === 'function') {
-      onClose();
-    }
 
     try {
       await getEnvReady();
@@ -347,27 +386,33 @@ export function DelegationModal({
       const gasReady = isGasConfigured();
 
       for (let i = 0; i < totalJobs; i += 1) {
-        const memo = effectiveSelectedMemos[i];
+        const memo = jobsSnapshot[i];
         const currentId = memo?.id;
         if (!memo || currentId === undefined || currentId === null) {
           errorCount += 1;
           continue;
         }
 
+        const progressLabel = `Menetapkan ID #${currentId} (${i + 1}/${totalJobs})...`;
+        if (mountedRef.current) {
+          setBatchProgressText(progressLabel);
+        }
         if (typeof onBatchProgress === 'function') {
           onBatchProgress({
             current: i,
             total: totalJobs,
-            text: `Menetapkan ID #${currentId} (${i + 1}/${totalJobs})...`
+            text: progressLabel
           });
         }
 
         try {
-          let finalEventId = memo.calendar_event_id;
-          if (!finalEventId) {
+          const rawEventId = String(memo.calendar_event_id || '').trim();
+          let finalEventId = rawEventId;
+          if (!rawEventId || rawEventId === 'PENDING_SYNC') {
             finalEventId = 'RESOLVED_NO_CAL';
-          } else if (String(finalEventId).startsWith('PENDING_')) {
-            finalEventId = String(finalEventId).replace('PENDING_', '');
+          } else if (rawEventId.startsWith('PENDING_')) {
+            finalEventId =
+              rawEventId.slice('PENDING_'.length) || 'RESOLVED_NO_CAL';
           }
 
           const { error: updateError } = await client
@@ -385,6 +430,8 @@ export function DelegationModal({
             throw updateError;
           }
 
+          successCount += 1;
+
           const selfDelegationEmail = baseEmails.find(
             (addr) => normalizeEmail(addr) === adminEmail
           );
@@ -398,41 +445,67 @@ export function DelegationModal({
             (addr) => recipientNameMap.get(normalizeEmail(addr)) || addr
           );
 
-          if (notifyEmails.length > 0 && gasReady) {
-            await notifyExtraEmailsGas({
-              sektor: cleanSektor,
-              unit: cleanUnit,
-              newEmailsOnly: notifyEmails,
-              delegasiNama: actualDelegasiNama,
-              picNames: notifyNames,
-              noRujukan: memo.no_rujukan || 'TIADA',
-              tajukProgram: memo.tajuk_program,
-              fileUrl: memo.file_url || 'Tiada Salinan'
-            });
+          let notifyFailedForMemo = false;
+          let notifyUnconfiguredForMemo = false;
+
+          if (notifyEmails.length > 0) {
+            if (gasReady) {
+              try {
+                await notifyExtraEmailsGas({
+                  sektor: cleanSektor,
+                  unit: cleanUnit,
+                  newEmailsOnly: notifyEmails,
+                  delegasiNama: actualDelegasiNama,
+                  picNames: notifyNames,
+                  noRujukan: memo.no_rujukan || 'TIADA',
+                  tajukProgram: memo.tajuk_program,
+                  fileUrl: memo.file_url || 'Tiada Salinan'
+                });
+              } catch {
+                notifyFailedForMemo = true;
+              }
+            } else {
+              notifyUnconfiguredForMemo = true;
+            }
           }
 
-          if (isSelfAssigned && gasReady) {
-            await notifyDelegationSelfGas({
-              sektor: cleanSektor,
-              unit: cleanUnit,
-              delegasiEmail: selfDelegationEmail,
-              delegasiNama: actualDelegasiNama,
-              picNames: notifyNames,
-              picEmails: notifyEmails,
-              isSelfAssignOnly,
-              noRujukan: memo.no_rujukan || 'TIADA',
-              tajukProgram: memo.tajuk_program,
-              fileUrl: memo.file_url || 'Tiada Salinan'
-            });
+          if (isSelfAssigned) {
+            if (gasReady) {
+              try {
+                await notifyDelegationSelfGas({
+                  sektor: cleanSektor,
+                  unit: cleanUnit,
+                  delegasiEmail: selfDelegationEmail,
+                  delegasiNama: actualDelegasiNama,
+                  picNames: notifyNames,
+                  picEmails: notifyEmails,
+                  isSelfAssignOnly,
+                  noRujukan: memo.no_rujukan || 'TIADA',
+                  tajukProgram: memo.tajuk_program,
+                  fileUrl: memo.file_url || 'Tiada Salinan'
+                });
+              } catch {
+                notifyFailedForMemo = true;
+              }
+            } else {
+              notifyUnconfiguredForMemo = true;
+            }
           }
 
-          successCount += 1;
+          if (notifyFailedForMemo) {
+            notifyErrorCount += 1;
+          }
+          if (notifyUnconfiguredForMemo) {
+            notifyUnconfiguredCount += 1;
+          }
         } catch {
           errorCount += 1;
         }
       }
 
-      await CacheService.clearStore('memo_rekod').catch(() => {});
+      if (successCount > 0) {
+        await CacheService.clearStore('memo_rekod').catch(() => {});
+      }
 
       if (typeof onBatchProgress === 'function') {
         onBatchProgress({
@@ -442,26 +515,49 @@ export function DelegationModal({
         });
       }
 
+      submittingRef.current = false;
+      if (mountedRef.current) {
+        setBatchProgressText('');
+        setIsSubmitting(false);
+      }
+      if (typeof onClose === 'function') {
+        onClose();
+      }
+
       if (typeof onCompleted === 'function') {
         await onCompleted({
           isBulk,
           totalJobs,
           successCount,
-          errorCount
+          errorCount,
+          notifyErrorCount,
+          notifyUnconfiguredCount
         });
       }
     } catch (err) {
+      submittingRef.current = false;
+      if (mountedRef.current) {
+        setBatchProgressText('');
+        setIsSubmitting(false);
+      }
+      if (typeof onClose === 'function') {
+        onClose();
+      }
       if (typeof onCompleted === 'function') {
         await onCompleted({
           isBulk,
           totalJobs,
           successCount,
           errorCount: errorCount + Math.max(0, totalJobs - successCount - errorCount),
+          notifyErrorCount,
+          notifyUnconfiguredCount,
           fatalError: err?.message || 'Ralat luar jangka.'
         });
       }
     } finally {
+      submittingRef.current = false;
       if (mountedRef.current) {
+        setBatchProgressText('');
         setIsSubmitting(false);
       }
     }
@@ -559,9 +655,19 @@ export function DelegationModal({
         <RecipientPicker
           pegawaiList={pegawaiList}
           sektor={sektor}
-          onSektorChange={setSektor}
+          onSektorChange={(nextSektor) => {
+            setSektor(nextSektor);
+            if (errorMessage) {
+              setErrorMessage('');
+            }
+          }}
           unit={unit}
-          onUnitChange={setUnit}
+          onUnitChange={(nextUnit) => {
+            setUnit(nextUnit);
+            if (errorMessage) {
+              setErrorMessage('');
+            }
+          }}
           selectedRecipients={selectedRecipients}
           onSelectedChange={handleSelectedChange}
           allowedSektors={allowedSektors}
@@ -592,6 +698,20 @@ export function DelegationModal({
           errorMessage={recipientError}
           idPrefix="delegation-recipient"
         />
+
+        {isSubmitting && batchProgressText && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2.5 text-xs font-bold text-indigo-800 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 rounded-xl px-3.5 py-2.5 tabular-nums"
+          >
+            <Loader2
+              className="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0"
+              aria-hidden="true"
+            />
+            <span>{batchProgressText}</span>
+          </div>
+        )}
 
         <div className="pt-4 flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-200 dark:border-slate-700">
           <button

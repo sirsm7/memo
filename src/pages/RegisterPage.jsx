@@ -9,35 +9,40 @@ import {
   UploadCloud,
   X
 } from 'lucide-react';
+import { useDialog } from '../components/DialogModal.jsx';
 import { RecipientPicker } from '../components/RecipientPicker.jsx';
 import { SpellcheckAssistant } from '../components/SpellcheckAssistant.jsx';
 import { useToast } from '../components/ToastProvider.jsx';
+import { isSuperAdminUser } from '../lib/auth.js';
 import {
   getEnvReady,
   getSupabase,
-  isDbConnected
+  isDbConnected,
+  verifyDatabaseConnection
 } from '../lib/config.js';
 import {
+  MANAGER_ROLES,
+  getCurrentTimeHM,
   getTodayIsoMY,
   isAllowedUploadFile,
+  isManagerRole,
   normalizeEmail,
+  normalizeRole,
   normalizeTextUpper
 } from '../lib/formatters.js';
 import {
+  MAX_UPLOAD_SIZE_BYTES,
   MAX_UPLOAD_SIZE_MB,
   isGasConfigured,
+  notifyManagerGas,
   notifyMemoGas,
   uploadFileToGas
 } from '../lib/gas-client.js';
 import { CacheService } from '../lib/idb-cache.js';
-import { isSuperAdminUser } from '../lib/auth.js';
-
-function getCurrentTimeHHMM() {
-  const now = new Date();
-  const hh = String(now.getHours()).padStart(2, '0');
-  const mm = String(now.getMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
-}
+import {
+  analyzeSpellText,
+  ensureSpellcheckReady
+} from '../lib/spellcheck/service.js';
 
 function buildInitialFormState() {
   const today = getTodayIsoMY();
@@ -48,9 +53,114 @@ function buildInitialFormState() {
     tajukProgram: '',
     tarikhSurat: today,
     tarikhTerima: today,
-    masaRekod: getCurrentTimeHHMM(),
+    masaRekod: getCurrentTimeHM(),
     sektor: '',
     unit: ''
+  };
+}
+
+function formatSpellIssueDetails(issues) {
+  return issues.map((item) => {
+    const topSuggestions =
+      Array.isArray(item.suggestions) && item.suggestions.length > 0
+        ? ` (Cadangan: ${item.suggestions
+            .slice(0, 2)
+            .map((sug) => sug.word)
+            .join(' / ')})`
+        : '';
+    return `${item.word}${topSuggestions}`;
+  });
+}
+
+async function resolveManagerList(client, pegawaiList) {
+  let adminList = [];
+
+  if (client && typeof client.rpc === 'function') {
+    try {
+      const { data, error } = await client.rpc('get_manager_roles');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        adminList = data;
+      }
+    } catch {
+      adminList = [];
+    }
+  }
+
+  if (adminList.length === 0) {
+    try {
+      const cachedAdmins = await CacheService.getAll('memo_admin', 'id', true);
+      if (Array.isArray(cachedAdmins) && cachedAdmins.length > 0) {
+        adminList = cachedAdmins;
+      }
+    } catch {
+      adminList = [];
+    }
+  }
+
+  if (adminList.length === 0) {
+    const safePegawai = Array.isArray(pegawaiList) ? pegawaiList : [];
+    adminList = safePegawai
+      .filter((p) => p && p.emel_rasmi && isManagerRole(p.unit))
+      .map((p) => {
+        const unitUpper = normalizeRole(p.unit);
+        return {
+          email: p.emel_rasmi,
+          role: unitUpper.startsWith('KETUA UNIT') ? 'KETUA UNIT' : unitUpper
+        };
+      });
+  }
+
+  return adminList;
+}
+
+function prepareRecipientsForRouting(baseNames, baseEmails, adminList, pegawaiList) {
+  const names = [];
+  const emails = [];
+  const seenEmails = new Set();
+
+  for (let i = 0; i < baseEmails.length; i += 1) {
+    const rawEmail = String(baseEmails[i] || '').trim();
+    const normEmail = normalizeEmail(rawEmail);
+    if (!normEmail || seenEmails.has(normEmail)) {
+      continue;
+    }
+    seenEmails.add(normEmail);
+    emails.push(normEmail);
+    names.push(String(baseNames[i] || rawEmail).trim());
+  }
+
+  const safeAdmins = Array.isArray(adminList) ? adminList : [];
+  const managerEmails = safeAdmins
+    .filter((a) => MANAGER_ROLES.includes(normalizeRole(a?.role)))
+    .map((a) => normalizeEmail(a?.email))
+    .filter(Boolean);
+  const tppdEmails = safeAdmins
+    .filter((a) => normalizeRole(a?.role) === 'TPPD')
+    .map((a) => normalizeEmail(a?.email))
+    .filter(Boolean);
+
+  const isAnyTPPDSelected = emails.some((email) => tppdEmails.includes(email));
+  const isPureManagement =
+    emails.length > 0 && emails.every((email) => managerEmails.includes(email));
+
+  if (isPureManagement && isAnyTPPDSelected) {
+    const safePegawai = Array.isArray(pegawaiList) ? pegawaiList : [];
+    tppdEmails.forEach((tppdEmail) => {
+      if (!seenEmails.has(tppdEmail)) {
+        seenEmails.add(tppdEmail);
+        emails.push(tppdEmail);
+        const pegInfo = safePegawai.find(
+          (p) => p && normalizeEmail(p.emel_rasmi) === tppdEmail
+        );
+        names.push(pegInfo?.nama || 'PENGURUSAN TPPD (KOLABORATIF)');
+      }
+    });
+  }
+
+  return {
+    names,
+    emails,
+    isManagerDeferred: isPureManagement
   };
 }
 
@@ -61,6 +171,7 @@ export function RegisterPage({
   onBack = null,
   onRegistered = null
 }) {
+  const { showConfirm } = useDialog();
   const { showError, showSuccess, showWarning } = useToast();
   const reactId = useId();
   const baseId = reactId.replace(/:/g, '');
@@ -74,11 +185,14 @@ export function RegisterPage({
   const masaRekodId = `${baseId}-masa-rekod`;
   const fileInputId = `${baseId}-file`;
   const errorBoxId = `${baseId}-error`;
+  const fileErrorId = `${baseId}-file-error`;
 
   const noRujukanRef = useRef(null);
   const dariRef = useRef(null);
   const tajukRef = useRef(null);
   const fileInputRef = useRef(null);
+  const uploadedFileMetaRef = useRef({ file: null, fileUrl: '' });
+  const submittingRef = useRef(false);
   const mountedRef = useRef(true);
 
   const [form, setForm] = useState(buildInitialFormState);
@@ -115,9 +229,13 @@ export function RegisterPage({
   };
 
   const resetForm = () => {
+    uploadedFileMetaRef.current = { file: null, fileUrl: '' };
     setForm(buildInitialFormState());
     setSelectedRecipients([]);
     setSelectedFile(null);
+    setActiveSpellField(null);
+    setTajukCaret(0);
+    setDariCaret(0);
     setIgnoredTajukWords(new Set());
     setIgnoredDariWords(new Set());
     setRecipientError('');
@@ -132,6 +250,15 @@ export function RegisterPage({
     if (!file) {
       return;
     }
+    if (file.size <= 0) {
+      const msg = 'Fail yang dipilih kosong dan tidak boleh dimuat naik.';
+      setFileError(msg);
+      showError(msg);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      return;
+    }
     if (!isAllowedUploadFile(file)) {
       const msg =
         'Hanya fail PDF, JPG, PNG, atau WEBP dibenarkan untuk muat naik.';
@@ -142,8 +269,7 @@ export function RegisterPage({
       }
       return;
     }
-    const maxBytes = MAX_UPLOAD_SIZE_MB * 1024 * 1024;
-    if (file.size > maxBytes) {
+    if (file.size > MAX_UPLOAD_SIZE_BYTES) {
       const msg = `Saiz fail melebihi had ${MAX_UPLOAD_SIZE_MB}MB.`;
       setFileError(msg);
       showError(msg);
@@ -152,6 +278,7 @@ export function RegisterPage({
       }
       return;
     }
+    uploadedFileMetaRef.current = { file: null, fileUrl: '' };
     setFileError('');
     setSelectedFile(file);
   };
@@ -166,7 +293,7 @@ export function RegisterPage({
   const handleDrop = (event) => {
     event.preventDefault();
     setIsDragOver(false);
-    if (isSubmitting) {
+    if (isSubmitting || submittingRef.current) {
       return;
     }
     const file = event.dataTransfer?.files?.[0] || null;
@@ -176,6 +303,7 @@ export function RegisterPage({
   };
 
   const handleRemoveFile = () => {
+    uploadedFileMetaRef.current = { file: null, fileUrl: '' };
     setSelectedFile(null);
     setFileError('');
     if (fileInputRef.current) {
@@ -186,6 +314,9 @@ export function RegisterPage({
   const handleApplyTajukReplacement = (updatedText, nextCaret) => {
     setForm((prev) => ({ ...prev, tajukProgram: updatedText }));
     setTajukCaret(nextCaret);
+    if (errorMessage) {
+      setErrorMessage('');
+    }
     window.requestAnimationFrame(() => {
       const el = tajukRef.current;
       if (el && typeof el.setSelectionRange === 'function') {
@@ -198,6 +329,9 @@ export function RegisterPage({
   const handleApplyDariReplacement = (updatedText, nextCaret) => {
     setForm((prev) => ({ ...prev, dari: updatedText }));
     setDariCaret(nextCaret);
+    if (errorMessage) {
+      setErrorMessage('');
+    }
     window.requestAnimationFrame(() => {
       const el = dariRef.current;
       if (el && typeof el.setSelectionRange === 'function') {
@@ -224,30 +358,29 @@ export function RegisterPage({
   };
 
   const recipientSummary = useMemo(() => {
-    const names = selectedRecipients
-      .map((item) => String(item?.nama || item?.emel || '').trim())
-      .filter(Boolean);
-    const emails = selectedRecipients
-      .map((item) => normalizeEmail(item?.emel))
-      .filter(Boolean);
-    return {
-      namesText: names.join(', '),
-      emailsText: emails.join(', '),
-      names,
-      emails
-    };
+    const names = [];
+    const emails = [];
+    selectedRecipients.forEach((item) => {
+      const email = normalizeEmail(item?.emel);
+      if (!email) {
+        return;
+      }
+      emails.push(email);
+      names.push(String(item?.nama || email).trim());
+    });
+    return { names, emails };
   }, [selectedRecipients]);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (isSubmitting) {
+    if (isSubmitting || submittingRef.current) {
       return;
     }
 
     if (!dbConnected || !isDbConnected()) {
-      const msg =
-        'Sistem sedang tergendala. Pendaftaran surat tidak berfungsi selagi tiada sambungan langsung pada pangkalan data.';
-      setErrorMessage(msg);
+      setErrorMessage(
+        'Sistem sedang tergendala. Pendaftaran surat tidak berfungsi selagi tiada sambungan langsung pada pangkalan data.'
+      );
       return;
     }
 
@@ -283,20 +416,83 @@ export function RegisterPage({
       setErrorMessage(msg);
       return;
     }
-    if (selectedRecipients.length === 0) {
+    if (recipientSummary.emails.length === 0) {
       const msg = 'Sila pilih sekurang-kurangnya seorang pegawai penerima.';
       setRecipientError(msg);
       setErrorMessage(msg);
       return;
     }
 
+    submittingRef.current = true;
     setErrorMessage('');
     setRecipientError('');
     setFileError('');
-    setIsSubmitting(true);
 
     try {
+      await ensureSpellcheckReady().catch(() => {});
+      if (!mountedRef.current) {
+        return;
+      }
+
+      const unresolvedTajukIssues = analyzeSpellText(cleanTajuk, {
+        preserveOriginalCase: false
+      }).filter((item) => !ignoredTajukWords.has(item.word));
+
+      if (unresolvedTajukIssues.length > 0) {
+        const proceedTajuk = await showConfirm({
+          tone: 'warning',
+          confirmVariant: 'primary',
+          title: 'Semakan Ejaan Tajuk Surat',
+          message: `Sistem mengesan ${unresolvedTajukIssues.length} perkataan disyaki salah eja pada Perkara / Tajuk Surat. Teruskan penghantaran tanpa membetulkan ejaan tersebut?`,
+          details: formatSpellIssueDetails(unresolvedTajukIssues),
+          confirmText: 'Teruskan Hantar',
+          cancelText: 'Semak & Betulkan'
+        });
+
+        if (!proceedTajuk) {
+          tajukRef.current?.focus();
+          return;
+        }
+      }
+
+      if (isSuperAdmin) {
+        const unresolvedDariIssues = analyzeSpellText(cleanDari, {
+          preserveOriginalCase: false
+        }).filter((item) => !ignoredDariWords.has(item.word));
+
+        if (unresolvedDariIssues.length > 0) {
+          const proceedDari = await showConfirm({
+            tone: 'warning',
+            confirmVariant: 'primary',
+            title: 'Semakan Ejaan Daripada Siapa',
+            message: `Sistem mengesan ${unresolvedDariIssues.length} perkataan disyaki salah eja pada ruang Daripada Siapa. Teruskan penghantaran tanpa membetulkan ejaan tersebut?`,
+            details: formatSpellIssueDetails(unresolvedDariIssues),
+            confirmText: 'Teruskan Hantar',
+            cancelText: 'Semak & Betulkan'
+          });
+
+          if (!proceedDari) {
+            dariRef.current?.focus();
+            return;
+          }
+        }
+      }
+
+      setIsSubmitting(true);
+      setSubmitStage('Mengesahkan sambungan pangkalan data...');
       await getEnvReady();
+
+      const isDbAlive = await verifyDatabaseConnection({
+        timeoutMs: 15000,
+        retries: 2,
+        silent: true
+      });
+      if (!isDbAlive) {
+        throw new Error(
+          'Sambungan langsung ke pangkalan data terputus. Rekod tidak dapat disimpan.'
+        );
+      }
+
       const client = getSupabase();
       if (!client || typeof client.from !== 'function') {
         throw new Error('Sambungan pangkalan data belum sedia.');
@@ -304,22 +500,39 @@ export function RegisterPage({
 
       let fileUrl = 'Tiada Salinan';
       if (selectedFile) {
-        if (!isGasConfigured()) {
-          throw new Error(
-            'Endpoint Google Apps Script belum dikonfigurasi untuk muat naik dokumen.'
-          );
+        if (
+          uploadedFileMetaRef.current.file === selectedFile &&
+          uploadedFileMetaRef.current.fileUrl
+        ) {
+          fileUrl = uploadedFileMetaRef.current.fileUrl;
+        } else {
+          if (!isGasConfigured()) {
+            throw new Error(
+              'Endpoint Google Apps Script belum dikonfigurasi untuk muat naik dokumen.'
+            );
+          }
+          setSubmitStage('Memuat naik salinan dokumen ke Google Drive...');
+          const uploadRes = await uploadFileToGas(selectedFile);
+          fileUrl = uploadRes.fileUrl;
+          uploadedFileMetaRef.current = { file: selectedFile, fileUrl };
         }
-        setSubmitStage('Memuat naik salinan dokumen ke Google Drive...');
-        const uploadRes = await uploadFileToGas(selectedFile);
-        fileUrl = uploadRes.fileUrl;
       }
+
+      setSubmitStage('Menyemak hierarki penerima...');
+      const adminList = await resolveManagerList(client, pegawaiList);
+      const routing = prepareRecipientsForRouting(
+        recipientSummary.names,
+        recipientSummary.emails,
+        adminList,
+        pegawaiList
+      );
 
       setSubmitStage('Menyimpan rekod memo ke pangkalan data...');
       const insertPayload = {
         sektor: cleanSektor,
         unit: cleanUnit,
-        nama_penerima: recipientSummary.namesText,
-        emel_penerima: recipientSummary.emailsText,
+        nama_penerima: routing.names.join(', '),
+        emel_penerima: routing.emails.join(', '),
         no_rujukan: cleanNoRujukan,
         no_tambahan: cleanNoTambahan,
         tarikh_surat: form.tarikhSurat,
@@ -328,7 +541,7 @@ export function RegisterPage({
         tarikh_terima: form.tarikhTerima,
         masa_rekod: form.masaRekod,
         file_url: fileUrl,
-        calendar_event_id: 'PENDING_SYNC'
+        calendar_event_id: null
       };
 
       const { data: insertedRows, error: insertError } = await client
@@ -337,29 +550,62 @@ export function RegisterPage({
         .select('id');
 
       if (insertError) {
+        await verifyDatabaseConnection({ silent: true });
         throw insertError;
       }
 
+      const createdId = insertedRows?.[0]?.id ?? null;
       await CacheService.clearStore('memo_rekod').catch(() => {});
 
-      let notifyFailed = false;
+      let savedEventId = null;
+      let notifyStatus = 'unconfigured';
+      let calendarUpdateFailed = false;
+
       if (isGasConfigured()) {
-        setSubmitStage('Menghantar notifikasi RSVP dan jadual kalendar...');
+        setSubmitStage(
+          routing.isManagerDeferred
+            ? 'Menghantar notifikasi pengurusan untuk delegasi...'
+            : 'Menghantar notifikasi RSVP dan jadual kalendar...'
+        );
         try {
-          await notifyMemoGas({
+          const gasPayload = {
             sektor: cleanSektor,
             unit: cleanUnit,
-            namaArray: recipientSummary.names,
-            emailArray: recipientSummary.emails,
+            namaArray: routing.names,
+            emailArray: routing.emails,
             noRujukan: cleanNoRujukan,
             tajukProgram: cleanTajuk,
             tarikhTerima: form.tarikhTerima,
             masaRekod: form.masaRekod,
             fileUrl,
             perakamEmail: session?.email || ''
-          });
+          };
+          const notifyRes = routing.isManagerDeferred
+            ? await notifyManagerGas(gasPayload)
+            : await notifyMemoGas(gasPayload);
+          notifyStatus = 'sent';
+
+          if (
+            notifyRes?.status === 'success' &&
+            notifyRes.calendarEventId &&
+            createdId !== null
+          ) {
+            savedEventId = routing.isManagerDeferred
+              ? `PENDING_${notifyRes.calendarEventId}`
+              : String(notifyRes.calendarEventId);
+            const { error: updateCalError } = await client
+              .from('memo_rekod')
+              .update({ calendar_event_id: savedEventId })
+              .eq('id', createdId);
+            if (updateCalError) {
+              calendarUpdateFailed = true;
+              savedEventId = null;
+            } else {
+              await CacheService.clearStore('memo_rekod').catch(() => {});
+            }
+          }
         } catch {
-          notifyFailed = true;
+          notifyStatus = 'failed';
         }
       }
 
@@ -367,19 +613,36 @@ export function RegisterPage({
         return;
       }
 
-      const createdId = insertedRows?.[0]?.id ?? null;
       resetForm();
 
-      if (notifyFailed) {
+      if (notifyStatus === 'unconfigured') {
         showWarning(
-          'Memo berjaya didaftarkan, tetapi penghantaran notifikasi e-mel/kalendar menghadapi gangguan.'
+          'Memo berjaya disimpan, tetapi endpoint Google Apps Script belum dikonfigurasi untuk notifikasi dan kalendar.'
+        );
+      } else if (notifyStatus === 'failed') {
+        showWarning(
+          'Memo berjaya disimpan, tetapi penghantaran notifikasi e-mel dan kalendar menghadapi gangguan.'
+        );
+      } else if (calendarUpdateFailed) {
+        showWarning(
+          'Memo dan notifikasi telah dihantar, tetapi ID acara kalendar gagal dikemaskini dalam pangkalan data.'
+        );
+      } else if (routing.isManagerDeferred) {
+        showSuccess(
+          'Penerimaan pengurusan dikesan. Rekod disimpan dan notifikasi telah dihantar kepada barisan pengurusan untuk delegasi.'
         );
       } else {
-        showSuccess('Surat / Memo berjaya didaftarkan dan direkodkan.');
+        showSuccess(
+          'Rekod dan agihan berjaya. Surat disimpan serta jemputan RSVP dan kalendar telah dihantar kepada penerima.'
+        );
       }
 
       if (typeof onRegistered === 'function') {
-        onRegistered({ id: createdId, ...insertPayload });
+        onRegistered({
+          id: createdId,
+          ...insertPayload,
+          calendar_event_id: savedEventId
+        });
       }
     } catch (err) {
       if (!mountedRef.current) {
@@ -389,6 +652,7 @@ export function RegisterPage({
       setErrorMessage(message);
       showError(message);
     } finally {
+      submittingRef.current = false;
       if (mountedRef.current) {
         setSubmitStage('');
         setIsSubmitting(false);
@@ -456,6 +720,8 @@ export function RegisterPage({
                 required
                 disabled={isSubmitting}
                 value={form.noRujukan}
+                aria-invalid={Boolean(errorMessage) && !form.noRujukan.trim() ? true : undefined}
+                aria-describedby={errorMessage ? errorBoxId : undefined}
                 onChange={(e) => updateField('noRujukan', e.target.value)}
                 placeholder="CTH: KPM.600-1/2/3"
                 className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm font-bold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
@@ -494,6 +760,8 @@ export function RegisterPage({
                 required
                 disabled={isSubmitting}
                 value={form.dari}
+                aria-invalid={Boolean(errorMessage) && !form.dari.trim() ? true : undefined}
+                aria-describedby={errorMessage ? errorBoxId : undefined}
                 onFocus={(e) => {
                   setActiveSpellField('dari');
                   setDariCaret(e.target.selectionStart ?? form.dari.length);
@@ -539,6 +807,8 @@ export function RegisterPage({
                 required
                 disabled={isSubmitting}
                 value={form.tajukProgram}
+                aria-invalid={Boolean(errorMessage) && !form.tajukProgram.trim() ? true : undefined}
+                aria-describedby={errorMessage ? errorBoxId : undefined}
                 onFocus={(e) => {
                   setActiveSpellField('tajuk');
                   setTajukCaret(e.target.selectionStart ?? form.tajukProgram.length);
@@ -633,14 +903,27 @@ export function RegisterPage({
           <RecipientPicker
             pegawaiList={pegawaiList}
             sektor={form.sektor}
-            onSektorChange={(val) => updateField('sektor', val)}
+            onSektorChange={(val) => {
+              updateField('sektor', val);
+              if (recipientError) {
+                setRecipientError('');
+              }
+            }}
             unit={form.unit}
-            onUnitChange={(val) => updateField('unit', val)}
+            onUnitChange={(val) => {
+              updateField('unit', val);
+              if (recipientError) {
+                setRecipientError('');
+              }
+            }}
             selectedRecipients={selectedRecipients}
             onSelectedChange={(nextList) => {
               setSelectedRecipients(nextList);
               if (recipientError && nextList.length > 0) {
                 setRecipientError('');
+              }
+              if (errorMessage) {
+                setErrorMessage('');
               }
             }}
             isGlobalScope={true}
@@ -674,8 +957,10 @@ export function RegisterPage({
               ref={fileInputRef}
               id={fileInputId}
               type="file"
-              accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/*"
+              accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
               disabled={isSubmitting}
+              aria-invalid={Boolean(fileError) || undefined}
+              aria-describedby={fileError ? fileErrorId : undefined}
               onChange={handleFileChange}
               className="sr-only"
             />
@@ -687,7 +972,7 @@ export function RegisterPage({
               Seret dan lepas fail di sini, atau{' '}
               <label
                 htmlFor={fileInputId}
-                className="text-indigo-600 dark:text-indigo-400 underline cursor-pointer"
+                className="inline-flex min-h-[44px] items-center text-indigo-600 dark:text-indigo-400 underline cursor-pointer"
               >
                 pilih fail daripada peranti
               </label>
@@ -697,10 +982,10 @@ export function RegisterPage({
             </p>
 
             {selectedFile && (
-              <div className="mt-4 inline-flex items-center gap-2.5 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 px-3.5 py-2 rounded-xl text-xs font-bold">
+              <div className="mt-4 inline-flex max-w-full items-center gap-2 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 pl-3.5 pr-1 py-1 rounded-xl text-xs font-bold">
                 <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="max-w-[260px] truncate">{selectedFile.name}</span>
-                <span className="tabular-nums text-[11px] opacity-80">
+                <span className="max-w-[220px] truncate">{selectedFile.name}</span>
+                <span className="tabular-nums text-[11px] opacity-80 shrink-0">
                   ({(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
                 </span>
                 <button
@@ -708,7 +993,7 @@ export function RegisterPage({
                   onClick={handleRemoveFile}
                   disabled={isSubmitting}
                   aria-label="Buang fail dipilih"
-                  className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer shrink-0 disabled:opacity-40"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -717,7 +1002,11 @@ export function RegisterPage({
           </div>
 
           {fileError && (
-            <p role="alert" className="text-xs font-bold text-red-600 dark:text-red-400">
+            <p
+              id={fileErrorId}
+              role="alert"
+              className="text-xs font-bold text-red-600 dark:text-red-400"
+            >
               {fileError}
             </p>
           )}

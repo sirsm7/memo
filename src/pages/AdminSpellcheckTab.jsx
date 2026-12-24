@@ -30,10 +30,8 @@ import {
   getEffectiveSpellScope,
   getSpellcheckScopeMeta,
   normalizeSpellScope,
-  reloadSpellcheckDictionaries,
   scanMemosForSpelling,
   startSpellcheckRealtime,
-  stopSpellcheckRealtime,
   subscribeSpellcheckUpdates,
   suggestSpellCompletions,
   updateMemoSpellField
@@ -41,6 +39,7 @@ import {
 
 const PAGE_SIZE = 15;
 const AUTOCOMPLETE_DEBOUNCE_MS = 90;
+const RESCAN_DEBOUNCE_MS = 150;
 
 function applyReplacementToText(rawText, startIdx, endIdx, replacementWord, appendSpace = false) {
   const source = String(rawText || '');
@@ -64,6 +63,20 @@ function applyReplacementToText(rawText, startIdx, endIdx, replacementWord, appe
   return { text: updatedText, caret: nextCaret };
 }
 
+function countVisibleIssueMemos(results, ignoredSet) {
+  if (!Array.isArray(results) || results.length === 0) {
+    return 0;
+  }
+  let count = 0;
+  for (let i = 0; i < results.length; i += 1) {
+    const issues = results[i]?.issues || [];
+    if (issues.some((iss) => !ignoredSet.has(iss.word))) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export function AdminSpellcheckTab({
   session = null,
   memos = [],
@@ -71,8 +84,8 @@ export function AdminSpellcheckTab({
   onBack = null,
   onRefresh = null
 }) {
-  const { showAlert, showConfirm } = useDialog();
-  const { showError, showSuccess, showWarning } = useToast();
+  const { showConfirm } = useDialog();
+  const { showError, showInfo, showSuccess, showWarning } = useToast();
   const reactId = useId();
   const baseId = reactId.replace(/:/g, '');
 
@@ -90,10 +103,6 @@ export function AdminSpellcheckTab({
   const [isBulkFixing, setIsBulkFixing] = useState(false);
   const [bulkProgressText, setBulkProgressText] = useState('');
 
-  const [tajukDrafts, setTajukDrafts] = useState(() => new Map());
-  const [dariDrafts, setDariDrafts] = useState(() => new Map());
-  const [processedTajuk, setProcessedTajuk] = useState(() => new Map());
-  const [processedDari, setProcessedDari] = useState(() => new Map());
   const [ignoredWords, setIgnoredWords] = useState(() => new Set());
   const [savingMemoId, setSavingMemoId] = useState(null);
 
@@ -105,8 +114,18 @@ export function AdminSpellcheckTab({
   const [dictModalOpen, setDictModalOpen] = useState(false);
 
   const fullEditInputRef = useRef(null);
-  const scanCancelRef = useRef(false);
   const mountedRef = useRef(true);
+  const scanSeqRef = useRef(0);
+  const rescanTimerRef = useRef(null);
+  const memosRef = useRef(memos);
+  const sessionRef = useRef(session);
+  const tajukDraftsRef = useRef(new Map());
+  const dariDraftsRef = useRef(new Map());
+  const processedTajukRef = useRef(new Map());
+  const processedDariRef = useRef(new Map());
+
+  memosRef.current = memos;
+  sessionRef.current = session;
 
   const activeScope = getEffectiveSpellScope(scope, session);
   const scopeMeta = getSpellcheckScopeMeta(activeScope, session);
@@ -115,7 +134,11 @@ export function AdminSpellcheckTab({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      scanCancelRef.current = true;
+      scanSeqRef.current += 1;
+      if (rescanTimerRef.current !== null) {
+        window.clearTimeout(rescanTimerRef.current);
+        rescanTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -133,9 +156,8 @@ export function AdminSpellcheckTab({
       }
 
       const forceReloadDict = Boolean(options.forceReloadDict);
-      scanCancelRef.current = true;
-      await Promise.resolve();
-      scanCancelRef.current = false;
+      scanSeqRef.current += 1;
+      const seq = scanSeqRef.current;
 
       if (mountedRef.current) {
         setIsScanning(true);
@@ -145,41 +167,50 @@ export function AdminSpellcheckTab({
         await ensureSpellcheckReady({
           forceReload: forceReloadDict,
           withRealtime: true,
-          session
+          session: sessionRef.current
         });
 
-        const scanRes = await scanMemosForSpelling(memos, {
+        if (!mountedRef.current || scanSeqRef.current !== seq) {
+          return;
+        }
+
+        const scanRes = await scanMemosForSpelling(memosRef.current, {
           includeDari: isSuperAdmin,
-          tajukDrafts,
-          dariDrafts,
-          processedTajuk,
-          processedDari,
-          shouldCancel: () => scanCancelRef.current
+          tajukDrafts: tajukDraftsRef.current,
+          dariDrafts: dariDraftsRef.current,
+          processedTajuk: processedTajukRef.current,
+          processedDari: processedDariRef.current,
+          shouldCancel: () => !mountedRef.current || scanSeqRef.current !== seq
         });
 
-        if (!scanRes || !mountedRef.current) {
+        if (!scanRes || !mountedRef.current || scanSeqRef.current !== seq) {
           return;
         }
 
         setTajukResults(scanRes.tajuk || []);
-        setDariResults(scanRes.dari || []);
+        setDariResults(isSuperAdmin ? scanRes.dari || [] : []);
       } finally {
-        if (mountedRef.current) {
+        if (mountedRef.current && scanSeqRef.current === seq) {
           setIsScanning(false);
         }
       }
     },
-    [
-      isAdmin,
-      dbConnected,
-      session,
-      memos,
-      isSuperAdmin,
-      tajukDrafts,
-      dariDrafts,
-      processedTajuk,
-      processedDari
-    ]
+    [isAdmin, dbConnected, isSuperAdmin]
+  );
+
+  const scheduleScan = useCallback(
+    (forceReloadDict = false, delayMs = RESCAN_DEBOUNCE_MS) => {
+      if (rescanTimerRef.current !== null) {
+        window.clearTimeout(rescanTimerRef.current);
+      }
+      rescanTimerRef.current = window.setTimeout(() => {
+        rescanTimerRef.current = null;
+        if (mountedRef.current) {
+          runScan({ forceReloadDict });
+        }
+      }, delayMs);
+    },
+    [runScan]
   );
 
   useEffect(() => {
@@ -187,11 +218,9 @@ export function AdminSpellcheckTab({
       return undefined;
     }
 
-    runScan({ forceReloadDict: false });
-
     const unsubscribe = subscribeSpellcheckUpdates(() => {
-      if (mountedRef.current) {
-        runScan({ forceReloadDict: false });
+      if (mountedRef.current && dbConnected) {
+        scheduleScan(false, RESCAN_DEBOUNCE_MS);
       }
     });
 
@@ -201,9 +230,15 @@ export function AdminSpellcheckTab({
 
     return () => {
       unsubscribe();
-      stopSpellcheckRealtime();
     };
-  }, [isAdmin, dbConnected, runScan]);
+  }, [isAdmin, dbConnected, scheduleScan]);
+
+  useEffect(() => {
+    if (!isAdmin || !dbConnected) {
+      return;
+    }
+    runScan({ forceReloadDict: false });
+  }, [isAdmin, dbConnected, isSuperAdmin, memos, runScan]);
 
   useEffect(() => {
     if (fullEditMemoId === null) {
@@ -215,43 +250,96 @@ export function AdminSpellcheckTab({
     return () => window.clearTimeout(timerId);
   }, [fullEditMemoId, fullEditText, fullEditCaret]);
 
+  const visibleTajukCount = useMemo(
+    () => countVisibleIssueMemos(tajukResults, ignoredWords),
+    [tajukResults, ignoredWords]
+  );
+
+  const visibleDariCount = useMemo(
+    () => countVisibleIssueMemos(dariResults, ignoredWords),
+    [dariResults, ignoredWords]
+  );
+
   const activeResults = activeScope === 'DARI' ? dariResults : tajukResults;
 
-  const filteredResults = useMemo(() => {
+  const visibleResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return activeResults.filter((item) => {
+    const output = [];
+
+    for (let i = 0; i < activeResults.length; i += 1) {
+      const item = activeResults[i];
       const visibleIssues = (item.issues || []).filter(
         (iss) => !ignoredWords.has(iss.word)
       );
-      if (visibleIssues.length === 0) return false;
-      if (filterMode === 'HIGH' && !item.hasHighConfidence) return false;
+      if (visibleIssues.length === 0) {
+        continue;
+      }
+
+      const hasVisibleHighConfidence = visibleIssues.some(
+        (iss) =>
+          Array.isArray(iss.suggestions) &&
+          iss.suggestions.length > 0 &&
+          iss.suggestions[0].confidence === 'HIGH'
+      );
+
       if (q) {
         const hay = [
           item.currentTitle,
           item.memo?.no_rujukan,
           item.memo?.dari,
+          item.memo?.tajuk_program,
           item.memo?.sektor,
-          item.memo?.unit
+          item.memo?.unit,
+          ...visibleIssues.map((iss) => iss.word)
         ]
           .map((v) => String(v || '').toLowerCase())
           .join(' ');
-        if (!hay.includes(q)) return false;
+        if (!hay.includes(q)) {
+          continue;
+        }
       }
-      return true;
-    });
-  }, [activeResults, ignoredWords, filterMode, searchQuery]);
+
+      output.push({
+        ...item,
+        visibleIssues,
+        hasVisibleHighConfidence
+      });
+    }
+
+    return output;
+  }, [activeResults, ignoredWords, searchQuery]);
 
   const highConfidenceCount = useMemo(
-    () => filteredResults.filter((item) => item.hasHighConfidence).length,
+    () => visibleResults.filter((item) => item.hasVisibleHighConfidence).length,
+    [visibleResults]
+  );
+
+  const filteredResults = useMemo(
+    () =>
+      filterMode === 'HIGH'
+        ? visibleResults.filter((item) => item.hasVisibleHighConfidence)
+        : visibleResults,
+    [visibleResults, filterMode]
+  );
+
+  const bulkCandidates = useMemo(
+    () =>
+      filteredResults
+        .filter((item) => item.hasVisibleHighConfidence)
+        .map((item) => ({
+          ...item,
+          issues: item.visibleIssues
+        })),
     [filteredResults]
   );
 
+  const totalPages = Math.max(1, Math.ceil(filteredResults.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+
   const pagedResults = useMemo(() => {
-    const totalPages = Math.max(1, Math.ceil(filteredResults.length / PAGE_SIZE));
-    const safePage = Math.min(currentPage, totalPages);
     const start = (safePage - 1) * PAGE_SIZE;
     return filteredResults.slice(start, start + PAGE_SIZE);
-  }, [filteredResults, currentPage]);
+  }, [filteredResults, safePage]);
 
   const editorAnalysis = useMemo(() => {
     if (fullEditMemoId === null || !debouncedEditState.text.trim()) {
@@ -289,65 +377,63 @@ export function AdminSpellcheckTab({
     return { activeCtx, completions, issues, segments };
   }, [fullEditMemoId, debouncedEditState, fullEditFocused, ignoredWords]);
 
-  const syncMemoInState = useCallback(
-    (memoId, value, remainingIssues) => {
-      const isDari = activeScope === 'DARI';
-      const setDrafts = isDari ? setDariDrafts : setTajukDrafts;
-      const setProcessed = isDari ? setProcessedDari : setProcessedTajuk;
-      const setResults = isDari ? setDariResults : setTajukResults;
+  const syncMemoInState = useCallback((memoId, value, remainingIssues, targetScope) => {
+    const isDari = targetScope === 'DARI';
+    const draftsMap = isDari ? dariDraftsRef.current : tajukDraftsRef.current;
+    const processedMap = isDari ? processedDariRef.current : processedTajukRef.current;
+    const setResults = isDari ? setDariResults : setTajukResults;
 
-      setDrafts((prev) => {
-        const next = new Map(prev);
-        if (remainingIssues.length === 0) {
-          next.delete(memoId);
-        } else {
-          next.set(memoId, value);
-        }
-        return next;
-      });
+    if (remainingIssues.length === 0) {
+      draftsMap.delete(memoId);
+      processedMap.set(memoId, value);
+    } else {
+      draftsMap.set(memoId, value);
+      processedMap.delete(memoId);
+    }
 
-      setProcessed((prev) => {
-        const next = new Map(prev);
-        if (remainingIssues.length === 0) {
-          next.set(memoId, value);
-        } else {
-          next.delete(memoId);
-        }
-        return next;
-      });
+    setResults((prev) =>
+      prev
+        .map((item) => {
+          if (item.memo?.id !== memoId) return item;
+          const hasHigh = remainingIssues.some(
+            (iss) => iss.suggestions?.[0]?.confidence === 'HIGH'
+          );
+          return {
+            ...item,
+            currentTitle: value,
+            originalTitle: value,
+            issues: remainingIssues,
+            hasHighConfidence: hasHigh
+          };
+        })
+        .filter((item) => item.issues.length > 0)
+    );
+  }, []);
 
-      setResults((prev) =>
-        prev
-          .map((item) => {
-            if (item.memo?.id !== memoId) return item;
-            const hasHigh = remainingIssues.some(
-              (iss) => iss.suggestions?.[0]?.confidence === 'HIGH'
-            );
-            return {
-              ...item,
-              currentTitle: value,
-              originalTitle: value,
-              issues: remainingIssues,
-              hasHighConfidence: hasHigh
-            };
-          })
-          .filter((item) => item.issues.length > 0)
-      );
-    },
-    [activeScope]
-  );
+  const handleSaveField = async (memoId, value, scopeOverride = activeScope) => {
+    if (!isAdmin || !dbConnected || !isDbConnected()) {
+      showError('Tiada sambungan langsung ke pangkalan data.');
+      return;
+    }
+    if (savingMemoId !== null || isBulkFixing) return;
 
-  const handleSaveField = async (memoId, value) => {
-    if (savingMemoId !== null) return;
+    const targetScope = getEffectiveSpellScope(scopeOverride, sessionRef.current);
+    const targetMeta = getSpellcheckScopeMeta(targetScope, sessionRef.current);
+
     setSavingMemoId(memoId);
     try {
-      const res = await updateMemoSpellField(memoId, activeScope, value, session);
-      syncMemoInState(memoId, res.value, res.remainingIssues);
-      if (fullEditMemoId === memoId && res.remainingIssues.length === 0) {
+      const res = await updateMemoSpellField(
+        memoId,
+        targetScope,
+        value,
+        sessionRef.current
+      );
+      syncMemoInState(memoId, res.value, res.remainingIssues, targetScope);
+      if (mountedRef.current && fullEditMemoId === memoId && res.remainingIssues.length === 0) {
         setFullEditMemoId(null);
         setFullEditText('');
       }
-      showSuccess(`${scopeMeta.label} berjaya dikemaskini.`);
+      showSuccess(`${targetMeta.label} berjaya dikemaskini.`);
       if (typeof onRefresh === 'function') {
         await onRefresh();
       }
@@ -359,6 +445,7 @@ export function AdminSpellcheckTab({
   };
 
   const handleInlineSuggestion = async (item, issue, suggestionWord) => {
+    const targetScope = activeScope;
     const { text: updated } = applyReplacementToText(
       item.currentTitle,
       issue.start,
@@ -366,39 +453,50 @@ export function AdminSpellcheckTab({
       suggestionWord,
       false
     );
-    await handleSaveField(item.memo.id, updated);
+    await handleSaveField(item.memo.id, updated, targetScope);
   };
 
   const handleIgnoreWord = (word) => {
+    const normalized = String(word || '').trim().toUpperCase();
+    if (!normalized) return;
     setIgnoredWords((prev) => {
       const next = new Set(prev);
-      next.add(String(word || '').toUpperCase());
+      next.add(normalized);
       return next;
     });
   };
 
   const handleBulkFix = async () => {
-    if (isBulkFixing || highConfidenceCount === 0) return;
-    const candidates = filteredResults.filter((item) => item.hasHighConfidence);
+    if (!isAdmin || !dbConnected || !isDbConnected()) {
+      showError('Tiada sambungan langsung ke pangkalan data.');
+      return;
+    }
+    if (isBulkFixing || isScanning || savingMemoId !== null || bulkCandidates.length === 0) {
+      return;
+    }
+
+    const targetScope = activeScope;
+    const targetMeta = scopeMeta;
+    const candidatesSnapshot = [...bulkCandidates];
 
     const confirmed = await showConfirm({
       tone: 'warning',
       confirmVariant: 'warning',
       title: 'Sahkan Pembetulan Pukal',
-      message: `Sistem akan membetulkan cadangan berkeyakinan tinggi (HIGH) bagi ${candidates.length} rekod ${scopeMeta.itemLabel}.`,
+      message: `Sistem akan membetulkan cadangan berkeyakinan tinggi (HIGH) bagi ${candidatesSnapshot.length} rekod ${targetMeta.itemLabel}.`,
       confirmText: 'Teruskan',
       cancelText: 'Batal'
     });
-    if (!confirmed) return;
+    if (!confirmed || !mountedRef.current || !dbConnected || !isDbConnected()) return;
 
     setIsBulkFixing(true);
-    setBulkProgressText(`Memproses 0/${candidates.length}...`);
+    setBulkProgressText(`Memproses 0/${candidatesSnapshot.length}...`);
 
     try {
       const res = await applyBulkSpellFieldFixes(
-        candidates,
-        activeScope,
-        session,
+        candidatesSnapshot,
+        targetScope,
+        sessionRef.current,
         (done, total, id) => {
           if (mountedRef.current) {
             setBulkProgressText(`Memproses ${done}/${total} (ID #${id})...`);
@@ -407,18 +505,20 @@ export function AdminSpellcheckTab({
       );
 
       res.updatedItems.forEach((upd) => {
-        syncMemoInState(upd.id, upd.value, upd.remainingIssues);
+        syncMemoInState(upd.id, upd.value, upd.remainingIssues, targetScope);
       });
 
       if (res.failCount > 0) {
         showWarning(
           `Selesai: ${res.successCount} dikemaskini, ${res.failCount} gagal.`
         );
+      } else if (res.successCount === 0) {
+        showInfo('Tiada perubahan baharu diperlukan pada rekod terpilih.');
       } else {
         showSuccess(`Selesai: ${res.successCount} rekod berjaya dibetulkan.`);
       }
 
-      if (typeof onRefresh === 'function') {
+      if (res.successCount > 0 && typeof onRefresh === 'function') {
         await onRefresh();
       }
     } catch (err) {
@@ -459,6 +559,17 @@ export function AdminSpellcheckTab({
           tone="warning"
           title="Akses Pentadbir Diperlukan"
           description="Tab Imbasan Ejaan Pukal hanya tersedia untuk akaun ADMIN atau SUPER ADMIN."
+          action={
+            typeof onBack === 'function' && (
+              <button
+                type="button"
+                onClick={onBack}
+                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white cursor-pointer"
+              >
+                Kembali ke Menu Utama
+              </button>
+            )
+          }
         />
       </section>
     );
@@ -479,15 +590,16 @@ export function AdminSpellcheckTab({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            disabled={!dbConnected || isBulkFixing}
             onClick={() => setDictModalOpen(true)}
-            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <BookOpen className="w-4 h-4" aria-hidden="true" />
             <span>Kamus Khas</span>
           </button>
           <button
             type="button"
-            disabled={isScanning}
+            disabled={isScanning || isBulkFixing || !dbConnected}
             onClick={() => runScan({ forceReloadDict: true })}
             className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
@@ -500,8 +612,9 @@ export function AdminSpellcheckTab({
           {typeof onBack === 'function' && (
             <button
               type="button"
+              disabled={isBulkFixing}
               onClick={onBack}
-              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               <span>Kembali</span>
@@ -515,43 +628,47 @@ export function AdminSpellcheckTab({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              disabled={isBulkFixing}
               onClick={() => {
                 setScope('TAJUK');
                 setCurrentPage(1);
                 setFullEditMemoId(null);
               }}
-              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer tabular-nums ${
+              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer tabular-nums disabled:opacity-50 ${
                 activeScope === 'TAJUK'
                   ? 'bg-indigo-600 text-white'
                   : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
               }`}
             >
-              Tajuk Surat ({tajukResults.length})
+              Tajuk Surat ({visibleTajukCount})
             </button>
             {isSuperAdmin && (
               <button
                 type="button"
+                disabled={isBulkFixing}
                 onClick={() => {
                   setScope('DARI');
                   setCurrentPage(1);
                   setFullEditMemoId(null);
                 }}
-                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer tabular-nums ${
+                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer tabular-nums disabled:opacity-50 ${
                   activeScope === 'DARI'
                     ? 'bg-indigo-600 text-white'
                     : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
                 }`}
               >
-                Daripada Siapa ({dariResults.length})
+                Daripada Siapa ({visibleDariCount})
               </button>
             )}
             <button
               type="button"
+              disabled={isBulkFixing}
               onClick={() => {
                 setFilterMode((prev) => (prev === 'HIGH' ? 'ALL' : 'HIGH'));
                 setCurrentPage(1);
               }}
-              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer tabular-nums ${
+              aria-pressed={filterMode === 'HIGH'}
+              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer tabular-nums disabled:opacity-50 ${
                 filterMode === 'HIGH'
                   ? 'bg-amber-600 text-white'
                   : 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200 border border-amber-200 dark:border-amber-800'
@@ -582,7 +699,13 @@ export function AdminSpellcheckTab({
 
             <button
               type="button"
-              disabled={isBulkFixing || highConfidenceCount === 0}
+              disabled={
+                isBulkFixing ||
+                isScanning ||
+                savingMemoId !== null ||
+                !dbConnected ||
+                bulkCandidates.length === 0
+              }
               onClick={handleBulkFix}
               className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 tabular-nums"
             >
@@ -590,7 +713,7 @@ export function AdminSpellcheckTab({
               <span>
                 {isBulkFixing
                   ? bulkProgressText || 'Memproses...'
-                  : `Betul Pukal (${highConfidenceCount})`}
+                  : `Betul Pukal (${bulkCandidates.length})`}
               </span>
             </button>
           </div>
@@ -605,9 +728,10 @@ export function AdminSpellcheckTab({
             </h2>
             <button
               type="button"
+              disabled={savingMemoId === fullEditMemoId}
               onClick={() => setFullEditMemoId(null)}
               aria-label="Tutup penyunting penuh"
-              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer disabled:opacity-40"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -620,6 +744,7 @@ export function AdminSpellcheckTab({
             ref={fullEditInputRef}
             id={`${baseId}-full-edit`}
             rows={3}
+            disabled={savingMemoId === fullEditMemoId || isBulkFixing}
             value={fullEditText}
             onFocus={(e) => {
               setFullEditFocused(true);
@@ -636,7 +761,7 @@ export function AdminSpellcheckTab({
               setFullEditText(e.target.value);
               setFullEditCaret(e.target.selectionStart ?? e.target.value.length);
             }}
-            className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 uppercase-input text-sm font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 uppercase-input text-sm font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
           />
 
           {editorAnalysis.completions.length > 0 && (
@@ -657,7 +782,7 @@ export function AdminSpellcheckTab({
                       true
                     )
                   }
-                  className="min-h-[36px] px-3 py-1 rounded-lg text-xs font-bold bg-white hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-300 cursor-pointer"
+                  className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-300 cursor-pointer"
                 >
                   {word}
                 </button>
@@ -685,16 +810,17 @@ export function AdminSpellcheckTab({
           <div className="flex items-center justify-end gap-2">
             <button
               type="button"
+              disabled={savingMemoId === fullEditMemoId}
               onClick={() => setFullEditMemoId(null)}
-              className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 cursor-pointer disabled:opacity-50"
             >
               Batal
             </button>
             <button
               type="button"
-              disabled={savingMemoId === fullEditMemoId}
-              onClick={() => handleSaveField(fullEditMemoId, fullEditText)}
-              className="min-h-[40px] px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              disabled={savingMemoId === fullEditMemoId || isBulkFixing || !dbConnected}
+              onClick={() => handleSaveField(fullEditMemoId, fullEditText, activeScope)}
+              className="min-h-[44px] px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               {savingMemoId === fullEditMemoId ? (
                 <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -723,10 +849,8 @@ export function AdminSpellcheckTab({
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {pagedResults.map((item) => {
               const memo = item.memo;
-              const visibleIssues = (item.issues || []).filter(
-                (iss) => !ignoredWords.has(iss.word)
-              );
               const isSaving = savingMemoId === memo.id;
+              const isRowLocked = isSaving || isBulkFixing || !dbConnected;
 
               return (
                 <article key={memo.id} className="p-4 sm:p-5 space-y-3">
@@ -751,11 +875,16 @@ export function AdminSpellcheckTab({
                       <p className="text-sm font-extrabold text-slate-800 dark:text-slate-100 break-words">
                         {item.currentTitle}
                       </p>
+                      {activeScope === 'DARI' && memo.tajuk_program && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
+                          Perkara: {memo.tajuk_program}
+                        </p>
+                      )}
                     </div>
 
                     <button
                       type="button"
-                      disabled={isSaving}
+                      disabled={isRowLocked || savingMemoId !== null}
                       onClick={() => {
                         setFullEditMemoId(memo.id);
                         setFullEditText(item.currentTitle);
@@ -768,15 +897,15 @@ export function AdminSpellcheckTab({
                           fullEditInputRef.current?.focus();
                         });
                       }}
-                      className="min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
                     >
-                      <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <Edit3 className="w-4 h-4" aria-hidden="true" />
                       <span>{scopeMeta.fullEditBtnLabel}</span>
                     </button>
                   </div>
 
                   <div className="space-y-2">
-                    {visibleIssues.map((iss, idx) => (
+                    {item.visibleIssues.map((iss, idx) => (
                       <div
                         key={`${iss.word}-${iss.start}-${idx}`}
                         className="flex flex-wrap items-center gap-2 bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/60 rounded-xl px-3 py-2"
@@ -793,9 +922,9 @@ export function AdminSpellcheckTab({
                           <button
                             key={sug.word}
                             type="button"
-                            disabled={isSaving}
+                            disabled={isRowLocked || savingMemoId !== null}
                             onClick={() => handleInlineSuggestion(item, iss, sug.word)}
-                            className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-40 ${
+                            className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-40 ${
                               sug.confidence === 'HIGH'
                                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                 : 'bg-white hover:bg-indigo-50 text-indigo-700 dark:bg-slate-900 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-700'
@@ -808,7 +937,7 @@ export function AdminSpellcheckTab({
                         <button
                           type="button"
                           onClick={() => handleIgnoreWord(iss.word)}
-                          className="ml-auto min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white hover:bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-300 border border-slate-300 dark:border-slate-700 cursor-pointer"
+                          className="ml-auto min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-300 border border-slate-300 dark:border-slate-700 cursor-pointer"
                         >
                           Abaikan
                         </button>
@@ -822,7 +951,7 @@ export function AdminSpellcheckTab({
         )}
 
         <PaginationBar
-          currentPage={currentPage}
+          currentPage={safePage}
           totalItems={filteredResults.length}
           pageSize={PAGE_SIZE}
           onPageChange={setCurrentPage}
@@ -834,7 +963,7 @@ export function AdminSpellcheckTab({
         open={dictModalOpen}
         onClose={() => setDictModalOpen(false)}
         session={session}
-        onDictionaryChanged={() => runScan({ forceReloadDict: true })}
+        onDictionaryChanged={() => scheduleScan(false, RESCAN_DEBOUNCE_MS)}
       />
     </section>
   );

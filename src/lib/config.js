@@ -388,13 +388,9 @@ export function reloadAppConfig() {
 }
 
 export async function verifySuperAdminServer(options = {}) {
-  if (!dbConnected) {
-    return false;
-  }
-
   try {
     await envReady;
-    if (!supabaseClient || typeof supabaseClient.rpc !== 'function') {
+    if (!dbConnected || !supabaseClient || typeof supabaseClient.rpc !== 'function') {
       return false;
     }
 

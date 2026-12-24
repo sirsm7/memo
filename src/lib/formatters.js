@@ -7,6 +7,21 @@ export const ALLOWED_STAFF_ROLES = Object.freeze([
   'KETUA UNIT'
 ]);
 
+export const ALLOWED_UPLOAD_EXTENSIONS = Object.freeze([
+  'pdf',
+  'jpg',
+  'jpeg',
+  'png',
+  'webp'
+]);
+
+export const ALLOWED_UPLOAD_MIME_TYPES = Object.freeze([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp'
+]);
+
 export const CSV_EXPORT_HEADERS = Object.freeze([
   'Bil',
   'Tarikh Penerimaan',
@@ -57,6 +72,26 @@ export function getTodayIsoLocal(now = new Date()) {
   const month = String(now.getMonth() + 1).padStart(2, '0');
   const day = String(now.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+export function getTodayIsoMY(now = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kuala_Lumpur',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(now);
+    const year = parts.find((part) => part.type === 'year')?.value;
+    const month = parts.find((part) => part.type === 'month')?.value;
+    const day = parts.find((part) => part.type === 'day')?.value;
+    if (year && month && day) {
+      return `${year}-${month}-${day}`;
+    }
+  } catch {
+    return getTodayIsoLocal(now);
+  }
+  return getTodayIsoLocal(now);
 }
 
 export function getCurrentTimeHM(now = new Date()) {
@@ -228,9 +263,27 @@ export function resolveFileMimeType(file) {
     pdf: 'application/pdf',
     png: 'image/png',
     jpg: 'image/jpeg',
-    jpeg: 'image/jpeg'
+    jpeg: 'image/jpeg',
+    webp: 'image/webp'
   };
   return mimeMap[ext] || 'application/octet-stream';
+}
+
+export function isAllowedUploadFile(file) {
+  if (!file) return false;
+  const parts = String(file.name || '').trim().split('.');
+  const ext = parts.length > 1 ? parts.pop().toLowerCase() : '';
+  const mime = String(file.type || '').trim().toLowerCase();
+  const hasAllowedExt = Boolean(ext && ALLOWED_UPLOAD_EXTENSIONS.includes(ext));
+  const hasAllowedMime = Boolean(mime && ALLOWED_UPLOAD_MIME_TYPES.includes(mime));
+
+  if (mime && mime !== 'application/octet-stream' && !hasAllowedMime) {
+    return false;
+  }
+  if (ext) {
+    return hasAllowedExt;
+  }
+  return hasAllowedMime;
 }
 
 export function readFileBase64(file) {

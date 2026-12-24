@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CalendarDays,
@@ -11,6 +11,7 @@ import {
 import { EmptyState } from '../components/UiPrimitives.jsx';
 import {
   formatDateMY,
+  isDeletableCalendarEventId,
   isSafeHttpUrl,
   stripSektorCode
 } from '../lib/formatters.js';
@@ -63,8 +64,6 @@ export function CalendarPage({
   onBack = null,
   onSelectMemo = null
 }) {
-  const mountedRef = useRef(true);
-
   const initialCursor = useMemo(() => {
     const list = Array.isArray(memos) ? memos.filter(Boolean) : [];
     for (let i = 0; i < list.length; i += 1) {
@@ -80,13 +79,6 @@ export function CalendarPage({
   const [cursor, setCursor] = useState(initialCursor);
   const [selectedDateIso, setSelectedDateIso] = useState('');
   const [sektorFilter, setSektorFilter] = useState('');
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   const safeMemos = useMemo(
     () => (Array.isArray(memos) ? memos.filter(Boolean) : []),
@@ -139,10 +131,9 @@ export function CalendarPage({
         day,
         iso,
         count: dayMemos.length,
-        hasCalendarEvent: dayMemos.some((m) => {
-          const id = String(m.calendar_event_id || '').trim();
-          return id && id !== 'RESOLVED_NO_CAL' && !id.startsWith('PENDING_');
-        })
+        hasCalendarEvent: dayMemos.some((m) =>
+          isDeletableCalendarEventId(m.calendar_event_id)
+        )
       });
     }
 
@@ -159,8 +150,7 @@ export function CalendarPage({
       const parts = toIsoDateParts(m.tarikh_terima);
       if (!parts || !parts.iso.startsWith(prefix)) return;
       total += 1;
-      const id = String(m.calendar_event_id || '').trim();
-      if (id && id !== 'RESOLVED_NO_CAL' && !id.startsWith('PENDING_')) {
+      if (isDeletableCalendarEventId(m.calendar_event_id)) {
         synced += 1;
       }
     });
@@ -263,7 +253,7 @@ export function CalendarPage({
               <button
                 type="button"
                 onClick={resetToToday}
-                className="min-h-[38px] px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[44px] px-3 py-2 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Hari Ini</span>
@@ -272,7 +262,7 @@ export function CalendarPage({
                 type="button"
                 onClick={() => shiftMonth(-1)}
                 aria-label="Bulan sebelumnya"
-                className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-300 dark:border-slate-600 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-300 dark:border-slate-600 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -280,7 +270,7 @@ export function CalendarPage({
                 type="button"
                 onClick={() => shiftMonth(1)}
                 aria-label="Bulan seterusnya"
-                className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-300 dark:border-slate-600 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-300 dark:border-slate-600 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -354,7 +344,7 @@ export function CalendarPage({
               <button
                 type="button"
                 onClick={() => setSelectedDateIso('')}
-                className="min-h-[36px] px-3 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
               >
                 Papar Bulan
               </button>
@@ -370,22 +360,11 @@ export function CalendarPage({
           ) : (
             <div className="space-y-2.5 max-h-[520px] overflow-y-auto custom-scrollbar pr-1">
               {selectedMemos.map((memo) => {
-                const calId = String(memo.calendar_event_id || '').trim();
-                const hasEvent =
-                  calId && calId !== 'RESOLVED_NO_CAL' && !calId.startsWith('PENDING_');
-
-                return (
-                  <div
-                    key={memo.id}
-                    onClick={() => {
-                      if (typeof onSelectMemo === 'function') onSelectMemo(memo);
-                    }}
-                    className={`rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5 ${
-                      typeof onSelectMemo === 'function'
-                        ? 'hover:border-indigo-300 dark:hover:border-indigo-700 cursor-pointer transition-colors'
-                        : ''
-                    }`}
-                  >
+                const hasEvent = isDeletableCalendarEventId(memo.calendar_event_id);
+                const canSelect = typeof onSelectMemo === 'function';
+                const refLabel = memo.no_rujukan || `memo #${memo.id}`;
+                const cardBody = (
+                  <>
                     <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
                       <span className="font-bold text-indigo-600 dark:text-indigo-400">
                         {memo.no_rujukan || 'TIADA RUJUKAN'}
@@ -412,19 +391,42 @@ export function CalendarPage({
                         {hasEvent ? 'Kalendar Aktif' : 'Belum Segerak'}
                       </span>
                     </div>
+                  </>
+                );
+
+                return (
+                  <article
+                    key={memo.id}
+                    className={`rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2 ${
+                      canSelect
+                        ? 'hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors'
+                        : ''
+                    }`}
+                  >
+                    {canSelect ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectMemo(memo)}
+                        aria-label={`Lihat butiran ${refLabel}`}
+                        className="w-full min-h-[44px] text-left space-y-1.5 rounded-lg cursor-pointer"
+                      >
+                        {cardBody}
+                      </button>
+                    ) : (
+                      <div className="space-y-1.5">{cardBody}</div>
+                    )}
                     {isSafeHttpUrl(memo.file_url) && (
                       <a
                         href={memo.file_url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                        className="inline-flex min-h-[44px] items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
                       >
                         <span>Buka Salinan Dokumen</span>
                         <ExternalLink className="w-3 h-3" aria-hidden="true" />
                       </a>
                     )}
-                  </div>
+                  </article>
                 );
               })}
             </div>
