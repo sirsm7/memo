@@ -4,15 +4,21 @@ import {
   BarChart3,
   BookOpen,
   CalendarDays,
+  ChevronRight,
   ClipboardList,
+  Database,
   FilePlus2,
   HelpCircle,
   Home,
   Info,
   Loader2,
+  Lock,
   LogIn,
   LogOut,
+  RefreshCw,
   ShieldCheck,
+  Sparkles,
+  Users,
   Wifi,
   WifiOff
 } from 'lucide-react';
@@ -204,10 +210,178 @@ function removeLocalRowById(prevRows, targetId) {
 }
 
 function AboutView({ onBack }) {
+  const workflowCards = [
+    {
+      step: '1',
+      title: 'Pendaftaran Surat',
+      badgeClass: 'bg-teal-700 text-white dark:bg-teal-600',
+      iconWrapClass: 'bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300',
+      borderAccentClass: 'hover:border-teal-300/80 dark:hover:border-teal-700',
+      Icon: FilePlus2,
+      points: [
+        'Aliran 3 langkah terkunci; Langkah 2 & 3 dibuka selepas fail sah dimuat naik.',
+        'Had muat naik 10MB (DOC, DOCX, PDF, JPG, PNG, WEBP) ke Google Drive.',
+        'Masa rekod dijana automatik serta semakan ejaan masa nyata (BM & EN).',
+        'Auto-kolaborasi TPPD apabila penerima pengurusan tulen melibatkan TPPD.'
+      ]
+    },
+    {
+      step: '2',
+      title: 'Delegasi & Agihan PIC',
+      badgeClass: 'bg-emerald-600 text-white dark:bg-emerald-600',
+      iconWrapClass: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+      borderAccentClass: 'hover:border-emerald-300/80 dark:hover:border-emerald-700',
+      Icon: ClipboardList,
+      points: [
+        'Penugasan PIC secara tunggal atau pukal terus daripada Panel Delegasi.',
+        'Skop peranan: TPPD (carian global), Ketua Sektor/Unit (skop sektor), Pentadbir (global).',
+        'Tanda Pukal (Nama Asal) dan auto-pilih PIC asal khas untuk SUPER ADMIN.',
+        'E-mel pengesahan delegasi kendiri dihantar apabila mengagih kepada diri sendiri.'
+      ]
+    },
+    {
+      step: '3',
+      title: 'Semakan & Analisis',
+      badgeClass: 'bg-sky-700 text-white dark:bg-sky-600',
+      iconWrapClass: 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300',
+      borderAccentClass: 'hover:border-sky-300/80 dark:hover:border-sky-700',
+      Icon: BarChart3,
+      points: [
+        '4 kad KPI: Jumlah, Hari Ini, Menunggu (pecahan TPPD/KS/KU) & Sektor Teraktif.',
+        'Penapis berangkai status, sektor, unit, bulan, tarikh & julat tarikh.',
+        'Carta pecahan rekod mengikut sektor dan eksport laporan CSV pantas.',
+        'Sunting rekod & ganti fail dokumen (fail lama dikekalkan sebagai audit trail).'
+      ]
+    },
+    {
+      step: '4',
+      title: 'Kalendar & RSVP',
+      badgeClass: 'bg-amber-600 text-white dark:bg-amber-600',
+      iconWrapClass: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
+      borderAccentClass: 'hover:border-amber-300/80 dark:hover:border-amber-700',
+      Icon: CalendarDays,
+      points: [
+        '2 tab paparan: Kalendar Rasmi (Google Calendar) & Grid Rekod Dalaman bulanan.',
+        'Mengikut zon masa rasmi Asia/Kuala_Lumpur untuk semua rekod dan jadual.',
+        'Jemputan e-mel RSVP & acara kalendar dijana automatik semasa pendaftaran.',
+        'Penapis sektor dan lencana status penyegerakan pada paparan bulanan.'
+      ]
+    }
+  ];
+
+  const accessMatrix = [
+    {
+      role: 'Awam',
+      badgeClass: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
+      semakan: 'Baca sahaja, carta, eksport CSV & kalendar',
+      daftar: 'Tiada akses',
+      delegasi: 'Tiada akses',
+      pentadbir: 'Tiada akses'
+    },
+    {
+      role: 'Perakam',
+      badgeClass: 'bg-amber-100 text-amber-900 border-amber-200 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-800',
+      semakan: 'Akses penuh + eksport CSV & kalendar',
+      daftar: 'Daftar surat baharu; edit, ganti fail & padam memo di Analisis',
+      delegasi: 'Tiada akses',
+      pentadbir: 'Tiada akses'
+    },
+    {
+      role: 'TPPD',
+      badgeClass: 'bg-teal-100 text-teal-800 border-teal-200 dark:bg-teal-950/70 dark:text-teal-200 dark:border-teal-800',
+      semakan: 'Baca sahaja, carta, eksport CSV & kalendar',
+      daftar: 'Tiada akses',
+      delegasi: 'Surat unit TPPD berkaitan; carian & agihan PIC rentas sektor (global)',
+      pentadbir: 'Tiada akses'
+    },
+    {
+      role: 'Ketua Sektor / Ketua Unit',
+      badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-800',
+      semakan: 'Baca sahaja, carta, eksport CSV & kalendar',
+      daftar: 'Tiada akses',
+      delegasi: 'Surat & pemilihan PIC terhad kepada sektor/unit seliaan sendiri',
+      pentadbir: 'Tiada akses'
+    },
+    {
+      role: 'Admin',
+      badgeClass: 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-200 dark:border-sky-800',
+      semakan: 'Akses penuh + eksport CSV & kalendar',
+      daftar: 'Daftar surat; edit, ganti fail & padam memo di Analisis',
+      delegasi: 'Skop global (tunggal/pukal merentas semua sektor)',
+      pentadbir: 'Urus memo, segerak/padam kalendar pukal, pegawai, audit Tajuk & Kamus Khas'
+    },
+    {
+      role: 'Super Admin',
+      badgeClass: 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/70 dark:text-purple-200 dark:border-purple-800',
+      semakan: 'Akses penuh + eksport CSV & kalendar',
+      daftar: 'Daftar surat (ejaan Pengirim); edit, ganti fail & padam memo',
+      delegasi: 'Skop global + Tanda Pukal (Nama Asal) & auto-pilih PIC asal',
+      pentadbir: 'Semua fungsi Admin + audit Pengirim, urus akses & sandaran JSON 1-ke-1'
+    }
+  ];
+
+  const featureCards = [
+    {
+      title: 'Audit Linguistik BM/EN & Kamus Khas',
+      description: 'Semakan ejaan masa nyata dwibahasa, autolengkap, pengecualian nama pegawai/akronim, imbasan pukal, serta Kamus Khas berpusat merentas pengguna.',
+      iconWrapClass: 'bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300',
+      Icon: Sparkles
+    },
+    {
+      title: 'Supabase Realtime & Cache IndexedDB',
+      description: 'Kemas kini rekod dan kamus berlaku secara masa nyata dengan cache tempatan IndexedDB (TTL 30 minit, mod SWR & sandaran memori) untuk paparan pantas.',
+      iconWrapClass: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+      Icon: Database
+    },
+    {
+      title: 'Mod Cerah/Gelap & PWA Boleh Pasang',
+      description: 'Reka letak mod cerah berlapis 60-30-10 dengan suis mod gelap manual serta sokongan Progressive Web App (PWA) boleh dipasang pada mudah alih dan desktop.',
+      iconWrapClass: 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300',
+      Icon: RefreshCw
+    },
+    {
+      title: 'Sesi sessionStorage Terkawal',
+      description: 'Sesi staf disimpan sementara dalam sessionStorage dengan pengesahan semula pelayan dan diasingkan daripada storan legasi bagi mengurangkan risiko pendedahan.',
+      iconWrapClass: 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300',
+      Icon: Lock
+    },
+    {
+      title: 'Skrin Penyelenggaraan Automatik',
+      description: 'Apabila internet atau sambungan pangkalan data Supabase terputus, skrin penyelenggaraan aktif secara automatik dan mengunci operasi tulis sehingga pulih.',
+      iconWrapClass: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
+      Icon: WifiOff
+    },
+    {
+      title: 'Pematuhan CSP & Integriti Web',
+      description: 'Polisi Content Security Policy (CSP) ketat tanpa inline script atau style, validasi pautan dokumen selamat, serta konfigurasi awam dimuat melalui /api/config.',
+      iconWrapClass: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200',
+      Icon: ShieldCheck
+    }
+  ];
+
+  const faqItems = [
+    {
+      question: 'Mengapa Langkah 2 dan Langkah 3 pada Daftar Surat terkunci?',
+      answer: 'Langkah 2 (pilihan penerima) dan Langkah 3 (butiran surat) dikunci sehingga salinan dokumen berjaya dimuat naik ke Google Drive pada Langkah 1. Ini memastikan setiap rekod mempunyai pautan dokumen sah dan membolehkan sistem menjana Masa Mula Tindakan secara automatik.'
+    },
+    {
+      question: 'Apakah maksud status "Menunggu Pengurusan"?',
+      answer: 'Status ini menandakan surat ditujukan kepada barisan pengurusan (TPPD, Ketua Sektor, atau Ketua Unit) dan belum diagihkan kepada PIC pelaksana. Status bertukar kepada Selesai Diagih sebaik pengurusan menetapkan PIC dalam Panel Delegasi.'
+    },
+    {
+      question: 'Apa yang berlaku apabila fail dokumen diganti di Analisis?',
+      answer: 'Fail baharu dimuat naik ke Google Drive dan dikemaskini pada rekod semasa simpanan, manakala fail lama dikekalkan sebagai audit trail. Sistem menghantar e-mel makluman [KEMASKINI] kepada penerima sedia ada dan menyelaraskan deskripsi acara kalendar tanpa mencipta acara kalendar baharu.'
+    },
+    {
+      question: 'Mengapa skrin luar talian atau penyelenggaraan dipaparkan?',
+      answer: 'Memo@AG memerlukan sambungan langsung ke pangkalan data Supabase bagi menjamin ketepatan rekod. Jika rangkaian terputus atau pelayan sedang diselenggara, semua operasi tulis dan log masuk dikunci sementara. Klik Semak Semula Sambungan apabila talian kembali pulih.'
+    }
+  ];
+
   return (
-    <section className="p-5 sm:p-8 space-y-6">
+    <section className="p-5 sm:p-8 space-y-6 fade-in-panel">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700 pb-4">
-        <div>
+        <div className="min-w-0">
           <p className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
             Maklumat Sistem
           </p>
@@ -218,14 +392,14 @@ function AboutView({ onBack }) {
         <button
           type="button"
           onClick={onBack}
-          className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-2 transition-colors cursor-pointer"
+          className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-2 transition-colors duration-150 active:scale-[0.98] motion-reduce:active:scale-100 motion-reduce:transition-none cursor-pointer"
         >
-          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>Kembali ke Menu</span>
         </button>
       </div>
 
-      <article className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 sm:p-6 space-y-2.5">
+      <article className="bg-gradient-to-br from-teal-50/70 via-slate-50 to-white dark:from-slate-800/85 dark:via-slate-800/60 dark:to-slate-900 border border-slate-200/80 dark:border-slate-700 rounded-2xl p-5 sm:p-6 space-y-3 shadow-xs">
         <h2 className="text-sm font-extrabold uppercase tracking-wider text-teal-800 dark:text-teal-300">
           Objektif &amp; Latar Belakang
         </h2>
@@ -233,93 +407,206 @@ function AboutView({ onBack }) {
           Memo@AG ialah aplikasi web tunggal (Single Page Application, SPA) yang dibangunkan bagi memperkemas pendaftaran, agihan, pemantauan, dan semakan surat serta memo rasmi rentas sektor di Pejabat Pendidikan Daerah (PPD) Alor Gajah.
         </p>
         <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-          Sistem ini menggabungkan pengkalan data berpusat dengan automasi Google Workspace (Google Drive untuk simpanan salinan surat, Google Calendar untuk jadual tindakan, dan e-mel jemputan RSVP automatik) berserta semakan ejaan dwibahasa (BM &amp; EN).
+          Sistem ini menggabungkan pangkalan data berpusat Supabase dengan automasi Google Workspace melalui Google Apps Script (Google Drive untuk simpanan salinan dokumen, Google Calendar untuk penjadualan tindakan, serta e-mel jemputan RSVP dan notifikasi delegasi/kemaskini) berserta enjin ejaan dwibahasa (BM &amp; EN).
         </p>
+        <div className="flex flex-wrap items-center gap-2 pt-1 tabular-nums">
+          <span className="px-3 py-1 rounded-full text-xs font-bold bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 border border-teal-200 dark:border-teal-800 shadow-xs">
+            Supabase PostgreSQL &amp; Realtime
+          </span>
+          <span className="px-3 py-1 rounded-full text-xs font-bold bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shadow-xs">
+            Google Workspace (Drive, Calendar &amp; RSVP)
+          </span>
+          <span className="px-3 py-1 rounded-full text-xs font-bold bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-xs">
+            Enjin Ejaan Dwibahasa BM &amp; EN
+          </span>
+        </div>
       </article>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <article className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-2.5 shadow-xs">
-          <div className="flex items-center gap-3">
-            <span className="w-8 h-8 rounded-full bg-teal-700 text-white text-sm font-extrabold flex items-center justify-center shrink-0 tabular-nums">
-              1
-            </span>
-            <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
-              <FilePlus2 className="w-4 h-4 text-teal-700 dark:text-teal-300 shrink-0" aria-hidden="true" />
-              <span>1 Pendaftaran Surat</span>
-            </h3>
-          </div>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Perakam memuat naik salinan surat rasmi ke Google Drive, memilih penerima rentas sektor, dan merekod butiran surat berserta semakan ejaan masa nyata.
-          </p>
-        </article>
-
-        <article className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-2.5 shadow-xs">
-          <div className="flex items-center gap-3">
-            <span className="w-8 h-8 rounded-full bg-emerald-600 text-white text-sm font-extrabold flex items-center justify-center shrink-0 tabular-nums">
-              2
-            </span>
-            <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
-              <BarChart3 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
-              <span>2 Semakan &amp; Analisis</span>
-            </h3>
-          </div>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Pantau KPI surat harian, status tindakan pengurusan, tapisan mengikut sektor/unit/bulan/tarikh, pecahan carta, serta eksport laporan CSV.
-          </p>
-        </article>
-
-        <article className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-2.5 shadow-xs">
-          <div className="flex items-center gap-3">
-            <span className="w-8 h-8 rounded-full bg-amber-600 text-white text-sm font-extrabold flex items-center justify-center shrink-0 tabular-nums">
-              3
-            </span>
-            <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
-              <CalendarDays className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
-              <span>3 RSVP &amp; Kalendar</span>
-            </h3>
-          </div>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            Jemputan Google Calendar dan notifikasi e-mel RSVP dihantar secara automatik kepada PIC serta dipaparkan terus pada Kalendar Rasmi sistem.
-          </p>
-        </article>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        <article className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 space-y-2.5">
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
-            Tahap Akses Pengguna
+            Aliran Kerja 4 Teras Operasi
           </h2>
-          <ul className="space-y-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            <li>
-              <strong className="text-slate-800 dark:text-slate-100">Awam:</strong> Semakan status memo, analisis pecahan sektor, dan paparan kalendar.
-            </li>
-            <li>
-              <strong className="text-slate-800 dark:text-slate-100">Perakam:</strong> Pendaftaran surat baharu, muat naik salinan dokumen, dan bantuan ejaan masa nyata.
-            </li>
-            <li>
-              <strong className="text-slate-800 dark:text-slate-100">TPPD / Ketua Sektor / Ketua Unit:</strong> Delegasi dan penetapan PIC tunggal atau pukal.
-            </li>
-            <li>
-              <strong className="text-slate-800 dark:text-slate-100">Admin / Super Admin:</strong> Pengurusan direktori pegawai, kawalan akses, kamus khas, imbasan ejaan pukal, dan sandaran data.
-            </li>
-          </ul>
-        </article>
+          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+            4 Modul Utama
+          </span>
+        </div>
 
-        <article className="bg-slate-900 dark:bg-slate-800 text-white border border-slate-800 dark:border-slate-700 rounded-2xl p-5 space-y-3 flex flex-col justify-between">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          {workflowCards.map((card) => {
+            const Icon = card.Icon;
+            return (
+              <article
+                key={card.step}
+                className={`min-w-0 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-xs hover:shadow-md transition-shadow duration-150 motion-reduce:transition-none flex flex-col gap-3 ${card.borderAccentClass}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`w-8 h-8 rounded-full text-sm font-extrabold flex items-center justify-center shrink-0 tabular-nums ${card.badgeClass}`}
+                  >
+                    {card.step}
+                  </span>
+                  <span
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${card.iconWrapClass}`}
+                  >
+                    <Icon className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                </div>
+                <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 leading-snug">
+                  {card.title}
+                </h3>
+                <ul className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed tabular-nums">
+                  {card.points.map((point) => (
+                    <li key={point} className="flex items-start gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="w-1.5 h-1.5 rounded-full bg-teal-600 dark:bg-teal-400 mt-1.5 shrink-0"
+                      />
+                      <span className="min-w-0">{point}</span>
+                    </li>
+                  ))}
+                </ul>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
+        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100 inline-flex items-center gap-2">
+            <Users className="w-4 h-4 text-teal-700 dark:text-teal-300 shrink-0" aria-hidden="true" />
+            <span>Matriks Tahap Akses Pengguna</span>
+          </h2>
+          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+            6 Peranan Sistem
+          </span>
+        </div>
+
+        <div className="overflow-x-auto custom-scrollbar">
+          <table className="w-full text-left border-collapse min-w-[740px]">
+            <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] uppercase tracking-wider font-bold border-b border-slate-200 dark:border-slate-700">
+              <tr>
+                <th className="p-3 w-48">Peranan</th>
+                <th className="p-3">Semakan, Analisis &amp; Kalendar</th>
+                <th className="p-3">Daftar &amp; Urus Rekod Memo</th>
+                <th className="p-3">Delegasi &amp; Agihan PIC</th>
+                <th className="p-3">Pentadbir, Ejaan &amp; Sandaran</th>
+              </tr>
+            </thead>
+            <tbody className="text-xs divide-y divide-slate-100 dark:divide-slate-800">
+              {accessMatrix.map((row) => (
+                <tr
+                  key={row.role}
+                  className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors duration-150 motion-reduce:transition-none align-top"
+                >
+                  <td className="p-3">
+                    <span
+                      className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${row.badgeClass}`}
+                    >
+                      {row.role}
+                    </span>
+                  </td>
+                  <td className="p-3 text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {row.semakan}
+                  </td>
+                  <td className="p-3 text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {row.daftar}
+                  </td>
+                  <td className="p-3 text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {row.delegasi}
+                  </td>
+                  <td className="p-3 text-slate-600 dark:text-slate-300 leading-relaxed tabular-nums">
+                    {row.pentadbir}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
+          Ciri Pintar, Ketahanan &amp; Keselamatan
+        </h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          {featureCards.map((item) => {
+            const Icon = item.Icon;
+            return (
+              <article
+                key={item.title}
+                className="min-w-0 bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl p-4 sm:p-5 space-y-2 shadow-xs"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${item.iconWrapClass}`}
+                  >
+                    <Icon className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 leading-snug">
+                    {item.title}
+                  </h3>
+                </div>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed tabular-nums">
+                  {item.description}
+                </p>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <section className="lg:col-span-7 bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700 rounded-2xl p-5 space-y-3">
+          <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
+            Soalan Lazim Ringkas
+          </h2>
           <div className="space-y-2.5">
-            <h2 className="text-sm font-extrabold uppercase tracking-wider text-teal-300 inline-flex items-center gap-2">
-              <HelpCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Sokongan &amp; Bantuan Teknikal</span>
-            </h2>
-            <p className="text-sm text-slate-200 leading-relaxed">
-              Sebarang isu teknikal, pelarasan akaun staf, direktori pegawai, atau penyegerakan kalendar boleh dirujuk terus kepada pasukan penyelenggaraan sistem.
+            {faqItems.map((item) => (
+              <details
+                key={item.question}
+                className="group rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 shadow-xs overflow-hidden"
+              >
+                <summary className="min-h-[44px] px-4 py-3 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center justify-between gap-3 cursor-pointer list-none hover:bg-teal-50/60 dark:hover:bg-slate-800/80 transition-colors duration-150 motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
+                  <span className="min-w-0">{item.question}</span>
+                  <ChevronRight
+                    className="w-4 h-4 text-teal-700 dark:text-teal-300 shrink-0 transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
+                    aria-hidden="true"
+                  />
+                </summary>
+                <div className="px-4 pb-4 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed tabular-nums">
+                  {item.answer}
+                </div>
+              </details>
+            ))}
+          </div>
+        </section>
+
+        <article className="lg:col-span-5 bg-gradient-to-br from-teal-50/80 via-white to-slate-50 dark:from-slate-800 dark:via-slate-900 dark:to-slate-900 border border-teal-200/80 dark:border-slate-700 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs flex flex-col justify-between">
+          <div className="space-y-3">
+            <div className="flex items-center gap-3">
+              <span className="w-10 h-10 rounded-xl bg-teal-700 text-white dark:bg-teal-600 flex items-center justify-center shrink-0 shadow-xs">
+                <HelpCircle className="w-5 h-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
+                  Bantuan Sistem
+                </p>
+                <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
+                  Sokongan &amp; Bantuan Teknikal
+                </h2>
+              </div>
+            </div>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Sebarang isu teknikal, pelarasan akaun staf, pengemaskinian direktori pegawai, atau penyegerakan kalendar boleh dirujuk terus kepada pasukan penyelenggaraan sistem.
             </p>
           </div>
-          <div className="pt-3 border-t border-slate-700/80">
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+          <div className="rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 p-4 shadow-xs">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Unit Penyelenggaraan
             </p>
-            <p className="text-sm font-extrabold text-white mt-0.5">
+            <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100 mt-1">
               Sektor Pengurusan (USTP) PPD Alor Gajah
             </p>
           </div>
