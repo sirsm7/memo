@@ -14,14 +14,15 @@ import {
 } from '../lib/auth.js';
 
 function MenuCard({
+  code = '',
   title,
   description,
   icon: Icon,
-  accentClass,
-  iconWrapClass,
+  featured = false,
   badgeText,
   badgeCount = 0,
   badgeCountLabel = '',
+  spanClass = '',
   onClick
 }) {
   const safeBadgeCount = Math.max(0, Number(badgeCount) || 0);
@@ -30,14 +31,22 @@ function MenuCard({
     <button
       type="button"
       onClick={onClick}
-      className={`group text-left w-full bg-white dark:bg-slate-900 rounded-2xl p-6 sm:p-7 border border-slate-200/80 dark:border-slate-800 shadow-sm hover:shadow-lg transition-all duration-150 cursor-pointer flex flex-col justify-between gap-5 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 ${accentClass}`}
+      className={`group text-left w-full h-full min-w-0 rounded-2xl p-5 sm:p-6 border shadow-xs hover:shadow-sm motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.99] cursor-pointer flex flex-col justify-between gap-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 dark:focus-visible:ring-teal-400 ${
+        featured
+          ? 'bg-slate-50 dark:bg-slate-800/50 border-teal-200 dark:border-teal-800/80 hover:border-teal-400 dark:hover:border-teal-500'
+          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-teal-300 dark:hover:border-teal-700'
+      } ${spanClass}`}
     >
       <div className="space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div
-            className={`w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 motion-reduce:group-hover:scale-100 ${iconWrapClass}`}
+            className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 motion-safe:transition-transform motion-safe:duration-150 motion-safe:group-hover:scale-105 ${
+              featured
+                ? 'bg-teal-700 text-white dark:bg-teal-400 dark:text-slate-950 shadow-xs'
+                : 'bg-teal-50 text-teal-700 border border-teal-200/80 dark:bg-teal-950/60 dark:text-teal-400 dark:border-teal-800/80'
+            }`}
           >
-            <Icon className="w-7 h-7" aria-hidden="true" />
+            <Icon className="w-6 h-6" aria-hidden="true" />
           </div>
           {(safeBadgeCount > 0 || badgeText) && (
             <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0">
@@ -49,32 +58,62 @@ function MenuCard({
                 </span>
               )}
               {badgeText && (
-                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
                   {badgeText}
                 </span>
               )}
             </div>
           )}
         </div>
-        <div>
-          <h2 className="text-lg font-extrabold text-slate-800 dark:text-slate-100 tracking-tight group-hover:text-teal-700 dark:group-hover:text-teal-300 transition-colors duration-150">
+
+        <div className="space-y-1.5">
+          <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 tracking-tight group-hover:text-teal-700 dark:group-hover:text-teal-400 motion-safe:transition-colors motion-safe:duration-150 leading-snug">
             {title}
           </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
+          <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
             {description}
           </p>
         </div>
       </div>
 
-      <div className="flex items-center gap-1.5 text-xs font-bold text-teal-700 dark:text-teal-300 pt-2 border-t border-slate-100 dark:border-slate-800">
-        <span>Buka Modul</span>
-        <ArrowRight
-          className="w-4 h-4 transition-transform group-hover:translate-x-1 motion-reduce:group-hover:translate-x-0"
-          aria-hidden="true"
-        />
+      <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-200/80 dark:border-slate-800">
+        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-700 dark:text-teal-400">
+          <span>Buka Modul</span>
+          <ArrowRight
+            className="w-4 h-4 motion-safe:transition-transform motion-safe:duration-150 motion-safe:group-hover:translate-x-1"
+            aria-hidden="true"
+          />
+        </span>
+        {code && (
+          <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+            MODUL {code}
+          </span>
+        )}
       </div>
     </button>
   );
+}
+
+function resolveBentoSpan(totalCards, index) {
+  if (totalCards === 2) {
+    return index === 0 ? 'md:col-span-7' : 'md:col-span-5';
+  }
+  if (totalCards === 3) {
+    return index === 0
+      ? 'md:col-span-2 lg:col-span-7 lg:row-span-2'
+      : 'md:col-span-1 lg:col-span-5';
+  }
+  if (totalCards === 4) {
+    return index === 0 || index === 3
+      ? 'md:col-span-1 lg:col-span-7'
+      : 'md:col-span-1 lg:col-span-5';
+  }
+  if (totalCards === 5) {
+    if (index === 0) return 'md:col-span-2 lg:col-span-7';
+    if (index === 1) return 'md:col-span-1 lg:col-span-5';
+    return 'md:col-span-1 lg:col-span-4';
+  }
+  return 'md:col-span-1 lg:col-span-4';
 }
 
 export function HomePage({
@@ -88,6 +127,7 @@ export function HomePage({
   const isManager = isManagerUser(session);
   const isPerakam = isPerakamUser(session);
   const hasStaffSession = Boolean(session?.email && session?.role);
+  const canAccessDelegation = Boolean(hasStaffSession && canAccessTab('tppd', session));
   const safePendingDelegationCount = Math.max(
     0,
     Number(pendingDelegationCount) || 0
@@ -109,9 +149,6 @@ export function HomePage({
         description:
           'Semak status rekod memo, tapis mengikut sektor/unit, dan pantau ringkasan agihan tugasan secara langsung.',
         icon: BarChart3,
-        accentClass: 'hover:border-emerald-300 dark:hover:border-emerald-700',
-        iconWrapClass:
-          'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-400',
         badgeText: 'Analitik',
         onClick: () => handleSelectTab('analisis')
       },
@@ -121,26 +158,20 @@ export function HomePage({
         description:
           'Lihat jadual tarikh terima surat, acara kalendar berkaitan, dan status maklum balas penerimaan.',
         icon: CalendarDays,
-        accentClass: 'hover:border-amber-300 dark:hover:border-amber-700',
-        iconWrapClass:
-          'bg-amber-50 text-amber-600 dark:bg-amber-950/70 dark:text-amber-400',
         badgeText: 'Jadual',
         onClick: () => handleSelectTab('kalendar')
       }
     );
   } else {
-    if (session && canAccessTab('daftar', session)) {
+    if (canAccessTab('admin', session)) {
       cards.push({
-        key: 'daftar',
-        title: 'Daftar Surat / Memo',
+        key: 'admin',
+        title: 'Konsol Pentadbir Sistem',
         description:
-          'Daftarkan surat baharu dengan semakan ejaan automatik dan agihan penerima rentas sektor.',
-        icon: FilePlus2,
-        accentClass: 'hover:border-teal-300 dark:hover:border-teal-700',
-        iconWrapClass:
-          'bg-teal-50 text-teal-700 dark:bg-teal-950/70 dark:text-teal-300',
-        badgeText: isPerakam ? 'Mod Perakam' : 'Operasi',
-        onClick: () => handleSelectTab('daftar')
+          'Urus rekod memo, direktori pegawai, akses pengguna, kamus khas, serta sandaran & pemulihan JSON.',
+        icon: ShieldCheck,
+        badgeText: session.role,
+        onClick: () => handleSelectTab('admin')
       });
     }
 
@@ -151,9 +182,6 @@ export function HomePage({
         description:
           'Tugaskan PIC secara tunggal atau pukal, pantau memo belum diagih, dan hantar notifikasi e-mel delegasi.',
         icon: Users,
-        accentClass: 'hover:border-emerald-300 dark:hover:border-emerald-700',
-        iconWrapClass:
-          'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-400',
         badgeText: isManager ? session.role : 'Delegasi',
         badgeCount: safePendingDelegationCount,
         badgeCountLabel: 'belum diagih',
@@ -161,18 +189,15 @@ export function HomePage({
       });
     }
 
-    if (canAccessTab('admin', session)) {
+    if (canAccessTab('daftar', session)) {
       cards.push({
-        key: 'admin',
-        title: 'Konsol Pentadbir Sistem',
+        key: 'daftar',
+        title: 'Daftar Surat / Memo',
         description:
-          'Urus rekod memo, direktori pegawai, akses pengguna, kamus khas, serta sandaran & pemulihan JSON.',
-        icon: ShieldCheck,
-        accentClass: 'hover:border-purple-300 dark:hover:border-purple-700',
-        iconWrapClass:
-          'bg-purple-50 text-purple-600 dark:bg-purple-950/70 dark:text-purple-400',
-        badgeText: session.role,
-        onClick: () => handleSelectTab('admin')
+          'Daftarkan surat baharu dengan semakan ejaan dwibahasa automatik dan agihan penerima rentas sektor.',
+        icon: FilePlus2,
+        badgeText: isPerakam ? 'Mod Perakam' : 'Operasi',
+        onClick: () => handleSelectTab('daftar')
       });
     }
 
@@ -183,9 +208,6 @@ export function HomePage({
         description:
           'Lihat statistik agihan memo, carian rujukan pantas, dan pecahan rekod mengikut sektor.',
         icon: BarChart3,
-        accentClass: 'hover:border-sky-300 dark:hover:border-sky-700',
-        iconWrapClass:
-          'bg-sky-50 text-sky-600 dark:bg-sky-950/70 dark:text-sky-400',
         badgeText: 'Analitik',
         onClick: () => handleSelectTab('analisis')
       },
@@ -195,67 +217,114 @@ export function HomePage({
         description:
           'Semak garis masa penerimaan memo dan acara kalendar yang telah dijadualkan.',
         icon: CalendarDays,
-        accentClass: 'hover:border-amber-300 dark:hover:border-amber-700',
-        iconWrapClass:
-          'bg-amber-50 text-amber-600 dark:bg-amber-950/70 dark:text-amber-400',
         badgeText: 'Jadual',
         onClick: () => handleSelectTab('kalendar')
       }
     );
   }
 
+  const gridClass =
+    cards.length === 2
+      ? 'grid grid-cols-1 md:grid-cols-12 gap-4'
+      : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-4';
+
   return (
-    <section className="p-5 sm:p-8 space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-gradient-to-r from-teal-50/60 via-slate-50 to-white dark:from-slate-800/80 dark:via-slate-800/60 dark:to-slate-800/60 border border-slate-200/80 dark:border-slate-700 rounded-2xl p-5">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
-            Menu Utama Memo@AG
-          </p>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight mt-0.5">
-            {hasStaffSession
-              ? `Sesi Aktif: ${session.email}`
-              : 'Portal Pengurusan & Edaran Memo Rasmi'}
+    <section className="p-5 sm:p-8 space-y-6 fade-in-panel">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-5 shadow-xs">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400">
+              Menu Utama Memo@AG
+            </p>
+            <span className="inline-flex items-center px-2 py-0.5 rounded-md font-mono text-[10px] font-bold bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 uppercase">
+              {hasStaffSession ? session.role : 'AWAM'}
+            </span>
+          </div>
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight break-words">
+            {hasStaffSession ? (
+              <>
+                Sesi Aktif:{' '}
+                <span className="font-mono text-base sm:text-xl font-bold break-all">
+                  {session.email}
+                </span>
+              </>
+            ) : (
+              'Portal Pengurusan & Edaran Memo Rasmi'
+            )}
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
+          <p className="text-sm text-slate-600 dark:text-slate-300">
             {hasStaffSession
               ? `Peranan: ${session.role}${session.managerSektor ? ` • ${session.managerSektor}` : ''}`
               : 'Pilih modul di bawah untuk menyemak analisis atau melihat kalendar.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <div className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs tabular-nums">
-            <span className="text-slate-500 dark:text-slate-400 block">Rekod Memo</span>
-            <span className="font-extrabold text-slate-800 dark:text-slate-100 text-sm">
+        <ul
+          aria-label="Ringkasan statistik sistem"
+          className="flex items-stretch gap-2.5 overflow-x-auto scrollbar-none snap-x snap-mandatory lg:overflow-visible shrink-0"
+        >
+          <li className="snap-start shrink-0 min-w-[116px] px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 tabular-nums">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+              Rekod Memo
+            </span>
+            <span className="font-extrabold text-slate-900 dark:text-slate-100 text-lg leading-tight mt-0.5 block">
               {Number(memoCount) || 0}
             </span>
-          </div>
+          </li>
+          {canAccessDelegation && (
+            <li
+              className={`snap-start shrink-0 min-w-[116px] px-3.5 py-2.5 rounded-xl border tabular-nums ${
+                safePendingDelegationCount > 0
+                  ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700'
+              }`}
+            >
+              <span
+                className={`text-[10px] font-bold uppercase tracking-wider block ${
+                  safePendingDelegationCount > 0
+                    ? 'text-amber-800 dark:text-amber-300'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Belum Diagih
+              </span>
+              <span
+                className={`font-extrabold text-lg leading-tight mt-0.5 block ${
+                  safePendingDelegationCount > 0
+                    ? 'text-amber-900 dark:text-amber-100'
+                    : 'text-slate-900 dark:text-slate-100'
+                }`}
+              >
+                {safePendingDelegationCount}
+              </span>
+            </li>
+          )}
           {isAdmin && (
-            <div className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs tabular-nums">
-              <span className="text-slate-500 dark:text-slate-400 block">Pegawai</span>
-              <span className="font-extrabold text-slate-800 dark:text-slate-100 text-sm">
+            <li className="snap-start shrink-0 min-w-[116px] px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 tabular-nums">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                Pegawai
+              </span>
+              <span className="font-extrabold text-slate-900 dark:text-slate-100 text-lg leading-tight mt-0.5 block">
                 {Number(pegawaiCount) || 0}
               </span>
-            </div>
+            </li>
           )}
-          
-        </div>
+        </ul>
       </div>
 
-      <div
-        className={`grid grid-cols-1 md:grid-cols-2 gap-5 ${cards.length === 2 ? '' : 'lg:grid-cols-3'}`}
-      >
-        {cards.map((card) => (
+      <div className={gridClass}>
+        {cards.map((card, idx) => (
           <MenuCard
             key={card.key}
+            code={String(idx + 1).padStart(2, '0')}
             title={card.title}
             description={card.description}
             icon={card.icon}
-            accentClass={card.accentClass}
-            iconWrapClass={card.iconWrapClass}
+            featured={idx === 0}
             badgeText={card.badgeText}
             badgeCount={card.badgeCount}
             badgeCountLabel={card.badgeCountLabel}
+            spanClass={resolveBentoSpan(cards.length, idx)}
             onClick={card.onClick}
           />
         ))}

@@ -11,6 +11,7 @@ import {
 } from '../auth.js';
 import { normalizeTextUpper } from '../formatters.js';
 import { CacheService } from '../idb-cache.js';
+import { invokeStaffProxy } from '../user-auth.js';
 import {
   analyzeTitleSpelling,
   getWordCompletionSuggestions,
@@ -23,6 +24,7 @@ import {
 
 const LEGACY_DICT_STORAGE_KEY = 'memo_ag_custom_spell_dict_v1';
 const DICT_PAGE_SIZE = 500;
+const MAX_CLEANUP_BATCH_IDS = 500;
 const MAX_DICT_RECONNECT_ATTEMPTS = 2;
 const DICT_RECONNECT_BASE_MS = 4000;
 const DICT_REALTIME_DEBOUNCE_MS = 500;
@@ -350,9 +352,15 @@ function hasActiveStaffSession(session = null) {
 
 function isDuplicateKeyError(error) {
   if (!error) return false;
-  const errCode = String(error.code || '');
+  const errCode = String(error.code || '').toLowerCase();
   const errMsg = String(error.message || '').toLowerCase();
-  return errCode === '23505' || errMsg.includes('duplicate') || errMsg.includes('unique');
+  return (
+    error.status === 409 ||
+    errCode === '23505' ||
+    errCode === 'duplicate_key' ||
+    errMsg.includes('duplicate') ||
+    errMsg.includes('unique')
+  );
 }
 
 function yieldMainThread() {
@@ -361,13 +369,11 @@ function yieldMainThread() {
   });
 }
 
-async function getReadyRpcClient() {
+async function ensureDbReadyForProxy() {
   await getEnvReady();
-  const client = getSupabase();
-  if (!isDbConnected() || !client || typeof client.rpc !== 'function') {
+  if (!isDbConnected()) {
     throw new Error('Sambungan pangkalan data belum sedia.');
   }
-  return client;
 }
 
 async function fetchAllRowsOrdered(client, tableName, columns) {
@@ -750,15 +756,16 @@ export async function addCustomWord(word, session = null) {
     return { inserted: false, alreadyExisted: true, word: normalized };
   }
 
-  const client = await getReadyRpcClient();
-  const creds = getStaffCredentials(session);
-  const { error } = await client.rpc('add_kamus_ejaan', {
-    p_perkataan: normalized,
-    p_email: creds.email,
-    p_role: creds.role
-  });
+  await ensureDbReadyForProxy();
 
-  if (error) {
+  let res;
+  try {
+    res = await invokeStaffProxy(
+      'kamus_ejaan_add',
+      { perkataan: normalized },
+      { emitUnauthorized: true }
+    );
+  } catch (error) {
     if (isDuplicateKeyError(error)) {
       customDictWords.add(normalized);
       pendingCustomWords.add(normalized);
@@ -773,10 +780,48 @@ export async function addCustomWord(word, session = null) {
     throw error;
   }
 
-  customDictWords.add(normalized);
-  pendingCustomWords.add(normalized);
-  emitDictionaryUpdate('word-added', { word: normalized, words: [normalized] });
-  scheduleCustomDictReload();
+  const hasRow = Boolean(res?.data && res.data.id !== undefined && res.data.id !== null);
+  if (res?.alreadyExisted === true) {
+    if (hasRow) {
+      pendingCustomWords.delete(normalized);
+      upsertLocalWordRow(res.data);
+      rebuildCustomDictWordsFromRows();
+      customDictWords.add(normalized);
+      if (!customDictLoaded) {
+        scheduleCustomDictReload();
+      }
+    } else {
+      customDictWords.add(normalized);
+      if (!customDictRows.some((row) => row.perkataan === normalized)) {
+        pendingCustomWords.add(normalized);
+        scheduleCustomDictReload();
+      } else {
+        pendingCustomWords.delete(normalized);
+      }
+    }
+    emitDictionaryUpdate('word-exists', { word: normalized, words: [normalized] });
+    return { inserted: false, alreadyExisted: true, word: normalized };
+  }
+
+  if (hasRow) {
+    pendingCustomWords.delete(normalized);
+    upsertLocalWordRow(res.data);
+    rebuildCustomDictWordsFromRows();
+    customDictWords.add(normalized);
+    emitDictionaryUpdate('word-added', {
+      id: res.data.id,
+      word: normalized,
+      words: [normalized]
+    });
+    if (!customDictLoaded) {
+      scheduleCustomDictReload();
+    }
+  } else {
+    customDictWords.add(normalized);
+    pendingCustomWords.add(normalized);
+    emitDictionaryUpdate('word-added', { word: normalized, words: [normalized] });
+    scheduleCustomDictReload();
+  }
   return { inserted: true, alreadyExisted: false, word: normalized };
 }
 
@@ -818,24 +863,23 @@ export async function addCustomWordsBatch(rawWords, session = null, options = {}
     };
   }
 
-  const client = await getReadyRpcClient();
-  const creds = getStaffCredentials(session);
+  await ensureDbReadyForProxy();
   const results = await Promise.all(
     toInsert.map(async (tok) => {
       try {
-        const { error } = await client.rpc('add_kamus_ejaan', {
-          p_perkataan: tok,
-          p_email: creds.email,
-          p_role: creds.role
-        });
-        if (!error) {
-          return { word: tok, status: 'inserted' };
+        const res = await invokeStaffProxy(
+          'kamus_ejaan_add',
+          { perkataan: tok },
+          { emitUnauthorized: true }
+        );
+        if (res?.alreadyExisted === true) {
+          return { word: tok, status: 'exists', row: res.data || null };
         }
-        if (isDuplicateKeyError(error)) {
-          return { word: tok, status: 'exists' };
-        }
-        return { word: tok, status: 'failed', error };
+        return { word: tok, status: 'inserted', row: res?.data || null };
       } catch (err) {
+        if (isDuplicateKeyError(err)) {
+          return { word: tok, status: 'exists', row: null };
+        }
         return { word: tok, status: 'failed', error: err };
       }
     })
@@ -846,22 +890,42 @@ export async function addCustomWordsBatch(rawWords, session = null, options = {}
   const failedWords = [];
   let firstError = null;
   let needsReload = false;
+  let rowsMutated = false;
 
   for (let i = 0; i < results.length; i += 1) {
     const item = results[i];
+    const hasRow = Boolean(item.row && item.row.id !== undefined && item.row.id !== null);
     if (item.status === 'inserted') {
       addedWords.push(item.word);
       newlyConfirmedWords.push(item.word);
       customDictWords.add(item.word);
-      pendingCustomWords.add(item.word);
-      needsReload = true;
+      if (hasRow) {
+        pendingCustomWords.delete(item.word);
+        if (upsertLocalWordRow(item.row)) {
+          rowsMutated = true;
+        }
+        if (!customDictLoaded) {
+          needsReload = true;
+        }
+      } else {
+        pendingCustomWords.add(item.word);
+        needsReload = true;
+      }
     } else if (item.status === 'exists') {
       existedWords.push(item.word);
       if (!customDictWords.has(item.word)) {
         newlyConfirmedWords.push(item.word);
         customDictWords.add(item.word);
       }
-      if (!customDictRows.some((row) => row.perkataan === item.word)) {
+      if (hasRow) {
+        pendingCustomWords.delete(item.word);
+        if (upsertLocalWordRow(item.row)) {
+          rowsMutated = true;
+        }
+        if (!customDictLoaded) {
+          needsReload = true;
+        }
+      } else if (!customDictRows.some((row) => row.perkataan === item.word)) {
         pendingCustomWords.add(item.word);
         needsReload = true;
       }
@@ -871,6 +935,13 @@ export async function addCustomWordsBatch(rawWords, session = null, options = {}
         firstError = item.error;
       }
     }
+  }
+
+  if (rowsMutated) {
+    rebuildCustomDictWordsFromRows();
+    newlyConfirmedWords.forEach((word) => {
+      customDictWords.add(word);
+    });
   }
 
   if (newlyConfirmedWords.length > 0) {
@@ -897,14 +968,12 @@ export async function deleteCustomWord(rawWord, session = null) {
   if (!cleanWord) {
     return false;
   }
-  const client = await getReadyRpcClient();
-  const creds = getStaffCredentials(session);
-  const { error } = await client.rpc('delete_kamus_ejaan', {
-    p_perkataan: cleanWord,
-    p_email: creds.email,
-    p_role: creds.role
-  });
-  if (error) throw error;
+  await ensureDbReadyForProxy();
+  await invokeStaffProxy(
+    'kamus_ejaan_delete',
+    { perkataan: cleanWord },
+    { emitUnauthorized: true }
+  );
 
   const cleanNormalized = normalizeSpellPhrase(cleanWord);
   const hadPending = pendingCustomWords.delete(cleanNormalized);
@@ -920,29 +989,19 @@ export async function deleteCustomWord(rawWord, session = null) {
 }
 
 export async function deleteCustomWordById(rowId, rawWord = '', session = null) {
-  const client = await getReadyRpcClient();
-  const creds = getStaffCredentials(session);
   const numericId = Number(rowId);
-
-  if (Number.isFinite(numericId) && numericId > 0) {
-    const { error } = await client.rpc('delete_kamus_ejaan_by_id', {
-      p_id: numericId,
-      p_email: creds.email,
-      p_role: creds.role
-    });
-    if (!error) {
-      if (removeLocalWordById(numericId)) {
-        rebuildCustomDictWordsFromRows();
-        emitDictionaryUpdate('word-deleted', { id: numericId });
-      }
-      return true;
+  if (Number.isSafeInteger(numericId) && numericId > 0) {
+    await ensureDbReadyForProxy();
+    await invokeStaffProxy(
+      'kamus_ejaan_delete_by_id',
+      { id: numericId },
+      { emitUnauthorized: true }
+    );
+    if (removeLocalWordById(numericId)) {
+      rebuildCustomDictWordsFromRows();
+      emitDictionaryUpdate('word-deleted', { id: numericId });
     }
-
-    const errCode = String(error.code || '');
-    const errMsg = String(error.message || '').toLowerCase();
-    if (errCode !== 'PGRST202' && !errMsg.includes('delete_kamus_ejaan_by_id')) {
-      throw error;
-    }
+    return true;
   }
 
   return deleteCustomWord(rawWord, session);
@@ -953,54 +1012,42 @@ export async function cleanupDuplicateCustomWords(duplicateEntries, session = nu
     return 0;
   }
 
-  const client = await getReadyRpcClient();
-  const creds = getStaffCredentials(session);
-  const targetIds = duplicateEntries
-    .map((item) => Number(item?.id))
-    .filter((idVal) => Number.isFinite(idVal) && idVal > 0);
+  const targetIds = Array.from(
+    new Set(
+      duplicateEntries
+        .map((item) => Number(item?.id))
+        .filter((idVal) => Number.isSafeInteger(idVal) && idVal > 0)
+    )
+  );
 
   if (targetIds.length === 0) {
     return 0;
   }
 
-  const { data, error } = await client.rpc('cleanup_kamus_ejaan_duplicates', {
-    p_ids: targetIds,
-    p_email: creds.email,
-    p_role: creds.role
-  });
-
-  if (!error) {
-    const removedCount = typeof data === 'number' ? data : targetIds.length;
-    if (removedCount === targetIds.length && removedCount > 0) {
-      const idSet = new Set(targetIds.map(String));
-      const nextRows = customDictRows.filter((row) => !idSet.has(String(row.id)));
-      if (nextRows.length !== customDictRows.length) {
-        customDictRows = nextRows;
-        rebuildCustomDictWordsFromRows();
-        emitDictionaryUpdate('words-cleaned', { count: removedCount });
-      }
-    } else if (removedCount > 0) {
-      scheduleCustomDictReload();
-    }
-    return removedCount;
-  }
-
-  const errCode = String(error.code || '');
-  const errMsg = String(error.message || '').toLowerCase();
-  if (errCode !== 'PGRST202' && !errMsg.includes('cleanup_kamus_ejaan_duplicates')) {
-    throw error;
-  }
-
-  let deletedCount = 0;
-  for (let i = 0; i < duplicateEntries.length; i += 1) {
-    await deleteCustomWordById(
-      duplicateEntries[i]?.id,
-      duplicateEntries[i]?.rawPerkataan,
-      session
+  await ensureDbReadyForProxy();
+  let removedCount = 0;
+  for (let i = 0; i < targetIds.length; i += MAX_CLEANUP_BATCH_IDS) {
+    const slice = targetIds.slice(i, i + MAX_CLEANUP_BATCH_IDS);
+    const res = await invokeStaffProxy(
+      'kamus_ejaan_cleanup_duplicates',
+      { ids: slice },
+      { emitUnauthorized: true }
     );
-    deletedCount += 1;
+    removedCount += Number(res?.removedCount) || 0;
   }
-  return deletedCount;
+
+  if (removedCount === targetIds.length && removedCount > 0) {
+    const idSet = new Set(targetIds.map(String));
+    const nextRows = customDictRows.filter((row) => !idSet.has(String(row.id)));
+    if (nextRows.length !== customDictRows.length) {
+      customDictRows = nextRows;
+      rebuildCustomDictWordsFromRows();
+      emitDictionaryUpdate('words-cleaned', { count: removedCount });
+    }
+  } else if (removedCount > 0) {
+    scheduleCustomDictReload();
+  }
+  return removedCount;
 }
 
 export async function addCustomCorrection(rawWrong, rawRight, session = null) {
@@ -1030,16 +1077,19 @@ export async function addCustomCorrection(rawWrong, rawRight, session = null) {
     };
   }
 
-  const client = await getReadyRpcClient();
-  const creds = getStaffCredentials(session);
-  const { error } = await client.rpc('add_kamus_pembetulan', {
-    p_kata_salah: cleanSalah,
-    p_kata_betul: cleanBetul,
-    p_email: creds.email,
-    p_role: creds.role
-  });
+  await ensureDbReadyForProxy();
 
-  if (error) {
+  let res;
+  try {
+    res = await invokeStaffProxy(
+      'kamus_pembetulan_add',
+      {
+        kata_salah: cleanSalah,
+        kata_betul: cleanBetul
+      },
+      { emitUnauthorized: true }
+    );
+  } catch (error) {
     if (isDuplicateKeyError(error)) {
       const hasExisting = customTypoMap.has(cleanSalah);
       const existingBetul = hasExisting ? customTypoMap.get(cleanSalah) : cleanBetul;
@@ -1069,13 +1119,69 @@ export async function addCustomCorrection(rawWrong, rawRight, session = null) {
     throw error;
   }
 
-  customTypoMap.set(cleanSalah, cleanBetul);
-  pendingCustomTypos.set(cleanSalah, cleanBetul);
-  emitDictionaryUpdate('correction-added', {
-    kata_salah: cleanSalah,
-    kata_betul: cleanBetul
-  });
-  scheduleCustomTypoReload();
+  const hasRow = Boolean(res?.data && res.data.id !== undefined && res.data.id !== null);
+  if (res?.alreadyExisted === true) {
+    const existingBetul = normalizeSpellPhrase(res.kata_betul || cleanBetul) || cleanBetul;
+    const isConflict = res.isConflict === true || existingBetul !== cleanBetul;
+    if (hasRow) {
+      pendingCustomTypos.delete(cleanSalah);
+      upsertLocalCorrectionRow(res.data);
+      rebuildCustomTypoMapFromRows();
+      if (!customTypoMap.has(cleanSalah)) {
+        customTypoMap.set(cleanSalah, existingBetul);
+      }
+      if (!customTypoLoaded) {
+        scheduleCustomTypoReload();
+      }
+    } else {
+      if (!customTypoMap.has(cleanSalah)) {
+        customTypoMap.set(cleanSalah, existingBetul);
+        pendingCustomTypos.set(cleanSalah, existingBetul);
+      }
+      if (!customTypoRows.some((row) => row.kata_salah === cleanSalah)) {
+        scheduleCustomTypoReload();
+      } else {
+        pendingCustomTypos.delete(cleanSalah);
+      }
+    }
+    emitDictionaryUpdate('correction-exists', {
+      kata_salah: cleanSalah,
+      kata_betul: existingBetul
+    });
+    return {
+      inserted: false,
+      alreadyExisted: true,
+      isExactDuplicate: !isConflict,
+      isConflict,
+      kata_salah: cleanSalah,
+      kata_betul: existingBetul
+    };
+  }
+
+  if (hasRow) {
+    pendingCustomTypos.delete(cleanSalah);
+    upsertLocalCorrectionRow(res.data);
+    rebuildCustomTypoMapFromRows();
+    if (!customTypoMap.has(cleanSalah)) {
+      customTypoMap.set(cleanSalah, cleanBetul);
+    }
+    emitDictionaryUpdate('correction-added', {
+      id: res.data.id,
+      kata_salah: cleanSalah,
+      kata_betul: cleanBetul
+    });
+    if (!customTypoLoaded) {
+      scheduleCustomTypoReload();
+    }
+  } else {
+    customTypoMap.set(cleanSalah, cleanBetul);
+    pendingCustomTypos.set(cleanSalah, cleanBetul);
+    emitDictionaryUpdate('correction-added', {
+      kata_salah: cleanSalah,
+      kata_betul: cleanBetul
+    });
+    scheduleCustomTypoReload();
+  }
   return {
     inserted: true,
     alreadyExisted: false,
@@ -1087,15 +1193,16 @@ export async function addCustomCorrection(rawWrong, rawRight, session = null) {
 }
 
 export async function deleteCustomCorrectionById(rowId, session = null) {
-  const client = await getReadyRpcClient();
-  const creds = getStaffCredentials(session);
   const numericId = Number(rowId);
-  const { error } = await client.rpc('delete_kamus_pembetulan_by_id', {
-    p_id: numericId,
-    p_email: creds.email,
-    p_role: creds.role
-  });
-  if (error) throw error;
+  if (!Number.isSafeInteger(numericId) || numericId <= 0) {
+    throw new Error('ID pembetulan kamus tidak sah.');
+  }
+  await ensureDbReadyForProxy();
+  await invokeStaffProxy(
+    'kamus_pembetulan_delete_by_id',
+    { id: numericId },
+    { emitUnauthorized: true }
+  );
 
   if (removeLocalCorrectionById(numericId)) {
     rebuildCustomTypoMapFromRows();
@@ -1109,25 +1216,30 @@ export async function cleanupDuplicateCustomCorrections(duplicateEntries, sessio
     return 0;
   }
 
-  const client = await getReadyRpcClient();
-  const creds = getStaffCredentials(session);
-  const targetIds = duplicateEntries
-    .map((item) => Number(item?.id))
-    .filter((idVal) => Number.isFinite(idVal) && idVal > 0);
+  const targetIds = Array.from(
+    new Set(
+      duplicateEntries
+        .map((item) => Number(item?.id))
+        .filter((idVal) => Number.isSafeInteger(idVal) && idVal > 0)
+    )
+  );
 
   if (targetIds.length === 0) {
     return 0;
   }
 
-  const { data, error } = await client.rpc('cleanup_kamus_pembetulan_duplicates', {
-    p_ids: targetIds,
-    p_email: creds.email,
-    p_role: creds.role
-  });
+  await ensureDbReadyForProxy();
+  let removedCount = 0;
+  for (let i = 0; i < targetIds.length; i += MAX_CLEANUP_BATCH_IDS) {
+    const slice = targetIds.slice(i, i + MAX_CLEANUP_BATCH_IDS);
+    const res = await invokeStaffProxy(
+      'kamus_pembetulan_cleanup_duplicates',
+      { ids: slice },
+      { emitUnauthorized: true }
+    );
+    removedCount += Number(res?.removedCount) || 0;
+  }
 
-  if (error) throw error;
-
-  const removedCount = typeof data === 'number' ? data : targetIds.length;
   if (removedCount === targetIds.length && removedCount > 0) {
     const idSet = new Set(targetIds.map(String));
     const nextRows = customTypoRows.filter((row) => !idSet.has(String(row.id)));
@@ -1353,31 +1465,34 @@ export async function updateMemoSpellField(memoId, scope, newValue, session = nu
     throw new Error(meta.emptyErrorMsg);
   }
 
-  await getEnvReady();
-  const client = getSupabase();
-  if (!client || typeof client.from !== 'function') {
-    throw new Error('Klien Supabase belum sedia.');
+  const numericId = Number(memoId);
+  if (!Number.isSafeInteger(numericId) || numericId <= 0) {
+    throw new Error('ID rekod memo tidak sah.');
   }
 
-  const updatePayload = { [meta.dbField]: cleanValue };
-  const { data: updatedData, error } = await client
-    .from('memo_rekod')
-    .update(updatePayload)
-    .eq('id', memoId)
-    .select('*')
-    .maybeSingle();
+  await ensureDbReadyForProxy();
+  const res = await invokeStaffProxy(
+    'memo_update_spell_field',
+    {
+      id: numericId,
+      scope: rawScope,
+      value: cleanValue
+    },
+    { emitUnauthorized: true }
+  );
 
-  if (error) {
-    throw error;
-  }
-
+  const updatedData = res?.data || null;
+  const savedValue =
+    updatedData && typeof updatedData[meta.dbField] === 'string'
+      ? updatedData[meta.dbField]
+      : cleanValue;
   const persistedRow =
     updatedData && updatedData.id !== undefined && updatedData.id !== null
       ? updatedData
       : options?.existingMemo &&
           options.existingMemo.id !== undefined &&
           options.existingMemo.id !== null
-        ? { ...options.existingMemo, ...updatePayload }
+        ? { ...options.existingMemo, [meta.dbField]: savedValue }
         : null;
 
   if (persistedRow) {
@@ -1393,12 +1508,12 @@ export async function updateMemoSpellField(memoId, scope, newValue, session = nu
     extraValidWords.length > 0
       ? new Set([...customDictWords, ...extraValidWords])
       : customDictWords;
-  const remainingIssues = analyzeTitleSpelling(cleanValue, evalDict);
+  const remainingIssues = analyzeTitleSpelling(savedValue, evalDict);
 
   return {
     id: memoId,
     field: meta.dbField,
-    value: cleanValue,
+    value: savedValue,
     updatedRow: persistedRow,
     remainingIssues
   };
@@ -1423,11 +1538,7 @@ export async function applyBulkSpellFieldFixes(candidates, scope, session = null
     return { successCount: 0, failCount: 0, updatedItems: [], clearedIds: [] };
   }
 
-  await getEnvReady();
-  const client = getSupabase();
-  if (!client || typeof client.from !== 'function') {
-    throw new Error('Klien Supabase belum sedia.');
-  }
+  await ensureDbReadyForProxy();
 
   const meta = getSpellcheckScopeMeta(rawScope, session);
   let successCount = 0;
@@ -1464,37 +1575,56 @@ export async function applyBulkSpellFieldFixes(candidates, scope, session = null
       continue;
     }
 
-    const { data: updatedData, error } = await client
-      .from('memo_rekod')
-      .update({ [meta.dbField]: cleanValue })
-      .eq('id', item.memo.id)
-      .select('*')
-      .maybeSingle();
+    const numericId = Number(item.memo.id);
+    if (!Number.isSafeInteger(numericId) || numericId <= 0) {
+      failCount += 1;
+      continue;
+    }
 
-    if (!error) {
+    try {
+      const res = await invokeStaffProxy(
+        'memo_update_spell_field',
+        {
+          id: numericId,
+          scope: rawScope,
+          value: cleanValue
+        },
+        { emitUnauthorized: true }
+      );
+      const updatedData = res?.data || null;
+      const savedValue =
+        updatedData && typeof updatedData[meta.dbField] === 'string'
+          ? updatedData[meta.dbField]
+          : cleanValue;
       successCount += 1;
       const persistedRow =
         updatedData && updatedData.id !== undefined && updatedData.id !== null
           ? updatedData
           : item.memo && item.memo.id !== undefined && item.memo.id !== null
-            ? { ...item.memo, [meta.dbField]: cleanValue }
+            ? { ...item.memo, [meta.dbField]: savedValue }
             : null;
       if (persistedRow) {
         persistedRows.push(persistedRow);
       }
-      const remainingIssues = analyzeTitleSpelling(cleanValue, customDictWords);
+      const remainingIssues = analyzeTitleSpelling(savedValue, customDictWords);
       updatedItems.push({
         id: item.memo.id,
         field: meta.dbField,
-        value: cleanValue,
+        value: savedValue,
         updatedRow: persistedRow,
         remainingIssues
       });
       if (remainingIssues.length === 0) {
         clearedIds.push(item.memo.id);
       }
-    } else {
+    } catch (err) {
       failCount += 1;
+      if (err?.status === 401 || err?.status === 403) {
+        if (successCount === 0) {
+          throw err;
+        }
+        break;
+      }
     }
   }
 

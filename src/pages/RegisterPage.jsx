@@ -18,7 +18,6 @@ import { useToast } from '../components/ToastProvider.jsx';
 import { isSuperAdminUser } from '../lib/auth.js';
 import {
   getEnvReady,
-  getSupabase,
   isDbConnected,
   verifyDatabaseConnection
 } from '../lib/config.js';
@@ -46,6 +45,10 @@ import {
   analyzeSpellText,
   ensureSpellcheckReady
 } from '../lib/spellcheck/service.js';
+import {
+  callStaffProxy,
+  invokeStaffProxy
+} from '../lib/user-auth.js';
 
 const ACCEPTED_FILE_TYPES =
   '.doc,.docx,.pdf,.jpg,.jpeg,.png,.webp,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf,image/jpeg,image/png,image/webp';
@@ -78,18 +81,23 @@ function formatSpellIssueDetails(issues) {
   });
 }
 
-async function resolveManagerList(client, pegawaiList) {
+async function resolveManagerList(pegawaiList) {
   let adminList = [];
 
-  if (client && typeof client.rpc === 'function') {
-    try {
-      const { data, error } = await client.rpc('get_manager_roles');
-      if (!error && Array.isArray(data) && data.length > 0) {
-        adminList = data;
-      }
-    } catch {
-      adminList = [];
-    }
+  const proxyRes = await callStaffProxy(
+    'get_manager_roles',
+    {},
+    { emitUnauthorized: true }
+  );
+
+  if (proxyRes.status === 401 || proxyRes.status === 403) {
+    throw new Error(
+      proxyRes.message || 'Sesi anda tidak sah atau telah tamat. Sila log masuk semula.'
+    );
+  }
+
+  if (proxyRes.ok && Array.isArray(proxyRes.data) && proxyRes.data.length > 0) {
+    adminList = proxyRes.data;
   }
 
   if (adminList.length === 0) {
@@ -504,6 +512,63 @@ export function RegisterPage({
     return { names, emails };
   }, [selectedRecipients]);
 
+  const step1Done = isUploadReady;
+  const step2Done = Boolean(
+    step1Done &&
+      String(form.sektor || '').trim() &&
+      String(form.unit || '').trim() &&
+      recipientSummary.emails.length > 0
+  );
+  const step3Done = Boolean(
+    step2Done &&
+      String(form.noRujukan || '').trim() &&
+      form.tarikhSurat &&
+      form.tarikhTerima &&
+      String(form.dari || '').trim() &&
+      String(form.tajukProgram || '').trim() &&
+      String(form.masaRekod || '').trim()
+  );
+  const activeStep = !step1Done ? 1 : !step2Done ? 2 : 3;
+
+  const registrationSteps = [
+    {
+      num: '01',
+      label: 'Dokumen',
+      desc: isUploadingFile
+        ? 'Memuat naik...'
+        : step1Done
+          ? 'Fail sedia'
+          : 'Wajib muat naik',
+      done: step1Done,
+      active: activeStep === 1,
+      locked: false
+    },
+    {
+      num: '02',
+      label: 'Penerima',
+      desc: step2Done
+        ? `${recipientSummary.emails.length} dipilih`
+        : isStepLocked
+          ? 'Terkunci'
+          : 'Pilih sektor & PIC',
+      done: step2Done,
+      active: activeStep === 2,
+      locked: isStepLocked
+    },
+    {
+      num: '03',
+      label: 'Butiran',
+      desc: step3Done
+        ? 'Sedia dihantar'
+        : isStepLocked
+          ? 'Terkunci'
+          : 'Lengkapkan surat',
+      done: step3Done,
+      active: activeStep === 3,
+      locked: isStepLocked
+    }
+  ];
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     if (isSubmitting || submittingRef.current || isUploadingFile) {
@@ -656,13 +721,8 @@ export function RegisterPage({
         );
       }
 
-      const client = getSupabase();
-      if (!client || typeof client.from !== 'function') {
-        throw new Error('Sambungan pangkalan data belum sedia.');
-      }
-
       setSubmitStage('Menyemak hierarki penerima...');
-      const adminList = await resolveManagerList(client, pegawaiList);
+      const adminList = await resolveManagerList(pegawaiList);
       const routing = prepareRecipientsForRouting(
         recipientSummary.names,
         recipientSummary.emails,
@@ -683,21 +743,27 @@ export function RegisterPage({
         tajuk_program: cleanTajuk,
         tarikh_terima: form.tarikhTerima,
         masa_rekod: cleanMasaRekod,
-        file_url: activeFileUrl,
-        calendar_event_id: null
+        file_url: activeFileUrl
       };
 
-      const { data: insertedRows, error: insertError } = await client
-        .from('memo_rekod')
-        .insert([insertPayload])
-        .select('id');
-
-      if (insertError) {
-        await verifyDatabaseConnection({ silent: true });
+      let createRes;
+      try {
+        createRes = await invokeStaffProxy('memo_create', insertPayload, {
+          emitUnauthorized: true
+        });
+      } catch (insertError) {
+        if (
+          insertError?.status === 0 ||
+          insertError?.code === 'network_error' ||
+          insertError?.code === 'timeout'
+        ) {
+          await verifyDatabaseConnection({ silent: true });
+        }
         throw insertError;
       }
 
-      const createdId = insertedRows?.[0]?.id ?? null;
+      const createdRow = createRes?.data || null;
+      const createdId = createdRow?.id ?? null;
       await CacheService.clearStore('memo_rekod').catch(() => {});
 
       let savedEventId = null;
@@ -720,8 +786,7 @@ export function RegisterPage({
             tajukProgram: cleanTajuk,
             tarikhTerima: form.tarikhTerima,
             masaRekod: cleanMasaRekod,
-            fileUrl: activeFileUrl,
-            perakamEmail: session?.email || ''
+            fileUrl: activeFileUrl
           };
           const notifyRes = routing.isManagerDeferred
             ? await notifyManagerGas(gasPayload)
@@ -736,15 +801,19 @@ export function RegisterPage({
             savedEventId = routing.isManagerDeferred
               ? `PENDING_${notifyRes.calendarEventId}`
               : String(notifyRes.calendarEventId);
-            const { error: updateCalError } = await client
-              .from('memo_rekod')
-              .update({ calendar_event_id: savedEventId })
-              .eq('id', createdId);
-            if (updateCalError) {
+            try {
+              await invokeStaffProxy(
+                'memo_update_calendar',
+                {
+                  id: createdId,
+                  calendar_event_id: savedEventId
+                },
+                { emitUnauthorized: true }
+              );
+              await CacheService.clearStore('memo_rekod').catch(() => {});
+            } catch {
               calendarUpdateFailed = true;
               savedEventId = null;
-            } else {
-              await CacheService.clearStore('memo_rekod').catch(() => {});
             }
           }
         } catch {
@@ -781,11 +850,19 @@ export function RegisterPage({
       }
 
       if (typeof onRegistered === 'function') {
-        onRegistered({
-          id: createdId,
-          ...insertPayload,
-          calendar_event_id: savedEventId
-        });
+        onRegistered(
+          createdRow
+            ? {
+                ...createdRow,
+                calendar_event_id:
+                  savedEventId ?? createdRow.calendar_event_id ?? null
+              }
+            : {
+                id: createdId,
+                ...insertPayload,
+                calendar_event_id: savedEventId
+              }
+        );
       }
     } catch (err) {
       if (!mountedRef.current) {
@@ -805,13 +882,13 @@ export function RegisterPage({
   };
 
   return (
-    <section className="p-5 sm:p-8 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700 pb-4">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
+    <section className="p-5 sm:p-8 pb-32 sm:pb-8 space-y-6 fade-in-panel">
+      <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+        <div className="min-w-0">
+          <p className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400">
             Pendaftaran Rekod
           </p>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
             Daftar Surat / Memo Rasmi Baharu
           </h1>
         </div>
@@ -820,15 +897,60 @@ export function RegisterPage({
             type="button"
             onClick={onBack}
             disabled={isSubmitting}
-            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-2 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-50"
           >
-            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>Kembali ke Menu</span>
           </button>
         )}
       </div>
 
-      <form onSubmit={handleSubmit} noValidate className="space-y-6 max-w-4xl">
+      <form onSubmit={handleSubmit} noValidate className="space-y-6 max-w-4xl mx-auto">
+        <ol
+          aria-label="Kemajuan pendaftaran surat"
+          className="grid grid-cols-3 gap-2 sm:gap-3"
+        >
+          {registrationSteps.map((step) => (
+            <li
+              key={step.num}
+              aria-current={step.active ? 'step' : undefined}
+              className={`min-w-0 rounded-xl border p-2.5 sm:p-3 flex items-center gap-2 sm:gap-3 motion-safe:transition-colors motion-safe:duration-150 ${
+                step.done
+                  ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/80'
+                  : step.active
+                    ? 'bg-teal-50/70 dark:bg-teal-950/40 border-teal-300 dark:border-teal-700 shadow-xs'
+                    : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 opacity-75'
+              }`}
+            >
+              <span
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 font-mono text-xs font-extrabold tabular-nums ${
+                  step.done
+                    ? 'bg-emerald-600 text-white'
+                    : step.active
+                      ? 'bg-teal-700 text-white dark:bg-teal-400 dark:text-slate-950'
+                      : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                {step.done ? (
+                  <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                ) : step.locked ? (
+                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  step.num
+                )}
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100 truncate">
+                  {step.label}
+                </p>
+                <p className="hidden sm:block text-[11px] font-medium text-slate-600 dark:text-slate-400 truncate tabular-nums">
+                  {step.desc}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ol>
+
         {errorMessage && (
           <div
             id={errorBoxId}
@@ -844,9 +966,9 @@ export function RegisterPage({
           </div>
         )}
 
-        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
-            <h2 className="text-sm font-extrabold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
+        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800 pb-2">
+            <h2 className="text-xs sm:text-sm font-extrabold text-teal-700 dark:text-teal-400 uppercase tracking-wider">
               Langkah 1: Muat Naik Salinan Dokumen <span className="text-red-500">*</span>
             </h2>
             {isUploadReady && (
@@ -992,12 +1114,12 @@ export function RegisterPage({
 
         <fieldset
           disabled={isStepLocked || isSubmitting}
-          className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs transition-opacity ${
+          className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs motion-safe:transition-opacity ${
             isStepLocked ? 'opacity-60' : ''
           }`}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
-            <h2 className="text-sm font-extrabold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800 pb-2">
+            <h2 className="text-xs sm:text-sm font-extrabold text-teal-700 dark:text-teal-400 uppercase tracking-wider">
               Langkah 2: Maklumat Pendaftaran
             </h2>
             {isStepLocked && (
@@ -1051,12 +1173,12 @@ export function RegisterPage({
 
         <fieldset
           disabled={isStepLocked || isSubmitting}
-          className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs transition-opacity ${
+          className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xs motion-safe:transition-opacity ${
             isStepLocked ? 'opacity-60' : ''
           }`}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
-            <h2 className="text-sm font-extrabold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800 pb-2">
+            <h2 className="text-xs sm:text-sm font-extrabold text-teal-700 dark:text-teal-400 uppercase tracking-wider">
               Langkah 3: Butiran Surat &amp; Rekod Masa
             </h2>
             {isStepLocked && (
@@ -1071,7 +1193,7 @@ export function RegisterPage({
             <div className="sm:col-span-2">
               <label
                 htmlFor={noRujukanId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
               >
                 No. Fail Kementerian Ibu Pejabat <span className="text-red-500">*</span>
               </label>
@@ -1087,14 +1209,14 @@ export function RegisterPage({
                 aria-describedby={errorMessage ? errorBoxId : undefined}
                 onChange={(e) => updateField('noRujukan', e.target.value)}
                 placeholder="CTH: KPM.600-1/2/3"
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm font-bold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 transition-colors duration-150 disabled:opacity-60"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input font-mono text-sm font-bold text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 motion-safe:transition-colors motion-safe:duration-150 disabled:opacity-60"
               />
             </div>
 
             <div className="sm:col-span-2">
               <label
                 htmlFor={noTambahanId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
               >
                 Nombor-Nombor Yang Lain (EXT)
               </label>
@@ -1104,7 +1226,7 @@ export function RegisterPage({
                 value={form.noTambahan}
                 onChange={(e) => updateField('noTambahan', e.target.value)}
                 placeholder="Pilihan"
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 transition-colors duration-150 disabled:opacity-60"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input font-mono text-sm text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 motion-safe:transition-colors motion-safe:duration-150 disabled:opacity-60"
               />
             </div>
 
@@ -1254,7 +1376,7 @@ export function RegisterPage({
             <div className="sm:col-span-2">
               <label
                 htmlFor={masaRekodId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
               >
                 Masa Mula Tindakan (Auto) <span className="text-red-500">*</span>
               </label>
@@ -1265,7 +1387,7 @@ export function RegisterPage({
                 readOnly
                 aria-readonly="true"
                 value={form.masaRekod}
-                className="w-full sm:max-w-xs min-h-[44px] px-3.5 py-2.5 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-bold tabular-nums text-slate-700 dark:text-slate-200 cursor-not-allowed focus:outline-none"
+                className="w-full sm:max-w-xs min-h-[44px] px-3.5 py-2.5 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg font-mono text-sm font-bold tabular-nums text-slate-800 dark:text-slate-200 cursor-not-allowed focus:outline-none"
               />
               <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1.5">
                 * Jemputan kalendar akan dijana secara automatik
@@ -1274,54 +1396,63 @@ export function RegisterPage({
           </div>
         </fieldset>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
-          <div className="min-h-[24px] flex items-center text-xs font-semibold text-teal-700 dark:text-teal-300">
-            {isSubmitting && submitStage && (
-              <span className="inline-flex items-center gap-2">
-                <Loader2
-                  className="w-4 h-4 animate-spin motion-reduce:animate-none"
-                  aria-hidden="true"
-                />
-                <span>{submitStage}</span>
-              </span>
-            )}
-            {!isSubmitting && isUploadReady && selectedRecipients.length > 0 && (
-              <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 tabular-nums">
-                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                <span>{selectedRecipients.length} penerima sedia untuk diagihkan</span>
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={resetForm}
-              disabled={isSubmitting}
-              className="min-h-[44px] px-5 py-2.5 rounded-xl text-sm font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+        <div className="fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-t border-slate-200 dark:border-slate-800 px-4 pt-3 safe-bottom-bar shadow-sm sm:static sm:inset-auto sm:z-auto sm:bg-transparent sm:dark:bg-transparent sm:backdrop-blur-none sm:border-t sm:border-slate-200 sm:dark:border-slate-800 sm:px-0 sm:pt-4 sm:pb-0 sm:shadow-none">
+          <div className="max-w-4xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
+            <div
+              className={`min-h-[20px] sm:min-h-[24px] items-center text-xs font-semibold text-teal-700 dark:text-teal-400 ${
+                (isSubmitting && submitStage) ||
+                (!isSubmitting && isUploadReady && selectedRecipients.length > 0)
+                  ? 'flex'
+                  : 'hidden sm:flex'
+              }`}
             >
-              Kosongkan
-            </button>
-            <button
-              type="submit"
-              disabled={isStepLocked || isSubmitting}
-              className="min-h-[44px] px-6 py-2.5 rounded-xl text-sm font-bold bg-teal-700 hover:bg-teal-800 text-white shadow-sm inline-flex items-center justify-center gap-2 transition-colors duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-            >
-              {isSubmitting ? (
-                <>
+              {isSubmitting && submitStage && (
+                <span className="inline-flex items-center gap-2 min-w-0">
                   <Loader2
-                    className="w-4 h-4 animate-spin motion-reduce:animate-none"
+                    className="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0"
                     aria-hidden="true"
                   />
-                  <span>Memproses...</span>
-                </>
-              ) : (
-                <>
-                  <Send className="w-4 h-4" aria-hidden="true" />
-                  <span>Simpan &amp; Hantar Rekod</span>
-                </>
+                  <span className="truncate">{submitStage}</span>
+                </span>
               )}
-            </button>
+              {!isSubmitting && isUploadReady && selectedRecipients.length > 0 && (
+                <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 tabular-nums">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{selectedRecipients.length} penerima sedia untuk diagihkan</span>
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2.5 sm:gap-3">
+              <button
+                type="button"
+                onClick={resetForm}
+                disabled={isSubmitting}
+                className="min-h-[44px] px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-50"
+              >
+                Kosongkan
+              </button>
+              <button
+                type="submit"
+                disabled={isStepLocked || isSubmitting}
+                className="flex-1 sm:flex-none min-h-[44px] px-5 sm:px-6 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-teal-700 hover:bg-teal-800 text-white dark:bg-teal-400 dark:hover:bg-teal-300 dark:text-slate-950 shadow-xs inline-flex items-center justify-center gap-2 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2
+                      className="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>Memproses...</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Simpan &amp; Hantar Rekod</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       </form>

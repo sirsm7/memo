@@ -1,24 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   BarChart3,
   BookOpen,
   CalendarDays,
-  ChevronRight,
   ClipboardList,
-  Database,
   FilePlus2,
-  HelpCircle,
   Home,
   Info,
   Loader2,
-  Lock,
   LogIn,
   LogOut,
-  RefreshCw,
   ShieldCheck,
-  Sparkles,
-  Users,
   Wifi,
   WifiOff
 } from 'lucide-react';
@@ -31,6 +23,7 @@ import {
   THEME_STORAGE_KEY,
   ThemeToggle
 } from './components/UiPrimitives.jsx';
+import { AboutPage } from './pages/AboutPage.jsx';
 import { AdminPage } from './pages/AdminPage.jsx';
 import { AnalyticsPage } from './pages/AnalyticsPage.jsx';
 import { CalendarPage } from './pages/CalendarPage.jsx';
@@ -39,6 +32,7 @@ import { HomePage } from './pages/HomePage.jsx';
 import { RegisterPage } from './pages/RegisterPage.jsx';
 import {
   canAccessTab,
+  clearStoredStaffSession,
   clearUrlQueryParams,
   getDefaultTabForSession,
   getWelcomeMessage,
@@ -49,6 +43,11 @@ import {
   restoreStaffSession,
   subscribeSessionInvalidated
 } from './lib/auth.js';
+import {
+  callStaffProxy,
+  clearResetTokenFromUrl,
+  extractResetTokenFromHash
+} from './lib/user-auth.js';
 import {
   getEnvReady,
   getSupabase,
@@ -209,412 +208,7 @@ function removeLocalRowById(prevRows, targetId) {
   return nextRows.length === prevRows.length ? prevRows : nextRows;
 }
 
-function AboutView({ onBack }) {
-  const workflowCards = [
-    {
-      step: '1',
-      title: 'Pendaftaran Surat',
-      badgeClass: 'bg-teal-700 text-white dark:bg-teal-600',
-      iconWrapClass: 'bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300',
-      borderAccentClass: 'hover:border-teal-300/80 dark:hover:border-teal-700',
-      Icon: FilePlus2,
-      points: [
-        'Aliran 3 langkah terkunci; Langkah 2 & 3 dibuka selepas fail sah dimuat naik.',
-        'Had muat naik 10MB (DOC, DOCX, PDF, JPG, PNG, WEBP) ke Google Drive.',
-        'Masa rekod dijana automatik serta semakan ejaan masa nyata (BM & EN).',
-        'Auto-kolaborasi TPPD apabila penerima pengurusan tulen melibatkan TPPD.'
-      ]
-    },
-    {
-      step: '2',
-      title: 'Delegasi & Agihan PIC',
-      badgeClass: 'bg-emerald-600 text-white dark:bg-emerald-600',
-      iconWrapClass: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
-      borderAccentClass: 'hover:border-emerald-300/80 dark:hover:border-emerald-700',
-      Icon: ClipboardList,
-      points: [
-        'Penugasan PIC secara tunggal atau pukal terus daripada Panel Delegasi.',
-        'Skop peranan: TPPD (carian global), Ketua Sektor/Unit (skop sektor), Pentadbir (global).',
-        'Tanda Pukal (Nama Asal) dan auto-pilih PIC asal khas untuk SUPER ADMIN.',
-        'E-mel pengesahan delegasi kendiri dihantar apabila mengagih kepada diri sendiri.'
-      ]
-    },
-    {
-      step: '3',
-      title: 'Semakan & Analisis',
-      badgeClass: 'bg-sky-700 text-white dark:bg-sky-600',
-      iconWrapClass: 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300',
-      borderAccentClass: 'hover:border-sky-300/80 dark:hover:border-sky-700',
-      Icon: BarChart3,
-      points: [
-        '4 kad KPI: Jumlah, Hari Ini, Menunggu (pecahan TPPD/KS/KU) & Sektor Teraktif.',
-        'Penapis berangkai status, sektor, unit, bulan, tarikh & julat tarikh.',
-        'Carta pecahan rekod mengikut sektor dan eksport laporan CSV pantas.',
-        'Sunting rekod & ganti fail dokumen (fail lama dikekalkan sebagai audit trail).'
-      ]
-    },
-    {
-      step: '4',
-      title: 'Kalendar & RSVP',
-      badgeClass: 'bg-amber-600 text-white dark:bg-amber-600',
-      iconWrapClass: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
-      borderAccentClass: 'hover:border-amber-300/80 dark:hover:border-amber-700',
-      Icon: CalendarDays,
-      points: [
-        '2 tab paparan: Kalendar Rasmi (Google Calendar) & Grid Rekod Dalaman bulanan.',
-        'Mengikut zon masa rasmi Asia/Kuala_Lumpur untuk semua rekod dan jadual.',
-        'Jemputan e-mel RSVP & acara kalendar dijana automatik semasa pendaftaran.',
-        'Penapis sektor dan lencana status penyegerakan pada paparan bulanan.'
-      ]
-    }
-  ];
 
-  const accessMatrix = [
-    {
-      role: 'Awam',
-      badgeClass: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
-      semakan: 'Baca sahaja, carta, eksport CSV & kalendar',
-      daftar: 'Tiada akses',
-      delegasi: 'Tiada akses',
-      pentadbir: 'Tiada akses'
-    },
-    {
-      role: 'Perakam',
-      badgeClass: 'bg-amber-100 text-amber-900 border-amber-200 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-800',
-      semakan: 'Akses penuh + eksport CSV & kalendar',
-      daftar: 'Daftar surat baharu; edit, ganti fail & padam memo di Analisis',
-      delegasi: 'Tiada akses',
-      pentadbir: 'Tiada akses'
-    },
-    {
-      role: 'TPPD',
-      badgeClass: 'bg-teal-100 text-teal-800 border-teal-200 dark:bg-teal-950/70 dark:text-teal-200 dark:border-teal-800',
-      semakan: 'Baca sahaja, carta, eksport CSV & kalendar',
-      daftar: 'Tiada akses',
-      delegasi: 'Surat unit TPPD berkaitan; carian & agihan PIC rentas sektor (global)',
-      pentadbir: 'Tiada akses'
-    },
-    {
-      role: 'Ketua Sektor / Ketua Unit',
-      badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-800',
-      semakan: 'Baca sahaja, carta, eksport CSV & kalendar',
-      daftar: 'Tiada akses',
-      delegasi: 'Surat & pemilihan PIC terhad kepada sektor/unit seliaan sendiri',
-      pentadbir: 'Tiada akses'
-    },
-    {
-      role: 'Admin',
-      badgeClass: 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-200 dark:border-sky-800',
-      semakan: 'Akses penuh + eksport CSV & kalendar',
-      daftar: 'Daftar surat; edit, ganti fail & padam memo di Analisis',
-      delegasi: 'Skop global (tunggal/pukal merentas semua sektor)',
-      pentadbir: 'Urus memo, segerak/padam kalendar pukal, pegawai, audit Tajuk & Kamus Khas'
-    },
-    {
-      role: 'Super Admin',
-      badgeClass: 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/70 dark:text-purple-200 dark:border-purple-800',
-      semakan: 'Akses penuh + eksport CSV & kalendar',
-      daftar: 'Daftar surat (ejaan Pengirim); edit, ganti fail & padam memo',
-      delegasi: 'Skop global + Tanda Pukal (Nama Asal) & auto-pilih PIC asal',
-      pentadbir: 'Semua fungsi Admin + audit Pengirim, urus akses & sandaran JSON 1-ke-1'
-    }
-  ];
-
-  const featureCards = [
-    {
-      title: 'Audit Linguistik BM/EN & Kamus Khas',
-      description: 'Semakan ejaan masa nyata dwibahasa, autolengkap, pengecualian nama pegawai/akronim, imbasan pukal, serta Kamus Khas berpusat merentas pengguna.',
-      iconWrapClass: 'bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300',
-      Icon: Sparkles
-    },
-    {
-      title: 'Supabase Realtime & Cache IndexedDB',
-      description: 'Kemas kini rekod dan kamus berlaku secara masa nyata dengan cache tempatan IndexedDB (TTL 30 minit, mod SWR & sandaran memori) untuk paparan pantas.',
-      iconWrapClass: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
-      Icon: Database
-    },
-    {
-      title: 'Mod Cerah/Gelap & PWA Boleh Pasang',
-      description: 'Reka letak mod cerah berlapis 60-30-10 dengan suis mod gelap manual serta sokongan Progressive Web App (PWA) boleh dipasang pada mudah alih dan desktop.',
-      iconWrapClass: 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300',
-      Icon: RefreshCw
-    },
-    {
-      title: 'Sesi sessionStorage Terkawal',
-      description: 'Sesi staf disimpan sementara dalam sessionStorage dengan pengesahan semula pelayan dan diasingkan daripada storan legasi bagi mengurangkan risiko pendedahan.',
-      iconWrapClass: 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300',
-      Icon: Lock
-    },
-    {
-      title: 'Skrin Penyelenggaraan Automatik',
-      description: 'Apabila internet atau sambungan pangkalan data Supabase terputus, skrin penyelenggaraan aktif secara automatik dan mengunci operasi tulis sehingga pulih.',
-      iconWrapClass: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
-      Icon: WifiOff
-    },
-    {
-      title: 'Pematuhan CSP & Integriti Web',
-      description: 'Polisi Content Security Policy (CSP) ketat tanpa inline script atau style, validasi pautan dokumen selamat, serta konfigurasi awam dimuat melalui /api/config.',
-      iconWrapClass: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200',
-      Icon: ShieldCheck
-    }
-  ];
-
-  const faqItems = [
-    {
-      question: 'Mengapa Langkah 2 dan Langkah 3 pada Daftar Surat terkunci?',
-      answer: 'Langkah 2 (pilihan penerima) dan Langkah 3 (butiran surat) dikunci sehingga salinan dokumen berjaya dimuat naik ke Google Drive pada Langkah 1. Ini memastikan setiap rekod mempunyai pautan dokumen sah dan membolehkan sistem menjana Masa Mula Tindakan secara automatik.'
-    },
-    {
-      question: 'Apakah maksud status "Menunggu Pengurusan"?',
-      answer: 'Status ini menandakan surat ditujukan kepada barisan pengurusan (TPPD, Ketua Sektor, atau Ketua Unit) dan belum diagihkan kepada PIC pelaksana. Status bertukar kepada Selesai Diagih sebaik pengurusan menetapkan PIC dalam Panel Delegasi.'
-    },
-    {
-      question: 'Apa yang berlaku apabila fail dokumen diganti di Analisis?',
-      answer: 'Fail baharu dimuat naik ke Google Drive dan dikemaskini pada rekod semasa simpanan, manakala fail lama dikekalkan sebagai audit trail. Sistem menghantar e-mel makluman [KEMASKINI] kepada penerima sedia ada dan menyelaraskan deskripsi acara kalendar tanpa mencipta acara kalendar baharu.'
-    },
-    {
-      question: 'Mengapa skrin luar talian atau penyelenggaraan dipaparkan?',
-      answer: 'Memo@AG memerlukan sambungan langsung ke pangkalan data Supabase bagi menjamin ketepatan rekod. Jika rangkaian terputus atau pelayan sedang diselenggara, semua operasi tulis dan log masuk dikunci sementara. Klik Semak Semula Sambungan apabila talian kembali pulih.'
-    }
-  ];
-
-  return (
-    <section className="p-5 sm:p-8 space-y-6 fade-in-panel">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700 pb-4">
-        <div className="min-w-0">
-          <p className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
-            Maklumat Sistem
-          </p>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight">
-            Tentang Memo@AG
-          </h1>
-        </div>
-        <button
-          type="button"
-          onClick={onBack}
-          className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-2 transition-colors duration-150 active:scale-[0.98] motion-reduce:active:scale-100 motion-reduce:transition-none cursor-pointer"
-        >
-          <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span>Kembali ke Menu</span>
-        </button>
-      </div>
-
-      <article className="bg-gradient-to-br from-teal-50/70 via-slate-50 to-white dark:from-slate-800/85 dark:via-slate-800/60 dark:to-slate-900 border border-slate-200/80 dark:border-slate-700 rounded-2xl p-5 sm:p-6 space-y-3 shadow-xs">
-        <h2 className="text-sm font-extrabold uppercase tracking-wider text-teal-800 dark:text-teal-300">
-          Objektif &amp; Latar Belakang
-        </h2>
-        <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-          Memo@AG ialah aplikasi web tunggal (Single Page Application, SPA) yang dibangunkan bagi memperkemas pendaftaran, agihan, pemantauan, dan semakan surat serta memo rasmi rentas sektor di Pejabat Pendidikan Daerah (PPD) Alor Gajah.
-        </p>
-        <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-          Sistem ini menggabungkan pangkalan data berpusat Supabase dengan automasi Google Workspace melalui Google Apps Script (Google Drive untuk simpanan salinan dokumen, Google Calendar untuk penjadualan tindakan, serta e-mel jemputan RSVP dan notifikasi delegasi/kemaskini) berserta enjin ejaan dwibahasa (BM &amp; EN).
-        </p>
-        <div className="flex flex-wrap items-center gap-2 pt-1 tabular-nums">
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 border border-teal-200 dark:border-teal-800 shadow-xs">
-            Supabase PostgreSQL &amp; Realtime
-          </span>
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shadow-xs">
-            Google Workspace (Drive, Calendar &amp; RSVP)
-          </span>
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-xs">
-            Enjin Ejaan Dwibahasa BM &amp; EN
-          </span>
-        </div>
-      </article>
-
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
-            Aliran Kerja 4 Teras Operasi
-          </h2>
-          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-            4 Modul Utama
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {workflowCards.map((card) => {
-            const Icon = card.Icon;
-            return (
-              <article
-                key={card.step}
-                className={`min-w-0 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-xs hover:shadow-md transition-shadow duration-150 motion-reduce:transition-none flex flex-col gap-3 ${card.borderAccentClass}`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`w-8 h-8 rounded-full text-sm font-extrabold flex items-center justify-center shrink-0 tabular-nums ${card.badgeClass}`}
-                  >
-                    {card.step}
-                  </span>
-                  <span
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${card.iconWrapClass}`}
-                  >
-                    <Icon className="w-4 h-4" aria-hidden="true" />
-                  </span>
-                </div>
-                <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 leading-snug">
-                  {card.title}
-                </h3>
-                <ul className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed tabular-nums">
-                  {card.points.map((point) => (
-                    <li key={point} className="flex items-start gap-2">
-                      <span
-                        aria-hidden="true"
-                        className="w-1.5 h-1.5 rounded-full bg-teal-600 dark:bg-teal-400 mt-1.5 shrink-0"
-                      />
-                      <span className="min-w-0">{point}</span>
-                    </li>
-                  ))}
-                </ul>
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100 inline-flex items-center gap-2">
-            <Users className="w-4 h-4 text-teal-700 dark:text-teal-300 shrink-0" aria-hidden="true" />
-            <span>Matriks Tahap Akses Pengguna</span>
-          </h2>
-          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-            6 Peranan Sistem
-          </span>
-        </div>
-
-        <div className="overflow-x-auto custom-scrollbar">
-          <table className="w-full text-left border-collapse min-w-[740px]">
-            <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] uppercase tracking-wider font-bold border-b border-slate-200 dark:border-slate-700">
-              <tr>
-                <th className="p-3 w-48">Peranan</th>
-                <th className="p-3">Semakan, Analisis &amp; Kalendar</th>
-                <th className="p-3">Daftar &amp; Urus Rekod Memo</th>
-                <th className="p-3">Delegasi &amp; Agihan PIC</th>
-                <th className="p-3">Pentadbir, Ejaan &amp; Sandaran</th>
-              </tr>
-            </thead>
-            <tbody className="text-xs divide-y divide-slate-100 dark:divide-slate-800">
-              {accessMatrix.map((row) => (
-                <tr
-                  key={row.role}
-                  className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors duration-150 motion-reduce:transition-none align-top"
-                >
-                  <td className="p-3">
-                    <span
-                      className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${row.badgeClass}`}
-                    >
-                      {row.role}
-                    </span>
-                  </td>
-                  <td className="p-3 text-slate-600 dark:text-slate-300 leading-relaxed">
-                    {row.semakan}
-                  </td>
-                  <td className="p-3 text-slate-600 dark:text-slate-300 leading-relaxed">
-                    {row.daftar}
-                  </td>
-                  <td className="p-3 text-slate-600 dark:text-slate-300 leading-relaxed">
-                    {row.delegasi}
-                  </td>
-                  <td className="p-3 text-slate-600 dark:text-slate-300 leading-relaxed tabular-nums">
-                    {row.pentadbir}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="space-y-3">
-        <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
-          Ciri Pintar, Ketahanan &amp; Keselamatan
-        </h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {featureCards.map((item) => {
-            const Icon = item.Icon;
-            return (
-              <article
-                key={item.title}
-                className="min-w-0 bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl p-4 sm:p-5 space-y-2 shadow-xs"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${item.iconWrapClass}`}
-                  >
-                    <Icon className="w-4 h-4" aria-hidden="true" />
-                  </span>
-                  <h3 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 leading-snug">
-                    {item.title}
-                  </h3>
-                </div>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed tabular-nums">
-                  {item.description}
-                </p>
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <section className="lg:col-span-7 bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700 rounded-2xl p-5 space-y-3">
-          <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
-            Soalan Lazim Ringkas
-          </h2>
-          <div className="space-y-2.5">
-            {faqItems.map((item) => (
-              <details
-                key={item.question}
-                className="group rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 shadow-xs overflow-hidden"
-              >
-                <summary className="min-h-[44px] px-4 py-3 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center justify-between gap-3 cursor-pointer list-none hover:bg-teal-50/60 dark:hover:bg-slate-800/80 transition-colors duration-150 motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
-                  <span className="min-w-0">{item.question}</span>
-                  <ChevronRight
-                    className="w-4 h-4 text-teal-700 dark:text-teal-300 shrink-0 transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
-                    aria-hidden="true"
-                  />
-                </summary>
-                <div className="px-4 pb-4 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed tabular-nums">
-                  {item.answer}
-                </div>
-              </details>
-            ))}
-          </div>
-        </section>
-
-        <article className="lg:col-span-5 bg-gradient-to-br from-teal-50/80 via-white to-slate-50 dark:from-slate-800 dark:via-slate-900 dark:to-slate-900 border border-teal-200/80 dark:border-slate-700 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs flex flex-col justify-between">
-          <div className="space-y-3">
-            <div className="flex items-center gap-3">
-              <span className="w-10 h-10 rounded-xl bg-teal-700 text-white dark:bg-teal-600 flex items-center justify-center shrink-0 shadow-xs">
-                <HelpCircle className="w-5 h-5" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
-                  Bantuan Sistem
-                </p>
-                <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
-                  Sokongan &amp; Bantuan Teknikal
-                </h2>
-              </div>
-            </div>
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Sebarang isu teknikal, pelarasan akaun staf, pengemaskinian direktori pegawai, atau penyegerakan kalendar boleh dirujuk terus kepada pasukan penyelenggaraan sistem.
-            </p>
-          </div>
-          <div className="rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 p-4 shadow-xs">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Unit Penyelenggaraan
-            </p>
-            <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100 mt-1">
-              Sektor Pengurusan (USTP) PPD Alor Gajah
-            </p>
-          </div>
-        </article>
-      </div>
-    </section>
-  );
-}
 
 function MemoAppShell() {
   const { showAlert } = useDialog();
@@ -643,6 +237,7 @@ function MemoAppShell() {
 
   const [loginOpen, setLoginOpen] = useState(false);
   const [loginInfoMessage, setLoginInfoMessage] = useState('');
+  const [resetToken, setResetToken] = useState('');
   const [pendingDelegasiRedirect, setPendingDelegasiRedirect] = useState(false);
   const [logoError, setLogoError] = useState(false);
 
@@ -740,10 +335,7 @@ function MemoAppShell() {
       );
 
       const adminTask = (async () => {
-        if (
-          !isSystemAdminUser(activeSess) ||
-          typeof client.rpc !== 'function'
-        ) {
+        if (!isSystemAdminUser(activeSess)) {
           if (mountedRef.current && seq === fetchSeqRef.current) {
             setAdmins((prev) => (prev.length === 0 ? prev : []));
           }
@@ -765,16 +357,20 @@ function MemoAppShell() {
           );
         }
 
-        const adminRes = await client.rpc('get_admin_list');
+        const adminRes = await callStaffProxy(
+          'get_admin_list',
+          {},
+          { emitUnauthorized: true }
+        );
         if (!mountedRef.current || seq !== fetchSeqRef.current) {
           return;
         }
 
-        if (!adminRes.error && Array.isArray(adminRes.data)) {
+        if (adminRes.ok && Array.isArray(adminRes.data)) {
           const cleanAdmins = adminRes.data.map(sanitizeAdminRow);
           setAdmins((prev) => (areRowListsEqual(prev, cleanAdmins) ? prev : cleanAdmins));
           CacheService.setAll('memo_admin', cleanAdmins).catch(() => {});
-        } else if (String(adminRes.error?.code || '') === '42501') {
+        } else if (adminRes.status === 401 || adminRes.status === 403) {
           setAdmins((prev) => (prev.length === 0 ? prev : []));
           CacheService.clearStore('memo_admin').catch(() => {});
         }
@@ -808,6 +404,16 @@ function MemoAppShell() {
 
   useEffect(() => {
     let cancelled = false;
+    const initialResetToken = extractResetTokenFromHash();
+    if (initialResetToken) {
+      clearResetTokenFromUrl();
+      setResetToken(initialResetToken);
+      setLoginInfoMessage(
+        'Sila tetapkan kata laluan baharu anda (8 hingga 72 bait UTF-8).'
+      );
+      setLoginOpen(true);
+    }
+
     const urlWantsDelegasi = hasDelegasiUrlAction();
     if (urlWantsDelegasi) {
       clearUrlQueryParams();
@@ -841,7 +447,9 @@ function MemoAppShell() {
 
         if (restored) {
           setSession(restored);
-          if (urlWantsDelegasi && canAccessTab('tppd', restored)) {
+          if (initialResetToken) {
+            setActiveTab('utama');
+          } else if (urlWantsDelegasi && canAccessTab('tppd', restored)) {
             setActiveTab('tppd');
           } else {
             setActiveTab(getDefaultTabForSession(restored));
@@ -856,7 +464,7 @@ function MemoAppShell() {
         } else {
           await loadAllDatasets(null);
           RealtimeService.start();
-          if (urlWantsDelegasi) {
+          if (!initialResetToken && urlWantsDelegasi) {
             setPendingDelegasiRedirect(true);
             setLoginInfoMessage(
               'Sila log masuk untuk meneruskan ke Panel Delegasi Memo.'
@@ -890,9 +498,12 @@ function MemoAppShell() {
 
     const unsubSession = subscribeSessionInvalidated(() => {
       if (!mountedRef.current) return;
+      const wasSupabaseAuth = Boolean(sessionRef.current?.isSupabaseAuthSession);
+      sessionRef.current = null;
       fetchSeqRef.current += 1;
       spellScanSeqRef.current += 1;
       clearPendingRealtimeRefresh();
+      clearStoredStaffSession();
       setSession(null);
       setAdmins([]);
       setAdminSection('MEMO');
@@ -900,6 +511,21 @@ function MemoAppShell() {
       setActiveTab('utama');
       CacheService.clearStore('memo_admin').catch(() => {});
       stopSpellcheckRealtime();
+      Promise.resolve(RealtimeService.stop())
+        .then(() => {
+          if (wasSupabaseAuth) {
+            const client = getSupabase();
+            if (client && client.auth && typeof client.auth.signOut === 'function') {
+              return client.auth.signOut().catch(() => {});
+            }
+          }
+          return null;
+        })
+        .finally(() => {
+          if (mountedRef.current && isDbConnected()) {
+            RealtimeService.start();
+          }
+        });
       showInfo('Sesi staf telah tamat. Sila log masuk semula.');
     });
 
@@ -970,10 +596,25 @@ function MemoAppShell() {
       scheduleDatasetsRefresh(300);
     });
 
+    const onHashChange = () => {
+      const nextToken = extractResetTokenFromHash();
+      if (!nextToken || !mountedRef.current) return;
+      clearResetTokenFromUrl();
+      setResetToken(nextToken);
+      setPendingDelegasiRedirect(false);
+      setLoginInfoMessage(
+        'Sila tetapkan kata laluan baharu anda (8 hingga 72 bait UTF-8).'
+      );
+      setLoginOpen(true);
+    };
+
+    window.addEventListener('hashchange', onHashChange);
+
     return () => {
       cancelled = true;
       spellScanSeqRef.current += 1;
       clearPendingRealtimeRefresh();
+      window.removeEventListener('hashchange', onHashChange);
       unsubDb();
       unsubSession();
       unsubRealtime();
@@ -1169,10 +810,12 @@ function MemoAppShell() {
   };
 
   const handleLogout = async () => {
+    sessionRef.current = null;
     fetchSeqRef.current += 1;
     spellScanSeqRef.current += 1;
     clearPendingRealtimeRefresh();
     stopSpellcheckRealtime();
+    await RealtimeService.stop();
     await logoutStaff();
     await CacheService.clearStore('memo_admin').catch(() => {});
     if (!mountedRef.current) return;
@@ -1182,7 +825,36 @@ function MemoAppShell() {
     setSpellcheckIssueCount(0);
     setPendingDelegasiRedirect(false);
     setActiveTab('utama');
+    if (isDbConnected()) {
+      RealtimeService.start();
+    }
     showInfo('Anda telah log keluar daripada sesi staf.');
+  };
+
+  const handleResetComplete = async (msg) => {
+    sessionRef.current = null;
+    fetchSeqRef.current += 1;
+    spellScanSeqRef.current += 1;
+    clearPendingRealtimeRefresh();
+    stopSpellcheckRealtime();
+    await RealtimeService.stop();
+    clearStoredStaffSession();
+    await CacheService.clearStore('memo_admin').catch(() => {});
+    if (!mountedRef.current) return;
+    setResetToken('');
+    setSession(null);
+    setAdmins([]);
+    setAdminSection('MEMO');
+    setSpellcheckIssueCount(0);
+    setPendingDelegasiRedirect(false);
+    setActiveTab('utama');
+    setLoginInfoMessage(
+      msg ||
+        'Kata laluan berjaya dikemaskini. Sila log masuk menggunakan kata laluan baharu.'
+    );
+    if (isDbConnected()) {
+      RealtimeService.start();
+    }
   };
 
   const handleSelectMemoFromView = async (memo) => {
@@ -1277,7 +949,7 @@ function MemoAppShell() {
 
   return (
     <div className="min-h-dvh bg-canvas dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col">
-      <header className="bg-gradient-to-r from-teal-50/50 via-white to-white dark:from-slate-900 dark:via-slate-900 dark:to-slate-900 border-b border-slate-200/80 dark:border-slate-800 sticky top-0 z-40 shadow-xs">
+      <header className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 sticky top-0 z-40 shadow-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
@@ -1305,7 +977,7 @@ function MemoAppShell() {
               </span>
             )}
             <div className="min-w-0">
-              <span className="block text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white group-hover:text-teal-700 dark:group-hover:text-teal-300 group-disabled:group-hover:text-slate-900 dark:group-disabled:group-hover:text-white transition-colors duration-150 leading-tight">
+              <span className="block text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white group-hover:text-teal-700 dark:group-hover:text-teal-400 group-disabled:group-hover:text-slate-900 dark:group-disabled:group-hover:text-white motion-safe:transition-colors motion-safe:duration-150 leading-tight">
                 Memo@AG
               </span>
               <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 leading-snug max-w-[260px] sm:max-w-xs">
@@ -1317,7 +989,7 @@ function MemoAppShell() {
           {dbState.connected && (
             <nav
               aria-label="Navigasi utama"
-              className="flex flex-wrap items-center gap-1.5 min-w-0"
+              className="order-3 w-full flex flex-nowrap items-center gap-1.5 overflow-x-auto scrollbar-none snap-x snap-mandatory sm:order-none sm:w-auto sm:flex-wrap sm:overflow-visible min-w-0"
             >
               {navItems.map((item) => {
                 const Icon = item.icon;
@@ -1335,7 +1007,7 @@ function MemoAppShell() {
                     title={item.label}
                     aria-current={isActive ? 'page' : undefined}
                     onClick={() => handleNavigate(item.key)}
-                    className={`min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                    className={`min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 snap-start shrink-0 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer ${
                       isActive
                         ? 'bg-teal-700 text-white shadow-xs'
                         : 'text-slate-600 hover:bg-teal-50 hover:text-teal-800 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-teal-200'
@@ -1493,7 +1165,7 @@ function MemoAppShell() {
             onSpellcheckCountChange={handleSpellcheckCountChange}
           />
         ) : activeTab === 'about' ? (
-          <AboutView onBack={() => setActiveTab('utama')} />
+          <AboutPage onBack={() => setActiveTab('utama')} />
         ) : (
           <HomePage
             session={session}
@@ -1505,7 +1177,7 @@ function MemoAppShell() {
         )}
       </main>
 
-      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-6 py-4 text-center text-xs font-medium text-slate-500 dark:text-slate-400">
+      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-6 py-4 text-center text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
         Hakcipta terpelihara USTP © Pejabat Pendidikan Daerah Alor Gajah {new Date().getFullYear()}.
       </footer>
 
@@ -1515,10 +1187,13 @@ function MemoAppShell() {
           setLoginOpen(false);
           setPendingDelegasiRedirect(false);
           setLoginInfoMessage('');
+          setResetToken('');
         }}
         onSuccess={handleLoginSuccess}
         dbConnected={dbState.connected}
         infoMessage={loginInfoMessage}
+        initialResetToken={resetToken}
+        onResetComplete={handleResetComplete}
       />
     </div>
   );

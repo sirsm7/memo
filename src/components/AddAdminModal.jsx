@@ -15,8 +15,17 @@ import {
   normalizeRole
 } from '../lib/formatters.js';
 import { CacheService } from '../lib/idb-cache.js';
+import {
+  isValidEmailAddress,
+  isValidPasswordBytes
+} from '../lib/user-auth.js';
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function getUtf8ByteCount(value) {
+  if (typeof value !== 'string' || !value) {
+    return 0;
+  }
+  return new TextEncoder().encode(value).length;
+}
 
 const ROLE_OPTIONS = Object.freeze([
   { value: 'PERAKAM', label: 'PERAKAM (Akses Daftar Surat Sahaja)' },
@@ -38,6 +47,7 @@ export function AddAdminModal({
   const baseId = reactId.replace(/:/g, '');
   const emailInputId = `${baseId}-email`;
   const passwordInputId = `${baseId}-password`;
+  const passwordHintId = `${baseId}-password-hint`;
   const roleSelectId = `${baseId}-role`;
   const errorBoxId = `${baseId}-error`;
 
@@ -55,6 +65,7 @@ export function AddAdminModal({
 
   const normalizedSelectedRole = normalizeRole(role);
   const isManagerRoleSelected = MANAGER_ROLES.includes(normalizedSelectedRole);
+  const passwordByteCount = getUtf8ByteCount(password);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -109,17 +120,23 @@ export function AddAdminModal({
     }
 
     const cleanEmail = normalizeEmail(email);
-    const cleanPass = password.trim();
+    const rawPass = typeof password === 'string' ? password : '';
     const cleanRole = normalizeRole(role);
 
-    if (!cleanEmail || !EMAIL_PATTERN.test(cleanEmail)) {
+    if (!isValidEmailAddress(cleanEmail)) {
       setErrorMessage('Sila masukkan alamat emel yang sah.');
       emailInputRef.current?.focus();
       return;
     }
 
-    if (!cleanPass) {
+    if (!rawPass) {
       setErrorMessage('Sila lengkapkan semua medan mandatori.');
+      passwordInputRef.current?.focus();
+      return;
+    }
+
+    if (!isValidPasswordBytes(rawPass)) {
+      setErrorMessage('Kata laluan mesti di antara 8 hingga 72 bait UTF-8.');
       passwordInputRef.current?.focus();
       return;
     }
@@ -160,16 +177,18 @@ export function AddAdminModal({
         );
 
         if (!matchedPegawai) {
-          const { data: pegawaiRow, error: pegawaiErr } = await client
+          const { data: pegawaiRows, error: pegawaiErr } = await client
             .from('memo_pegawai')
-            .select('id, sektor, unit')
+            .select('id, sektor, unit, emel_rasmi')
             .ilike('emel_rasmi', cleanEmail)
-            .maybeSingle();
+            .limit(10);
 
           if (pegawaiErr) {
             throw new Error(`Gagal menyemak profil pegawai: ${pegawaiErr.message}`);
           }
-          matchedPegawai = pegawaiRow;
+          matchedPegawai = (Array.isArray(pegawaiRows) ? pegawaiRows : []).find(
+            (row) => row && normalizeEmail(row.emel_rasmi) === cleanEmail
+          );
         }
 
         if (!matchedPegawai) {
@@ -181,7 +200,7 @@ export function AddAdminModal({
 
       const { error: insertError } = await client.rpc('admin_create_user', {
         p_email: cleanEmail,
-        p_password: cleanPass,
+        p_password: rawPass,
         p_role: cleanRole
       });
 
@@ -263,7 +282,7 @@ export function AddAdminModal({
         <div>
           <label
             htmlFor={emailInputId}
-            className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+            className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
           >
             Alamat Emel <span className="text-red-500">*</span>
           </label>
@@ -284,17 +303,28 @@ export function AddAdminModal({
             aria-invalid={Boolean(errorMessage) || undefined}
             aria-describedby={errorMessage ? errorBoxId : undefined}
             placeholder="contoh@moe.gov.my"
-            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
           />
         </div>
 
         <div>
-          <label
-            htmlFor={passwordInputId}
-            className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
-          >
-            Kata Laluan <span className="text-red-500">*</span>
-          </label>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <label
+              htmlFor={passwordInputId}
+              className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider"
+            >
+              Kata Laluan <span className="text-red-500">*</span>
+            </label>
+            <span
+              className={`font-mono text-[11px] font-semibold tabular-nums ${
+                passwordByteCount >= 8 && passwordByteCount <= 72
+                  ? 'text-teal-700 dark:text-teal-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {passwordByteCount}/72 bait
+            </span>
+          </div>
           <div className="relative">
             <input
               ref={passwordInputRef}
@@ -311,9 +341,9 @@ export function AddAdminModal({
               required
               disabled={isSubmitting}
               aria-invalid={Boolean(errorMessage) || undefined}
-              aria-describedby={errorMessage ? errorBoxId : undefined}
-              placeholder="******"
-              className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+              aria-describedby={errorMessage ? `${passwordHintId} ${errorBoxId}` : passwordHintId}
+              placeholder="Minimum 8 hingga 72 bait UTF-8"
+              className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
             />
             <button
               type="button"
@@ -321,7 +351,7 @@ export function AddAdminModal({
               disabled={isSubmitting}
               aria-label={showPassword ? 'Sembunyikan kata laluan' : 'Tunjuk kata laluan'}
               aria-pressed={showPassword}
-              className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:text-teal-700 dark:text-slate-400 dark:hover:text-teal-300 transition-colors duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:text-teal-700 dark:text-slate-400 dark:hover:text-teal-400 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {showPassword ? (
                 <EyeOff className="w-4 h-4" aria-hidden="true" />
@@ -330,12 +360,18 @@ export function AddAdminModal({
               )}
             </button>
           </div>
+          <p
+            id={passwordHintId}
+            className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 leading-snug"
+          >
+            Kata laluan tidak akan dipangkas dan mesti di antara 8 hingga 72 bait UTF-8.
+          </p>
         </div>
 
         <div>
           <label
             htmlFor={roleSelectId}
-            className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+            className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
           >
             Peranan Sistem <span className="text-red-500">*</span>
           </label>
@@ -353,7 +389,7 @@ export function AddAdminModal({
             disabled={isSubmitting}
             aria-invalid={Boolean(errorMessage) || undefined}
             aria-describedby={errorMessage ? errorBoxId : undefined}
-            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-medium text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
           >
             <option value="">-- PILIH PERANAN --</option>
             {ROLE_OPTIONS.map((item) => (
@@ -380,19 +416,19 @@ export function AddAdminModal({
           </div>
         )}
 
-        <div className="pt-4 flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-100 dark:border-slate-800">
+        <div className="pt-4 flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-200 dark:border-slate-800">
           <button
             type="button"
             onClick={handleClose}
             disabled={isSubmitting}
-            className="min-h-[44px] px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 font-bold rounded-xl text-sm border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="min-h-[44px] px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 font-bold rounded-xl text-sm border border-slate-200 dark:border-slate-700 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Batal
           </button>
           <button
             type="submit"
             disabled={isSubmitting}
-            className="min-h-[44px] px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            className="min-h-[44px] px-6 py-2.5 bg-teal-700 hover:bg-teal-800 text-white dark:bg-teal-400 dark:hover:bg-teal-300 dark:text-slate-950 font-bold rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-xs motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {isSubmitting ? (
               <>

@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Copy, Info, Loader2 } from 'lucide-react';
 import { DialogModal } from './DialogModal.jsx';
 import { RecipientPicker } from './RecipientPicker.jsx';
-import { getEnvReady, getSupabase, isDbConnected } from '../lib/config.js';
+import { getEnvReady, isDbConnected } from '../lib/config.js';
 import {
   extractPenerimaAsalDisplay,
   extractPenerimaAsalEmail,
@@ -16,6 +16,7 @@ import {
   notifyExtraEmailsGas
 } from '../lib/gas-client.js';
 import { CacheService } from '../lib/idb-cache.js';
+import { invokeStaffProxy } from '../lib/user-auth.js';
 
 export function resolveManagerAsalRecipient(
   asalKey,
@@ -360,6 +361,8 @@ export function DelegationModal({
     let errorCount = 0;
     let notifyErrorCount = 0;
     let notifyUnconfiguredCount = 0;
+    let fatalError = '';
+    let firstForbiddenError = '';
 
     submittingRef.current = true;
     setErrorMessage('');
@@ -369,9 +372,13 @@ export function DelegationModal({
 
     try {
       await getEnvReady();
-      const client = getSupabase();
-      if (!client || typeof client.from !== 'function') {
-        throw new Error('Klien Supabase belum sedia.');
+
+      const emelPenerimaCsv = baseEmails
+        .map(normalizeEmail)
+        .filter(Boolean)
+        .join(', ');
+      if (!emelPenerimaCsv) {
+        throw new Error('Emel pegawai penerima tidak sah.');
       }
 
       const gasReady = isGasConfigured();
@@ -379,12 +386,13 @@ export function DelegationModal({
       for (let i = 0; i < totalJobs; i += 1) {
         const memo = jobsSnapshot[i];
         const currentId = memo?.id;
-        if (!memo || currentId === undefined || currentId === null) {
+        const numericId = Number(currentId);
+        if (!memo || !Number.isSafeInteger(numericId) || numericId <= 0) {
           errorCount += 1;
           continue;
         }
 
-        const progressLabel = `Menetapkan ID #${currentId} (${i + 1}/${totalJobs})...`;
+        const progressLabel = `Menetapkan ID #${numericId} (${i + 1}/${totalJobs})...`;
         if (mountedRef.current) {
           setBatchProgressText(progressLabel);
         }
@@ -397,35 +405,24 @@ export function DelegationModal({
         }
 
         try {
-          const rawEventId = String(memo.calendar_event_id || '').trim();
-          let finalEventId = rawEventId;
-          if (!rawEventId || rawEventId === 'PENDING_SYNC') {
-            finalEventId = 'RESOLVED_NO_CAL';
-          } else if (rawEventId.startsWith('PENDING_')) {
-            finalEventId =
-              rawEventId.slice('PENDING_'.length) || 'RESOLVED_NO_CAL';
-          }
-
-          const { error: updateError } = await client
-            .from('memo_rekod')
-            .update({
+          const delegateRes = await invokeStaffProxy(
+            'memo_delegate',
+            {
+              id: numericId,
               sektor: cleanSektor,
               unit: cleanUnit,
               nama_penerima: baseNames.join(', '),
-              emel_penerima: baseEmails.join(', '),
-              calendar_event_id: finalEventId
-            })
-            .eq('id', currentId);
+              emel_penerima: emelPenerimaCsv
+            },
+            { emitUnauthorized: true }
+          );
 
-          if (updateError) {
-            throw updateError;
-          }
-
+          const activeMemo = delegateRes?.data || memo;
           successCount += 1;
 
-          const selfDelegationEmail = baseEmails.find(
-            (addr) => normalizeEmail(addr) === adminEmail
-          );
+          const selfDelegationEmail = baseEmails
+            .map(normalizeEmail)
+            .find((addr) => addr && addr === adminEmail);
           const isSelfAssigned = Boolean(selfDelegationEmail);
           const isSelfAssignOnly = baseEmails.length === 1 && isSelfAssigned;
 
@@ -448,9 +445,9 @@ export function DelegationModal({
                   newEmailsOnly: notifyEmails,
                   delegasiNama: actualDelegasiNama,
                   picNames: notifyNames,
-                  noRujukan: memo.no_rujukan || 'TIADA',
-                  tajukProgram: memo.tajuk_program,
-                  fileUrl: memo.file_url || 'Tiada Salinan'
+                  noRujukan: activeMemo.no_rujukan || 'TIADA',
+                  tajukProgram: activeMemo.tajuk_program,
+                  fileUrl: activeMemo.file_url || 'Tiada Salinan'
                 });
               } catch {
                 notifyFailedForMemo = true;
@@ -471,9 +468,9 @@ export function DelegationModal({
                   picNames: notifyNames,
                   picEmails: notifyEmails,
                   isSelfAssignOnly,
-                  noRujukan: memo.no_rujukan || 'TIADA',
-                  tajukProgram: memo.tajuk_program,
-                  fileUrl: memo.file_url || 'Tiada Salinan'
+                  noRujukan: activeMemo.no_rujukan || 'TIADA',
+                  tajukProgram: activeMemo.tajuk_program,
+                  fileUrl: activeMemo.file_url || 'Tiada Salinan'
                 });
               } catch {
                 notifyFailedForMemo = true;
@@ -489,9 +486,25 @@ export function DelegationModal({
           if (notifyUnconfiguredForMemo) {
             notifyUnconfiguredCount += 1;
           }
-        } catch {
+        } catch (updateErr) {
+          if (updateErr?.status === 401) {
+            fatalError =
+              updateErr.message ||
+              'Sesi anda tidak sah atau telah tamat. Sila log masuk semula.';
+            errorCount += totalJobs - i;
+            break;
+          }
+          if (updateErr?.status === 403 && !firstForbiddenError) {
+            firstForbiddenError =
+              updateErr.message ||
+              'Rekod atau sasaran berada di luar skop delegasi anda.';
+          }
           errorCount += 1;
         }
+      }
+
+      if (!fatalError && successCount === 0 && firstForbiddenError) {
+        fatalError = firstForbiddenError;
       }
 
       if (successCount > 0) {
@@ -522,7 +535,8 @@ export function DelegationModal({
           successCount,
           errorCount,
           notifyErrorCount,
-          notifyUnconfiguredCount
+          notifyUnconfiguredCount,
+          ...(fatalError ? { fatalError } : {})
         });
       }
     } catch (err) {
@@ -605,10 +619,10 @@ export function DelegationModal({
                 </p>
               </div>
               <div>
-                <p className="text-[10px] font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
+                <p className="text-[10px] font-bold text-teal-700 dark:text-teal-400 uppercase tracking-wider">
                   No. Rujukan
                 </p>
-                <p className="text-sm font-semibold text-slate-800 dark:text-slate-100 leading-snug break-words">
+                <p className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug break-words tabular-nums">
                   {targetMemo?.no_rujukan || 'TIADA RUJUKAN'}
                 </p>
               </div>
@@ -704,19 +718,19 @@ export function DelegationModal({
           </div>
         )}
 
-        <div className="pt-4 flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-200 dark:border-slate-700">
+        <div className="pt-4 flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-200 dark:border-slate-800">
           <button
             type="button"
             onClick={handleClose}
             disabled={isSubmitting}
-            className="min-h-[44px] px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 font-bold rounded-xl text-sm border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="min-h-[44px] px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 font-bold rounded-xl text-sm border border-slate-200 dark:border-slate-700 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Batal
           </button>
           <button
             type="submit"
             disabled={isSubmitting}
-            className="min-h-[44px] px-6 py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-bold rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-colors duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            className="min-h-[44px] px-6 py-2.5 bg-teal-700 hover:bg-teal-800 text-white dark:bg-teal-400 dark:hover:bg-teal-300 dark:text-slate-950 font-bold rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-xs motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {isSubmitting ? (
               <>
