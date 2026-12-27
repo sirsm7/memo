@@ -31,14 +31,14 @@ function MenuCard({
     <button
       type="button"
       onClick={onClick}
-      className={`group text-left w-full h-full min-w-0 rounded-2xl p-5 sm:p-6 border shadow-xs hover:shadow-sm motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.99] cursor-pointer flex flex-col justify-between gap-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 dark:focus-visible:ring-teal-400 ${
+      className={`group text-left w-full h-full min-h-[44px] min-w-0 rounded-2xl p-5 sm:p-6 border shadow-xs hover:shadow-sm motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.99] cursor-pointer flex flex-col justify-between gap-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 dark:focus-visible:ring-teal-400 ${
         featured
           ? 'bg-slate-50 dark:bg-slate-800/50 border-teal-200 dark:border-teal-800/80 hover:border-teal-400 dark:hover:border-teal-500'
           : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-teal-300 dark:hover:border-teal-700'
       } ${spanClass}`}
     >
-      <div className="space-y-4">
-        <div className="flex items-start justify-between gap-3">
+      <div className="space-y-4 min-w-0">
+        <div className="flex items-start justify-between gap-3 min-h-[48px] min-w-0">
           <div
             className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 motion-safe:transition-transform motion-safe:duration-150 motion-safe:group-hover:scale-105 ${
               featured
@@ -58,7 +58,13 @@ function MenuCard({
                 </span>
               )}
               {badgeText && (
-                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 whitespace-nowrap ${
+                    featured
+                      ? 'bg-white dark:bg-slate-900'
+                      : 'bg-slate-50 dark:bg-slate-800/80'
+                  }`}
+                >
                   {badgeText}
                 </span>
               )}
@@ -66,17 +72,17 @@ function MenuCard({
           )}
         </div>
 
-        <div className="space-y-1.5">
-          <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 tracking-tight group-hover:text-teal-700 dark:group-hover:text-teal-400 motion-safe:transition-colors motion-safe:duration-150 leading-snug">
+        <div className="space-y-1.5 min-w-0">
+          <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 tracking-tight group-hover:text-teal-700 dark:group-hover:text-teal-400 motion-safe:transition-colors motion-safe:duration-150 leading-snug break-words">
             {title}
           </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+          <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed break-words">
             {description}
           </p>
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-200/80 dark:border-slate-800">
+      <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-200/80 dark:border-slate-800 min-w-0">
         <span className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-700 dark:text-teal-400">
           <span>Buka Modul</span>
           <ArrowRight
@@ -96,7 +102,7 @@ function MenuCard({
 
 function resolveBentoSpan(totalCards, index) {
   if (totalCards === 2) {
-    return index === 0 ? 'md:col-span-7' : 'md:col-span-5';
+    return 'md:col-span-6';
   }
   if (totalCards === 3) {
     return index === 0
@@ -104,9 +110,9 @@ function resolveBentoSpan(totalCards, index) {
       : 'md:col-span-1 lg:col-span-5';
   }
   if (totalCards === 4) {
-    return index === 0 || index === 3
-      ? 'md:col-span-1 lg:col-span-7'
-      : 'md:col-span-1 lg:col-span-5';
+    if (index === 0) return 'md:col-span-1 lg:col-span-7';
+    if (index === 1) return 'md:col-span-1 lg:col-span-5';
+    return 'md:col-span-1 lg:col-span-6';
   }
   if (totalCards === 5) {
     if (index === 0) return 'md:col-span-2 lg:col-span-7';
@@ -225,8 +231,8 @@ export function HomePage({
 
   const gridClass =
     cards.length === 2
-      ? 'grid grid-cols-1 md:grid-cols-12 gap-4'
-      : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-4';
+      ? 'grid grid-cols-1 md:grid-cols-12 auto-rows-fr gap-4'
+      : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 auto-rows-fr gap-4';
 
   return (
     <section className="p-5 sm:p-8 space-y-6 fade-in-panel">
@@ -320,7 +326,7 @@ export function HomePage({
             title={card.title}
             description={card.description}
             icon={card.icon}
-            featured={idx === 0}
+            featured={hasStaffSession && idx === 0}
             badgeText={card.badgeText}
             badgeCount={card.badgeCount}
             badgeCountLabel={card.badgeCountLabel}
