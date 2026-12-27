@@ -120,8 +120,8 @@ export function getTargetSchema() {
   return frozenConfig?.SUPABASE_SCHEMA || DEFAULT_SCHEMA;
 }
 
-export function getGasUrl() {
-  return frozenConfig?.GAS_ENDPOINT_URL || frozenConfig?.GAS_URL || '';
+export function getTurnstileSiteKey() {
+  return frozenConfig?.TURNSTILE_SITE_KEY || '';
 }
 
 export function isDbConnected() {
@@ -196,7 +196,10 @@ async function pingDatabaseOnce(client, singleTimeoutMs) {
     }
     const { error } = await query;
     if (error) {
-      throw new Error(error.message || 'Pangkalan data gagal memberi maklum balas.');
+      const errCode = String(error.code || '').trim().toUpperCase();
+      if (errCode !== '42501') {
+        throw new Error(error.message || 'Pangkalan data gagal memberi maklum balas.');
+      }
     }
   } finally {
     globalThis.clearTimeout(timerId);
@@ -301,10 +304,10 @@ async function initializeAppConfig() {
 
     const config = await response.json();
 
-    const supabaseUrl = String(config?.SUPABASE_URL || '').trim();
-    const supabaseAnonKey = String(config?.SUPABASE_ANON_KEY || config?.SUPABASE_KEY || '').trim();
+    const supabaseUrl = String(config?.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+    const supabaseAnonKey = String(config?.SUPABASE_ANON_KEY || '').trim();
     const supabaseSchema = String(config?.SUPABASE_SCHEMA || DEFAULT_SCHEMA).trim() || DEFAULT_SCHEMA;
-    const gasEndpointUrl = String(config?.GAS_ENDPOINT_URL || config?.GAS_URL || '').trim();
+    const turnstileSiteKey = String(config?.TURNSTILE_SITE_KEY || '').trim();
 
     if (!supabaseUrl || !supabaseAnonKey) {
       throw new Error('Konfigurasi tidak lengkap: SUPABASE_URL atau SUPABASE_ANON_KEY tiada.');
@@ -336,10 +339,8 @@ async function initializeAppConfig() {
     frozenConfig = Object.freeze({
       SUPABASE_URL: supabaseUrl,
       SUPABASE_ANON_KEY: supabaseAnonKey,
-      SUPABASE_KEY: supabaseAnonKey,
       SUPABASE_SCHEMA: supabaseSchema,
-      GAS_ENDPOINT_URL: gasEndpointUrl,
-      GAS_URL: gasEndpointUrl
+      TURNSTILE_SITE_KEY: turnstileSiteKey
     });
 
     await verifyDatabaseConnection({
@@ -354,7 +355,7 @@ async function initializeAppConfig() {
           detail: {
             supabaseUrl,
             supabaseSchema,
-            gasUrl: gasEndpointUrl
+            turnstileSiteKey
           }
         })
       );
@@ -431,12 +432,53 @@ export async function verifySuperAdminServer(options = {}) {
       return false;
     }
 
-    const { data: isValidStaff, error: staffErr } = await supabaseClient.rpc('verify_staff_session', {
-      p_email: parsed.email,
-      p_role: parsed.role
-    });
+    const controller = new AbortController();
+    const timerId = globalThis.setTimeout(() => {
+      controller.abort();
+    }, CONFIG_TIMEOUT_MS);
 
-    if (staffErr || isValidStaff !== true) {
+    let response;
+    try {
+      response = await fetch('/api/auth/session', {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: {
+          Accept: 'application/json'
+        },
+        cache: 'no-store',
+        signal: controller.signal
+      });
+    } finally {
+      globalThis.clearTimeout(timerId);
+    }
+
+    if (response.status >= 500) {
+      return false;
+    }
+
+    if (!response.ok) {
+      invalidateStoredSession(options.onInvalidated);
+      return false;
+    }
+
+    const cookieData = await response.json().catch(() => null);
+    if (!cookieData || cookieData.authenticated !== true || !cookieData.user) {
+      invalidateStoredSession(options.onInvalidated);
+      return false;
+    }
+
+    const serverEmail = String(cookieData.user.email || '').trim().toLowerCase();
+    const serverRole = String(cookieData.user.role || '').trim().toUpperCase();
+    const localEmail = String(parsed.email || '').trim().toLowerCase();
+    const localRole = String(parsed.role || '').trim().toUpperCase();
+
+    if (
+      !serverEmail ||
+      !serverRole ||
+      serverRole === 'SUPER ADMIN' ||
+      serverEmail !== localEmail ||
+      serverRole !== localRole
+    ) {
       invalidateStoredSession(options.onInvalidated);
       return false;
     }

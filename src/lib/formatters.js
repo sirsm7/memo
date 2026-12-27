@@ -26,6 +26,16 @@ export const ALLOWED_UPLOAD_MIME_TYPES = Object.freeze([
   'image/webp'
 ]);
 
+export const CANONICAL_UPLOAD_MIME_BY_EXT = Object.freeze({
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pdf: 'application/pdf',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp'
+});
+
 export const CSV_EXPORT_HEADERS = Object.freeze([
   'Bil',
   'Tarikh Penerimaan',
@@ -60,11 +70,43 @@ export function formatMonthMY(monthStr) {
   return String(monthStr);
 }
 
+const MY_TIME_ZONE = 'Asia/Kuala_Lumpur';
+
+function getMYDateTimeParts(now = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: MY_TIME_ZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(now);
+    const pick = (type) => parts.find((part) => part.type === type)?.value || '';
+    const year = pick('year');
+    const month = pick('month');
+    const day = pick('day');
+    const rawHour = pick('hour');
+    const hour = rawHour === '24' ? '00' : rawHour;
+    const minute = pick('minute');
+    const second = pick('second');
+    if (year && month && day && hour && minute && second) {
+      return { year, month, day, hour, minute, second };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function formatIsoDateMY(isoStr) {
   if (!isoStr) return '-';
   const parsed = new Date(isoStr);
   if (Number.isNaN(parsed.getTime())) return '-';
   return parsed.toLocaleDateString('ms-MY', {
+    timeZone: MY_TIME_ZONE,
     day: '2-digit',
     month: '2-digit',
     year: 'numeric'
@@ -79,32 +121,28 @@ export function getTodayIsoLocal(now = new Date()) {
 }
 
 export function getTodayIsoMY(now = new Date()) {
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Kuala_Lumpur',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    }).formatToParts(now);
-    const year = parts.find((part) => part.type === 'year')?.value;
-    const month = parts.find((part) => part.type === 'month')?.value;
-    const day = parts.find((part) => part.type === 'day')?.value;
-    if (year && month && day) {
-      return `${year}-${month}-${day}`;
-    }
-  } catch {
-    return getTodayIsoLocal(now);
+  const my = getMYDateTimeParts(now);
+  if (my) {
+    return `${my.year}-${my.month}-${my.day}`;
   }
   return getTodayIsoLocal(now);
 }
 
 export function getCurrentTimeHM(now = new Date()) {
+  const my = getMYDateTimeParts(now);
+  if (my) {
+    return `${my.hour}:${my.minute}`;
+  }
   const hours = String(now.getHours()).padStart(2, '0');
   const minutes = String(now.getMinutes()).padStart(2, '0');
   return `${hours}:${minutes}`;
 }
 
 export function getDateStamp(now = new Date()) {
+  const my = getMYDateTimeParts(now);
+  if (my) {
+    return `${my.year}${my.month}${my.day}`;
+  }
   return (
     String(now.getFullYear()) +
     String(now.getMonth() + 1).padStart(2, '0') +
@@ -113,6 +151,10 @@ export function getDateStamp(now = new Date()) {
 }
 
 export function getTimestampStamp(now = new Date()) {
+  const my = getMYDateTimeParts(now);
+  if (my) {
+    return `${my.year}${my.month}${my.day}_${my.hour}${my.minute}${my.second}`;
+  }
   return (
     getDateStamp(now) +
     '_' +
@@ -159,7 +201,12 @@ export function isPendingManagerMemo(memo) {
 
 export function isDeletableCalendarEventId(eventId) {
   const calId = String(eventId || '').trim();
-  return Boolean(calId && !calId.startsWith('PENDING_') && !calId.startsWith('RESOLVED'));
+  return Boolean(
+    calId &&
+      calId !== 'SYNC' &&
+      !calId.startsWith('PENDING_') &&
+      !calId.startsWith('RESOLVED')
+  );
 }
 
 export function extractPenerimaAsalDisplay(row) {
@@ -179,9 +226,12 @@ export function extractPenerimaAsalEmail(row) {
 
 export function isSafeHttpUrl(url) {
   const clean = String(url || '').trim();
-  if (!clean) return false;
+  if (!clean || /[\u0000-\u001f\u007f]/.test(clean)) return false;
   try {
     const parsed = new URL(clean);
+    if (parsed.username || parsed.password) {
+      return false;
+    }
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
   } catch {
     return false;
@@ -257,35 +307,48 @@ export function groupPegawaiList(list) {
   return grouped;
 }
 
+function extractUploadExtension(fileName) {
+  const cleanName = String(fileName || '').trim();
+  const lastDot = cleanName.lastIndexOf('.');
+  if (lastDot <= 0 || lastDot === cleanName.length - 1) {
+    return '';
+  }
+  return cleanName.slice(lastDot + 1).toLowerCase();
+}
+
+function getCanonicalMimeForExt(ext) {
+  return Object.prototype.hasOwnProperty.call(CANONICAL_UPLOAD_MIME_BY_EXT, ext)
+    ? CANONICAL_UPLOAD_MIME_BY_EXT[ext]
+    : '';
+}
+
 export function resolveFileMimeType(file) {
-  if (file?.type) return file.type;
-  const parts = String(file?.name || '').split('.');
-  const ext = parts.length > 1 ? parts.pop().toLowerCase() : '';
-  const mimeMap = {
-    doc: 'application/msword',
-    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    pdf: 'application/pdf',
-    png: 'image/png',
-    jpg: 'image/jpeg',
-    jpeg: 'image/jpeg',
-    webp: 'image/webp'
-  };
-  return mimeMap[ext] || 'application/octet-stream';
+  const rawType = String(file?.type || '').trim().toLowerCase();
+  if (rawType && rawType !== 'application/octet-stream') {
+    return rawType;
+  }
+  const ext = extractUploadExtension(file?.name);
+  return getCanonicalMimeForExt(ext) || 'application/octet-stream';
 }
 
 export function isAllowedUploadFile(file) {
   if (!file) return false;
-  const parts = String(file.name || '').trim().split('.');
-  const ext = parts.length > 1 ? parts.pop().toLowerCase() : '';
+  const ext = extractUploadExtension(file.name);
   const mime = String(file.type || '').trim().toLowerCase();
-  const hasAllowedExt = Boolean(ext && ALLOWED_UPLOAD_EXTENSIONS.includes(ext));
+  const expectedMime = ext ? getCanonicalMimeForExt(ext) : '';
   const hasAllowedMime = Boolean(mime && ALLOWED_UPLOAD_MIME_TYPES.includes(mime));
 
   if (mime && mime !== 'application/octet-stream' && !hasAllowedMime) {
     return false;
   }
   if (ext) {
-    return hasAllowedExt;
+    if (!expectedMime) {
+      return false;
+    }
+    if (mime && mime !== 'application/octet-stream' && mime !== expectedMime) {
+      return false;
+    }
+    return true;
   }
   return hasAllowedMime;
 }
@@ -308,7 +371,9 @@ export function readFileBase64(file) {
 
 function escapeCsvCell(value) {
   const raw = value === null || value === undefined ? '' : String(value);
-  const neutralized = /^[=+@\t\r]|^-./.test(raw) ? `'${raw}` : raw;
+  const isFormulaRisk =
+    raw.trim() !== '-' && (/^[ \t\r\n\f\v]*[=+@-]/.test(raw) || /^[\t\r\n]/.test(raw));
+  const neutralized = isFormulaRisk ? `'${raw}` : raw;
   const escaped = neutralized.replace(/"/g, '""');
   if (/[",\r\n]/.test(escaped)) {
     return `"${escaped}"`;

@@ -6,28 +6,39 @@ import {
 } from './config.js';
 import {
   downloadJsonFile,
-  getTimestampStamp
+  getTimestampStamp,
+  normalizeRole
 } from './formatters.js';
-import { CacheService } from './idb-cache.js';
+import { CACHE_STORES, CacheService } from './idb-cache.js';
 import { RealtimeService } from './realtime.js';
+import { reloadSpellcheckDictionaries } from './spellcheck/service.js';
 
 export const APP_NAME = 'Memo@AG';
-export const SCHEMA_VERSION = '1.0.0';
+export const SCHEMA_VERSION = '2.0.0';
 export const MIGRATION_BATCH_SIZE = 100;
 const EXPORT_PAGE_SIZE = 500;
 
 export const TABLE_ORDER = Object.freeze([
   'memo_admin',
   'memo_pegawai',
-  'memo_rekod'
+  'memo_rekod',
+  'memo_kamus_ejaan',
+  'memo_kamus_pembetulan'
 ]);
 
 export const TABLE_SCHEMAS = Object.freeze({
   memo_admin: Object.freeze({
     table_name: 'memo_admin',
     primary_key: 'id',
-    headers: Object.freeze(['id', 'email', 'password', 'role']),
-    optional_headers: Object.freeze(['created_at', 'updated_at'])
+    headers: Object.freeze(['id', 'email', 'role']),
+    optional_headers: Object.freeze([
+      'password_hash',
+      'failed_login_attempts',
+      'locked_until',
+      'last_login_at',
+      'created_at',
+      'updated_at'
+    ])
   }),
   memo_pegawai: Object.freeze({
     table_name: 'memo_pegawai',
@@ -54,6 +65,24 @@ export const TABLE_SCHEMAS = Object.freeze({
       'masa_rekod',
       'file_url',
       'calendar_event_id'
+    ]),
+    optional_headers: Object.freeze(['updated_at'])
+  }),
+  memo_kamus_ejaan: Object.freeze({
+    table_name: 'memo_kamus_ejaan',
+    primary_key: 'id',
+    headers: Object.freeze(['id', 'perkataan', 'ditambah_oleh', 'created_at']),
+    optional_headers: Object.freeze(['updated_at'])
+  }),
+  memo_kamus_pembetulan: Object.freeze({
+    table_name: 'memo_kamus_pembetulan',
+    primary_key: 'id',
+    headers: Object.freeze([
+      'id',
+      'kata_salah',
+      'kata_betul',
+      'ditambah_oleh',
+      'created_at'
     ]),
     optional_headers: Object.freeze(['updated_at'])
   })
@@ -117,9 +146,9 @@ async function ensureSuperAdminAuthSession(client) {
 }
 
 async function verifySystemAdminAccess(activeAdmin) {
-  if (!activeAdmin || !activeAdmin.isSystemAdmin) {
+  if (!activeAdmin || normalizeRole(activeAdmin.role) !== 'SUPER ADMIN') {
     throw new Error(
-      'Akses Ditolak: Operasi sandaran dan pemulihan data hanya dibenarkan untuk Pentadbir Sistem.'
+      'Akses Ditolak: Operasi sandaran dan pemulihan data hanya dibenarkan untuk SUPER ADMIN.'
     );
   }
   const isServerVerified = await verifySuperAdminServer({ requireAuthSession: true });
@@ -218,8 +247,13 @@ async function fetchTableRowsForExport(client, tableName, primaryKey, signal) {
 
 async function refreshPostMigrationState(onRefresh) {
   for (let i = 0; i < TABLE_ORDER.length; i += 1) {
-    await CacheService.clearStore(TABLE_ORDER[i]).catch(() => {});
+    const tableName = TABLE_ORDER[i];
+    if (CACHE_STORES.includes(tableName)) {
+      await CacheService.clearStore(tableName).catch(() => {});
+    }
   }
+
+  await reloadSpellcheckDictionaries(true).catch(() => {});
 
   if (typeof onRefresh === 'function') {
     await onRefresh();
@@ -305,9 +339,19 @@ export function validateMigrationPayload(parsed) {
     const seenHeaders = new Set();
 
     tableBlock.headers.forEach((header) => {
-      if (typeof header !== 'string' || !allowedHeaders.has(header)) {
+      if (typeof header !== 'string') {
         throw new Error(
           `Lajur tidak sah "${String(header)}" dikesan dalam headers jadual "${tableName}".`
+        );
+      }
+      if (tableName === 'memo_admin' && header === 'password') {
+        throw new Error(
+          'Lajur kata laluan mentah "password" tidak dibenarkan dalam jadual "memo_admin".'
+        );
+      }
+      if (!allowedHeaders.has(header)) {
+        throw new Error(
+          `Lajur tidak sah "${header}" dikesan dalam headers jadual "${tableName}".`
         );
       }
       if (seenHeaders.has(header)) {

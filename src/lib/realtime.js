@@ -9,7 +9,9 @@ import {
 } from './config.js';
 import { CacheService } from './idb-cache.js';
 
-const WATCHED_TABLES = Object.freeze(['memo_rekod', 'memo_pegawai', 'memo_admin']);
+const PUBLIC_WATCHED_TABLES = Object.freeze(['memo_rekod', 'memo_pegawai']);
+const ADMIN_WATCHED_TABLES = Object.freeze(['memo_admin']);
+const ADMIN_SAFE_FIELDS = Object.freeze(['id', 'email', 'role', 'created_at', 'updated_at']);
 const MAX_RECONNECT_ATTEMPTS = 3;
 const RESUME_THROTTLE_MS = 5000;
 const SYNC_DEBOUNCE_MS = 300;
@@ -21,14 +23,28 @@ const changeListeners = new Set();
 const syncListeners = new Set();
 
 let activeChannel = null;
+let activeIncludesAdmin = false;
 let isStarted = false;
 let isSubscribing = false;
+let pendingInitAfterCurrent = false;
 let listenersBound = false;
 let syncDebounceTimer = null;
 let reconnectTimer = null;
 let reconnectAttempts = 0;
 let channelSequence = 0;
 let lastResumeAt = 0;
+
+async function checkHasAuthSession(client) {
+  if (!client || !client.auth || typeof client.auth.getSession !== 'function') {
+    return false;
+  }
+  try {
+    const { data, error } = await client.auth.getSession();
+    return Boolean(!error && data?.session?.user);
+  } catch {
+    return false;
+  }
+}
 
 function isNewerOrEqualTimestamp(newRecord, cachedRecord) {
   if (!newRecord || !cachedRecord) {
@@ -45,21 +61,32 @@ function isNewerOrEqualTimestamp(newRecord, cachedRecord) {
   return newTime >= cachedTime;
 }
 
+function pickAllowedFields(record, allowedFields) {
+  if (!record || typeof record !== 'object') {
+    return record;
+  }
+  const clean = {};
+  for (let i = 0; i < allowedFields.length; i += 1) {
+    const field = allowedFields[i];
+    if (Object.prototype.hasOwnProperty.call(record, field)) {
+      clean[field] = record[field];
+    }
+  }
+  return clean;
+}
+
 function sanitizePayloadForClient(tableName, payload) {
-  if (
-    tableName !== 'memo_admin' ||
-    !payload ||
-    !payload.new ||
-    typeof payload.new !== 'object'
-  ) {
+  if (tableName !== 'memo_admin' || !payload || typeof payload !== 'object') {
     return payload;
   }
-  const safeNew = { ...payload.new };
-  delete safeNew.password;
-  return {
-    ...payload,
-    new: safeNew
-  };
+  const nextPayload = { ...payload };
+  if (payload.new && typeof payload.new === 'object') {
+    nextPayload.new = pickAllowedFields(payload.new, ADMIN_SAFE_FIELDS);
+  }
+  if (payload.old && typeof payload.old === 'object') {
+    nextPayload.old = pickAllowedFields(payload.old, ['id']);
+  }
+  return nextPayload;
 }
 
 async function shouldProcessPayload(tableName, payload) {
@@ -117,16 +144,22 @@ function emitSyncNow() {
 }
 
 async function handleTableChange(tableName, payload) {
-  if (!isDbConnected()) {
+  if (!isStarted || !isDbConnected()) {
     return;
+  }
+  if (tableName === 'memo_admin') {
+    const hasAuth = await checkHasAuthSession(getSupabase());
+    if (!hasAuth || !isStarted || !isDbConnected()) {
+      return;
+    }
   }
   const safePayload = sanitizePayloadForClient(tableName, payload);
   const valid = await shouldProcessPayload(tableName, safePayload);
-  if (!valid || !isDbConnected()) {
+  if (!valid || !isStarted || !isDbConnected()) {
     return;
   }
   await CacheService.handleRealtimePayload(tableName, safePayload).catch(() => {});
-  if (!isDbConnected()) {
+  if (!isStarted || !isDbConnected()) {
     return;
   }
   emitTableChange(tableName, safePayload);
@@ -151,6 +184,7 @@ async function cleanupChannel(resetBackoff = true) {
   const client = getSupabase();
   const channelToRemove = activeChannel;
   activeChannel = null;
+  activeIncludesAdmin = false;
   if (channelToRemove && client && typeof client.removeChannel === 'function') {
     try {
       await client.removeChannel(channelToRemove);
@@ -185,6 +219,7 @@ function scheduleReconnect() {
 
 async function initRealtimeSubscription(forceResubscribe = false) {
   if (isSubscribing) {
+    pendingInitAfterCurrent = true;
     return activeChannel;
   }
   isSubscribing = true;
@@ -202,10 +237,17 @@ async function initRealtimeSubscription(forceResubscribe = false) {
       return null;
     }
 
+    const includeAdmin = await checkHasAuthSession(client);
+    if (!isStarted || !isDbConnected()) {
+      await cleanupChannel(true);
+      return null;
+    }
+
     if (activeChannel) {
       const currentState = activeChannel.state;
       if (
         !forceResubscribe &&
+        includeAdmin === activeIncludesAdmin &&
         (currentState === 'joined' || currentState === 'joining')
       ) {
         return activeChannel;
@@ -220,9 +262,12 @@ async function initRealtimeSubscription(forceResubscribe = false) {
     const targetSchema = getTargetSchema();
     channelSequence += 1;
     const channelName = `memo-realtime-${targetSchema}-${channelSequence}`;
+    const watchedTables = includeAdmin
+      ? PUBLIC_WATCHED_TABLES.concat(ADMIN_WATCHED_TABLES)
+      : PUBLIC_WATCHED_TABLES;
 
     let channel = client.channel(channelName);
-    WATCHED_TABLES.forEach((tableName) => {
+    watchedTables.forEach((tableName) => {
       channel = channel.on(
         'postgres_changes',
         { event: '*', schema: targetSchema, table: tableName },
@@ -233,6 +278,7 @@ async function initRealtimeSubscription(forceResubscribe = false) {
     });
 
     activeChannel = channel;
+    activeIncludesAdmin = includeAdmin;
 
     channel.subscribe((status) => {
       if (activeChannel !== channel) {
@@ -272,6 +318,11 @@ async function initRealtimeSubscription(forceResubscribe = false) {
     return null;
   } finally {
     isSubscribing = false;
+    const shouldRetryInit = pendingInitAfterCurrent && isStarted && isDbConnected();
+    pendingInitAfterCurrent = false;
+    if (shouldRetryInit) {
+      initRealtimeSubscription(false).catch(() => {});
+    }
   }
 }
 
@@ -333,6 +384,14 @@ async function handleLifecycleResume() {
   reconnectAttempts = 0;
   if (!activeChannel || activeChannel.state !== 'joined') {
     await initRealtimeSubscription(true);
+  } else {
+    const includeAdmin = await checkHasAuthSession(getSupabase());
+    if (!isStarted || !isDbConnected()) {
+      return;
+    }
+    if (includeAdmin !== activeIncludesAdmin) {
+      await initRealtimeSubscription(true);
+    }
   }
   triggerSyncNow();
 }
@@ -398,6 +457,7 @@ export const RealtimeService = {
 
   stop() {
     isStarted = false;
+    pendingInitAfterCurrent = false;
     unbindLifecycleListeners();
     return cleanupChannel(true);
   },

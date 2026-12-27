@@ -52,11 +52,7 @@ export default defineConfig({
             handler: 'NetworkOnly'
           },
           {
-            urlPattern: /^https:\/\/script\.google\.com\//,
-            handler: 'NetworkOnly'
-          },
-          {
-            urlPattern: /^https:\/\/script\.googleusercontent\.com\//,
+            urlPattern: /^https:\/\/challenges\.cloudflare\.com\//,
             handler: 'NetworkOnly'
           }
         ]

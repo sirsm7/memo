@@ -16,6 +16,75 @@ import {
 import { CacheService } from './idb-cache.js';
 
 const PUBLIC_TABS = Object.freeze(['utama', 'analisis', 'kalendar', 'about']);
+const AUTH_REQUEST_TIMEOUT_MS = 15000;
+const LOGIN_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function isValidLoginPasswordBytesLocal(password) {
+  if (typeof password !== 'string') {
+    return false;
+  }
+  const byteLen = new TextEncoder().encode(password).length;
+  return byteLen >= 1 && byteLen <= 72;
+}
+
+async function requestAuthJson(url, options = {}) {
+  const controller = new AbortController();
+  const timeoutMs =
+    Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : AUTH_REQUEST_TIMEOUT_MS;
+  const timerId = globalThis.setTimeout(() => {
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      method: options.method || 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {})
+      },
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      signal: controller.signal
+    });
+    const data = await response.json().catch(() => null);
+    return { ok: response.ok, status: response.status, data };
+  } finally {
+    globalThis.clearTimeout(timerId);
+  }
+}
+
+function extractManagerFields(userObj) {
+  if (!userObj || typeof userObj !== 'object') {
+    return { managerSektor: null, managerUnit: null };
+  }
+  const rawSektor = userObj.managerSektor ?? userObj.manager_sektor ?? null;
+  const rawUnit = userObj.managerUnit ?? userObj.manager_unit ?? null;
+  return {
+    managerSektor: rawSektor ? String(rawSektor).trim() : null,
+    managerUnit: rawUnit ? String(rawUnit).trim() : null
+  };
+}
+
+async function resolveManagerProfileFallback(email) {
+  const client = getSupabase();
+  if (!client || typeof client.from !== 'function') {
+    return { managerSektor: null, managerUnit: null };
+  }
+  const lookupEmail = normalizeEmail(email);
+  const { data: pData, error: pError } = await client
+    .from('memo_pegawai')
+    .select('sektor, unit')
+    .ilike('emel_rasmi', lookupEmail)
+    .maybeSingle();
+  if (pError || !pData) {
+    return { managerSektor: null, managerUnit: null };
+  }
+  return {
+    managerSektor: pData.sektor ? String(pData.sektor).trim() : null,
+    managerUnit: pData.unit ? String(pData.unit).trim() : null
+  };
+}
 
 export function cleanupLegacyLocalStorageAuth() {
   try {
@@ -208,24 +277,94 @@ export async function restoreStaffSession() {
   }
 
   const parsedSession = getStoredStaffSession();
-  if (!parsedSession) {
+  if (parsedSession && parsedSession.isSupabaseAuthSession) {
+    if (normalizeRole(parsedSession.role) !== 'SUPER ADMIN') {
+      const client = getSupabase();
+      if (client && client.auth && typeof client.auth.signOut === 'function') {
+        await client.auth.signOut().catch(() => {});
+      }
+      clearStoredStaffSession();
+      await CacheService.clearStore('memo_admin').catch(() => {});
+      return null;
+    }
+
+    const isServerVerified = await verifySuperAdminServer({
+      requireAuthSession: true
+    });
+
+    if (!isServerVerified) {
+      clearStoredStaffSession();
+      await CacheService.clearStore('memo_admin').catch(() => {});
+      return null;
+    }
+
+    return parsedSession;
+  }
+
+  let cookieRes;
+  try {
+    cookieRes = await requestAuthJson('/api/auth/session', {
+      method: 'GET',
+      timeoutMs: 12000
+    });
+  } catch {
     return null;
   }
 
-  const isServerVerified = await verifySuperAdminServer({
-    requireAuthSession: Boolean(parsedSession.isSupabaseAuthSession)
-  });
+  if (cookieRes.status >= 500) {
+    return null;
+  }
 
-  if (!isServerVerified) {
+  const cookieUser =
+    cookieRes.ok && cookieRes.data?.authenticated === true ? cookieRes.data.user : null;
+
+  if (!cookieUser || !cookieUser.email || !cookieUser.role) {
+    if (parsedSession) {
+      clearStoredStaffSession();
+      await CacheService.clearStore('memo_admin').catch(() => {});
+    }
+    return null;
+  }
+
+  const serverRole = normalizeRole(cookieUser.role);
+  if (serverRole === 'SUPER ADMIN') {
+    await requestAuthJson('/api/auth/logout', { method: 'POST', body: {} }).catch(() => {});
     clearStoredStaffSession();
     await CacheService.clearStore('memo_admin').catch(() => {});
     return null;
   }
 
-  return parsedSession;
+  const isManager = MANAGER_ROLES.includes(serverRole);
+  let { managerSektor, managerUnit } = extractManagerFields(cookieUser);
+
+  if (isManager && (!managerSektor || !managerUnit)) {
+    const fallback = await resolveManagerProfileFallback(cookieUser.email);
+    managerSektor = managerSektor || fallback.managerSektor;
+    managerUnit = managerUnit || fallback.managerUnit;
+  }
+
+  if (isManager && (!managerSektor || !managerUnit)) {
+    await requestAuthJson('/api/auth/logout', { method: 'POST', body: {} }).catch(() => {});
+    clearStoredStaffSession();
+    await CacheService.clearStore('memo_admin').catch(() => {});
+    return null;
+  }
+
+  let restoredSession;
+  try {
+    restoredSession = buildStaffSession(cookieUser, managerSektor, managerUnit, false);
+  } catch {
+    await requestAuthJson('/api/auth/logout', { method: 'POST', body: {} }).catch(() => {});
+    clearStoredStaffSession();
+    await CacheService.clearStore('memo_admin').catch(() => {});
+    return null;
+  }
+
+  saveStaffSession(restoredSession);
+  return restoredSession;
 }
 
-export async function loginStaff(email, password) {
+export async function loginStaff(email, password, options = {}) {
   if (!isDbConnected()) {
     throw new Error(
       'Sistem sedang tergendala. Urusan log masuk tidak berfungsi selagi tiada sambungan langsung pada pangkalan data.'
@@ -233,10 +372,23 @@ export async function loginStaff(email, password) {
   }
 
   const cleanEmail = normalizeEmail(email);
-  const cleanPass = String(password || '').trim();
+  const rawPass = typeof password === 'string' ? password : '';
+  const turnstileToken = String(options?.turnstileToken || '').trim();
+  const rawMode = String(options?.loginMode || options?.mode || 'staff')
+    .trim()
+    .toLowerCase();
+  const loginMode = rawMode === 'super_admin' ? 'super_admin' : 'staff';
 
-  if (!cleanEmail || !cleanPass) {
-    throw new Error('Sila masukkan alamat emel dan kata laluan.');
+  if (!cleanEmail || !LOGIN_EMAIL_PATTERN.test(cleanEmail) || !rawPass) {
+    throw new Error('Sila masukkan alamat emel dan kata laluan yang sah.');
+  }
+
+  if (!isValidLoginPasswordBytesLocal(rawPass)) {
+    throw new Error('Emel atau kata laluan tidak sah.');
+  }
+
+  if (!turnstileToken) {
+    throw new Error('Sila lengkapkan pengesahan keselamatan Turnstile.');
   }
 
   await getEnvReady();
@@ -247,118 +399,173 @@ export async function loginStaff(email, password) {
   }
 
   const client = getSupabase();
-  if (!client || typeof client.from !== 'function') {
+  if (!client) {
     throw new Error('Klien pangkalan data belum sedia. Sila semak konfigurasi pelayan.');
   }
 
-  let adminRecord = null;
-  let isSupabaseAuthSession = false;
-
-  const { data: rpcRows, error: rpcError } = await client.rpc('verify_staff_login', {
-    p_email: cleanEmail,
-    p_password: cleanPass
-  });
-
-  if (rpcError) {
-    const msgLower = String(rpcError.message || '').toLowerCase();
-    if (
-      msgLower.includes('fetch') ||
-      msgLower.includes('network') ||
-      msgLower.includes('timeout')
-    ) {
-      await verifyDatabaseConnection({ silent: true });
-      throw new Error('Sambungan ke pangkalan data terputus semasa pengesahan.');
+  if (loginMode === 'super_admin') {
+    if (!client.auth || typeof client.auth.signInWithPassword !== 'function') {
+      throw new Error('Modul pengesahan SUPER ADMIN tidak tersedia.');
     }
-    throw new Error('Emel atau Kata Laluan salah.');
-  }
 
-  const matched = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
-  const matchedRole = matched?.email ? normalizeRole(matched.role) : '';
-  const shouldTrySupabaseAuth =
-    client.auth &&
-    typeof client.auth.signInWithPassword === 'function' &&
-    (!matched?.email || matchedRole === 'SUPER ADMIN');
+    let turnstileRes;
+    try {
+      turnstileRes = await requestAuthJson('/api/verify-turnstile', {
+        method: 'POST',
+        body: { token: turnstileToken },
+        timeoutMs: 12000
+      });
+    } catch {
+      throw new Error('Sambungan ke pelayan pengesahan keselamatan terputus. Sila cuba semula.');
+    }
 
-  if (shouldTrySupabaseAuth) {
+    if (!turnstileRes.ok || turnstileRes.data?.ok !== true) {
+      throw new Error(
+        turnstileRes.data?.message || 'Pengesahan keselamatan gagal. Sila cuba semula.'
+      );
+    }
+
     const { data: authData, error: authError } = await client.auth.signInWithPassword({
       email: cleanEmail,
-      password: cleanPass
+      password: rawPass
     });
 
-    if (!authError && authData && authData.user) {
-      isSupabaseAuthSession = true;
-      const { data: dbAdminRows, error: profileErr } = await client.rpc(
-        'get_authenticated_admin_profile'
-      );
-      const dbAdmin =
-        !profileErr && Array.isArray(dbAdminRows) ? dbAdminRows[0] : dbAdminRows;
-
-      if (!profileErr && dbAdmin && dbAdmin.email) {
-        adminRecord = dbAdmin;
-      } else {
-        if (client.auth && typeof client.auth.signOut === 'function') {
-          await client.auth.signOut().catch(() => {});
-        }
-        throw new Error(
-          'Akaun pengguna ini tidak disenaraikan dalam kawalan akses pentadbir sistem.'
-        );
-      }
-    }
-  }
-
-  if (!adminRecord) {
-    if (!matched || !matched.email) {
-      throw new Error('Emel atau Kata Laluan salah.');
-    }
-    adminRecord = matched;
-  }
-
-  const normalizedRole = normalizeRole(adminRecord.role);
-  const isManager = MANAGER_ROLES.includes(normalizedRole);
-  let managerSektor = null;
-  let managerUnit = null;
-
-  if (isManager) {
-    const lookupEmail = normalizeEmail(adminRecord.email);
-    const { data: pData, error: pError } = await client
-      .from('memo_pegawai')
-      .select('sektor, unit')
-      .ilike('emel_rasmi', lookupEmail)
-      .maybeSingle();
-
-    if (!pError && pData) {
-      managerSektor = pData.sektor;
-      managerUnit = pData.unit;
-    } else {
+    if (authError || !authData || !authData.user) {
+      const msgLower = String(authError?.message || '').toLowerCase();
       if (
-        isSupabaseAuthSession &&
-        client.auth &&
-        typeof client.auth.signOut === 'function'
+        msgLower.includes('fetch') ||
+        msgLower.includes('network') ||
+        msgLower.includes('timeout')
       ) {
-        await client.auth.signOut().catch(() => {});
+        await verifyDatabaseConnection({ silent: true });
+        throw new Error('Sambungan ke pangkalan data terputus semasa pengesahan.');
       }
+      throw new Error('Emel atau kata laluan tidak sah.');
+    }
+
+    const [{ data: dbAdminRows, error: profileErr }, { data: isVerifiedSuper, error: verifyErr }] =
+      await Promise.all([
+        client.rpc('get_authenticated_admin_profile'),
+        client.rpc('verify_super_admin_server')
+      ]);
+
+    const dbAdmin =
+      !profileErr && Array.isArray(dbAdminRows) ? dbAdminRows[0] : dbAdminRows;
+
+    if (
+      profileErr ||
+      verifyErr ||
+      isVerifiedSuper !== true ||
+      !dbAdmin ||
+      !dbAdmin.email ||
+      normalizeRole(dbAdmin.role) !== 'SUPER ADMIN'
+    ) {
+      await client.auth.signOut().catch(() => {});
       throw new Error(
-        'Profil Sektor bagi Pengurus ini tidak dijumpai dalam pangkalan data pegawai. Sila kemaskini data pegawai terlebih dahulu.'
+        'Akaun pengguna ini tidak disenaraikan dalam kawalan akses SUPER ADMIN.'
       );
+    }
+
+    await requestAuthJson('/api/auth/logout', { method: 'POST', body: {} }).catch(() => {});
+
+    const superSession = buildStaffSession(dbAdmin, null, null, true);
+    saveStaffSession(superSession);
+    return superSession;
+  }
+
+  let loginRes;
+  try {
+    loginRes = await requestAuthJson('/api/auth/login', {
+      method: 'POST',
+      body: {
+        email: cleanEmail,
+        password: rawPass,
+        turnstileToken
+      }
+    });
+  } catch {
+    throw new Error('Sambungan ke pelayan pengesahan terputus. Sila cuba semula.');
+  }
+
+  if (loginRes.status === 403 && loginRes.data?.error === 'manager_profile_missing') {
+    throw new Error(
+      'Profil Sektor bagi Pengurus ini tidak dijumpai dalam pangkalan data pegawai. Sila kemaskini data pegawai terlebih dahulu.'
+    );
+  }
+
+  if (!loginRes.ok || loginRes.data?.ok !== true || !loginRes.data?.user) {
+    throw new Error(loginRes.data?.message || 'Emel atau kata laluan tidak sah.');
+  }
+
+  const staffUser = loginRes.data.user;
+  const staffRole = normalizeRole(staffUser.role);
+  if (!staffUser.email || staffRole === 'SUPER ADMIN') {
+    await requestAuthJson('/api/auth/logout', { method: 'POST', body: {} }).catch(() => {});
+    throw new Error('Emel atau kata laluan tidak sah.');
+  }
+
+  const isManager = MANAGER_ROLES.includes(staffRole);
+  let { managerSektor, managerUnit } = extractManagerFields(staffUser);
+
+  if (isManager && (!managerSektor || !managerUnit)) {
+    const fallback = await resolveManagerProfileFallback(staffUser.email);
+    managerSektor = managerSektor || fallback.managerSektor;
+    managerUnit = managerUnit || fallback.managerUnit;
+  }
+
+  if (isManager && (!managerSektor || !managerUnit)) {
+    await requestAuthJson('/api/auth/logout', { method: 'POST', body: {} }).catch(() => {});
+    throw new Error(
+      'Profil Sektor bagi Pengurus ini tidak dijumpai dalam pangkalan data pegawai. Sila kemaskini data pegawai terlebih dahulu.'
+    );
+  }
+
+  if (client.auth && typeof client.auth.getSession === 'function') {
+    const { data: leftoverData } = await client.auth.getSession().catch(() => ({ data: null }));
+    if (leftoverData?.session?.user && typeof client.auth.signOut === 'function') {
+      await client.auth.signOut().catch(() => {});
     }
   }
 
-  const session = buildStaffSession(
-    adminRecord,
-    managerSektor,
-    managerUnit,
-    isSupabaseAuthSession
-  );
-
+  const session = buildStaffSession(staffUser, managerSektor, managerUnit, false);
   saveStaffSession(session);
   return session;
 }
 
 export async function logoutStaff() {
+  const activeSession = getStoredStaffSession();
+  const client = getSupabase();
+  let hasAuthSession = false;
+
   try {
-    const client = getSupabase();
-    if (client && client.auth && typeof client.auth.signOut === 'function') {
-      await client.auth.signOut();
+    if (client && client.auth && typeof client.auth.getSession === 'function') {
+      const { data: sessionData, error: sessionErr } = await client.auth.getSession();
+      if (!sessionErr && sessionData?.session?.user) {
+        hasAuthSession = true;
+      }
+    }
+
+    const isSuperAdminLogout = Boolean(
+      hasAuthSession ||
+        activeSession?.isSupabaseAuthSession ||
+        normalizeRole(activeSession?.role) === 'SUPER ADMIN'
+    );
+
+    if (isSuperAdminLogout) {
+      if (client && client.auth && typeof client.auth.signOut === 'function') {
+        await client.auth.signOut().catch(() => {});
+      }
+      await requestAuthJson('/api/logout', {
+        method: 'POST',
+        body: {},
+        timeoutMs: 10000
+      }).catch(() => {});
+    } else {
+      await requestAuthJson('/api/auth/logout', {
+        method: 'POST',
+        body: {},
+        timeoutMs: 10000
+      }).catch(() => {});
     }
   } catch {
     return;

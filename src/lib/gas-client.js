@@ -1,4 +1,4 @@
-import { getEnvReady, getGasUrl } from './config.js';
+import { getEnvReady, getSupabase } from './config.js';
 import {
   isSafeHttpUrl,
   readFileBase64,
@@ -8,6 +8,7 @@ import {
 export const MAX_UPLOAD_SIZE_MB = 10;
 export const MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024;
 
+const GAS_PROXY_ENDPOINT = '/api/gas-proxy';
 const DEFAULT_GAS_TIMEOUT_MS = 45000;
 const UPLOAD_GAS_TIMEOUT_MS = 120000;
 
@@ -49,26 +50,71 @@ function createRequestSignal(externalSignal, timeoutMs) {
 function parseGasResponse(rawText, httpStatus) {
   const trimmed = String(rawText || '').trim();
   if (!trimmed) {
-    throw new Error(`Pelayan Google Apps Script memulangkan respons kosong (HTTP ${httpStatus}).`);
+    throw new Error(`Pelayan proksi GAS memulangkan respons kosong (HTTP ${httpStatus}).`);
   }
 
   try {
     const parsed = JSON.parse(trimmed);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('Struktur respons Google Apps Script tidak sah.');
+      throw new Error('Struktur respons proksi GAS tidak sah.');
     }
     return parsed;
   } catch (err) {
     if (err instanceof SyntaxError) {
-      throw new Error(`Respons pelayan Google Apps Script bukan JSON sah (HTTP ${httpStatus}).`);
+      throw new Error(`Respons pelayan proksi GAS bukan JSON sah (HTTP ${httpStatus}).`);
     }
     throw err;
   }
 }
 
+function resolveProxyErrorMessage(parsed, httpStatus) {
+  if (parsed && typeof parsed.message === 'string' && parsed.message.trim()) {
+    return parsed.message.trim();
+  }
+  const code = String(parsed?.error || '').trim().toLowerCase();
+  if (httpStatus === 429 || code === 'quota_exceeded') {
+    return 'Kuota penghantaran e-mel harian telah dicapai. Sila cuba semula kemudian.';
+  }
+  if (httpStatus === 401) {
+    return 'Sesi anda tidak sah atau telah tamat. Sila log masuk semula.';
+  }
+  if (httpStatus === 403) {
+    return 'Akses ditolak untuk menjalankan tindakan ini.';
+  }
+  if (httpStatus === 400) {
+    return 'Permintaan ke perkhidmatan Google Workspace tidak sah.';
+  }
+  if (httpStatus === 500 || code === 'service_error') {
+    return 'Perkhidmatan proksi GAS mengalami ralat pelayan.';
+  }
+  if (httpStatus === 502) {
+    return 'Gagal menerima respons sah daripada perkhidmatan Google Workspace.';
+  }
+  return `Gagal menghubungi proksi Google Apps Script (HTTP ${httpStatus}).`;
+}
+
+async function buildProxyHeaders() {
+  const headers = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json'
+  };
+  try {
+    const client = getSupabase();
+    if (client && client.auth && typeof client.auth.getSession === 'function') {
+      const { data, error } = await client.auth.getSession();
+      const accessToken = !error ? String(data?.session?.access_token || '').trim() : '';
+      if (accessToken) {
+        headers.Authorization = `Bearer ${accessToken}`;
+      }
+    }
+  } catch {
+    return headers;
+  }
+  return headers;
+}
+
 export function isGasConfigured() {
-  const gasUrl = getGasUrl();
-  return Boolean(gasUrl && isSafeHttpUrl(gasUrl));
+  return true;
 }
 
 export async function postGasAction(action, payload = {}, options = {}) {
@@ -79,25 +125,22 @@ export async function postGasAction(action, payload = {}, options = {}) {
 
   await getEnvReady();
 
-  const gasUrl = getGasUrl();
-  if (!gasUrl || !isSafeHttpUrl(gasUrl)) {
-    throw new Error('Endpoint Google Apps Script belum sedia.');
-  }
-
+  const safePayload =
+    payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+  const headers = await buildProxyHeaders();
   const timeoutMs =
     Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : DEFAULT_GAS_TIMEOUT_MS;
   const reqSignal = createRequestSignal(options.signal, timeoutMs);
 
   try {
-    const response = await fetch(gasUrl, {
+    const response = await fetch(GAS_PROXY_ENDPOINT, {
       method: 'POST',
-      redirect: 'follow',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8'
-      },
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers,
       body: JSON.stringify({
-        ...payload,
-        action: cleanAction
+        action: cleanAction,
+        payload: safePayload
       }),
       signal: reqSignal.signal
     });
@@ -106,15 +149,13 @@ export async function postGasAction(action, payload = {}, options = {}) {
     const parsed = parseGasResponse(rawText, response.status);
 
     if (!response.ok) {
-      throw new Error(
-        parsed.message || `Gagal menghubungi Google Apps Script (HTTP ${response.status}).`
-      );
+      throw new Error(resolveProxyErrorMessage(parsed, response.status));
     }
 
     return parsed;
   } catch (err) {
     if (reqSignal.didTimeout()) {
-      throw new Error('Sambungan ke pelayan Google Apps Script tamat masa (timeout).');
+      throw new Error('Sambungan ke pelayan proksi GAS tamat masa (timeout).');
     }
     throw err;
   } finally {
@@ -153,7 +194,7 @@ export async function uploadFileToGas(file, options = {}) {
     }
   );
 
-  if (data.status !== 'success' || !data.fileUrl) {
+  if (data.status !== 'success' || !data.fileUrl || !isSafeHttpUrl(data.fileUrl)) {
     throw new Error(data.message || 'Muat naik dokumen ke Google Drive gagal.');
   }
 
@@ -172,10 +213,6 @@ export async function notifyMemoGas(payload = {}, options = {}) {
     masaRekod: payload.masaRekod || '08:00',
     fileUrl: payload.fileUrl || 'Tiada Salinan'
   };
-
-  if (payload.perakamEmail) {
-    body.perakamEmail = String(payload.perakamEmail).trim();
-  }
 
   const data = await postGasAction('notify', body, options);
   if (data.status === 'error' || data.status !== 'success') {
@@ -197,10 +234,6 @@ export async function notifyManagerGas(payload = {}, options = {}) {
     masaRekod: payload.masaRekod || '08:00',
     fileUrl: payload.fileUrl || ''
   };
-
-  if (payload.perakamEmail) {
-    body.perakamEmail = String(payload.perakamEmail).trim();
-  }
 
   const data = await postGasAction('notifyManager', body, options);
   if (data.status === 'error' || data.status !== 'success') {
