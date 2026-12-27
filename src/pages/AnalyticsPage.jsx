@@ -20,18 +20,20 @@ import { MemoEditModal } from '../components/MemoEditModal.jsx';
 import { useToast } from '../components/ToastProvider.jsx';
 import { EmptyState, PaginationBar } from '../components/UiPrimitives.jsx';
 import { canEditMemoRecords } from '../lib/auth.js';
-import { getEnvReady, getSupabase, isDbConnected } from '../lib/config.js';
+import { getEnvReady, isDbConnected } from '../lib/config.js';
 import {
   exportRecordsToCsv,
   formatDateMY,
   formatMonthMY,
   getTodayIsoMY,
+  isDeletableCalendarEventId,
   isPendingManagerMemo,
   isSafeHttpUrl,
   stripSektorCode
 } from '../lib/formatters.js';
 import { deleteCalendarEventGas, isGasConfigured } from '../lib/gas-client.js';
 import { CacheService } from '../lib/idb-cache.js';
+import { invokeStaffProxy } from '../lib/user-auth.js';
 
 const PAGE_SIZE = 20;
 
@@ -333,35 +335,31 @@ export function AnalyticsPage({
     setDeletingId(memo.id);
     try {
       await getEnvReady();
-      const client = getSupabase();
-      if (!client || typeof client.from !== 'function') {
-        throw new Error('Klien Supabase belum sedia.');
-      }
+
+      await invokeStaffProxy(
+        'memo_delete',
+        { id: memo.id },
+        { emitUnauthorized: true }
+      );
 
       const rawCalId = String(memo.calendar_event_id || '').trim();
       const calId = rawCalId.startsWith('PENDING_')
         ? rawCalId.slice('PENDING_'.length).trim()
         : rawCalId;
 
-      if (
-        calId &&
-        calId !== 'SYNC' &&
-        !calId.startsWith('RESOLVED') &&
-        isGasConfigured()
-      ) {
+      if (isDeletableCalendarEventId(calId) && isGasConfigured()) {
         await deleteCalendarEventGas(calId).catch(() => {});
       }
 
-      const { error } = await client.from('memo_rekod').delete().eq('id', memo.id);
-      if (error) {
-        throw error;
-      }
-
       await CacheService.clearStore('memo_rekod').catch(() => {});
-      showSuccess(`Rekod memo #${memo.id} berjaya dipadam.`);
+      if (mountedRef.current) {
+        showSuccess(`Rekod memo #${memo.id} berjaya dipadam.`);
+      }
       await triggerRefresh();
     } catch (err) {
-      showError(`Gagal memadam memo: ${err?.message || 'Ralat pangkalan data.'}`);
+      if (mountedRef.current && err?.status !== 401) {
+        showError(`Gagal memadam memo: ${err?.message || 'Ralat pangkalan data.'}`);
+      }
     } finally {
       if (mountedRef.current) {
         setDeletingId(null);
@@ -370,13 +368,13 @@ export function AnalyticsPage({
   };
 
   return (
-    <section className="p-5 sm:p-8 space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-700 pb-4">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+    <section className="p-5 sm:p-8 space-y-5 fade-in-panel">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
+        <div className="min-w-0">
+          <p className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400">
             Laporan &amp; Statistik
           </p>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
             Semakan &amp; Analisis Memo
           </h1>
         </div>
@@ -385,18 +383,18 @@ export function AnalyticsPage({
             type="button"
             onClick={handleExportCsv}
             disabled={filteredMemos.length === 0}
-            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white dark:bg-teal-400 dark:hover:bg-teal-300 dark:text-slate-950 inline-flex items-center gap-2 shadow-xs motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <Download className="w-4 h-4" aria-hidden="true" />
+            <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>Eksport CSV</span>
           </button>
           {typeof onBack === 'function' && (
             <button
               type="button"
               onClick={onBack}
-              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-2 transition-colors cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-2 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer"
             >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Kembali ke Menu</span>
             </button>
           )}
@@ -404,186 +402,210 @@ export function AnalyticsPage({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 tabular-nums">
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500 dark:text-slate-400">
+        <div className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs min-w-0">
+          <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Jumlah Surat</span>
             <FileText
               className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0"
               aria-hidden="true"
             />
           </div>
-          <p className="text-2xl font-extrabold text-slate-800 dark:text-slate-100 mt-1.5">
+          <p className="text-2xl font-extrabold text-slate-900 dark:text-slate-100 mt-1.5">
             {summary.total}
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-sky-200 dark:border-sky-900/70 p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-bold text-sky-700 dark:text-sky-300">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs min-w-0">
+          <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Tindakan Hari Ini</span>
-            <CalendarClock className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <CalendarClock
+              className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0"
+              aria-hidden="true"
+            />
           </div>
-          <p className="text-2xl font-extrabold text-sky-700 dark:text-sky-300 mt-1.5">
+          <p className="text-2xl font-extrabold text-teal-700 dark:text-teal-400 mt-1.5">
             {summary.todayCount}
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-amber-200 dark:border-amber-900/70 p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-bold text-amber-700 dark:text-amber-300">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs min-w-0">
+          <div className="flex items-center justify-between gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
             <span>Menunggu Tindakan</span>
             <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
           </div>
-          <p className="text-2xl font-extrabold text-amber-700 dark:text-amber-300 mt-1.5">
+          <p className="text-2xl font-extrabold text-amber-800 dark:text-amber-300 mt-1.5">
             {summary.pending}
           </p>
           <div className="flex flex-wrap items-center gap-1.5 mt-2.5 text-[11px] font-bold">
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
-              <span className="w-2 h-2 rounded-full bg-teal-600 dark:bg-teal-400" aria-hidden="true" />
+              <span className="w-2 h-2 rounded-full bg-teal-700 dark:bg-teal-400" aria-hidden="true" />
               <span>TPPD {summary.pendingTppd}</span>
             </span>
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
               <span className="w-2 h-2 rounded-full bg-amber-500" aria-hidden="true" />
               <span>KS {summary.pendingKs}</span>
             </span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
               <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
               <span>KU {summary.pendingKu}</span>
             </span>
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-emerald-200 dark:border-emerald-900/70 p-4 shadow-xs min-w-0">
-          <div className="flex items-center justify-between text-xs font-bold text-emerald-700 dark:text-emerald-300">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs min-w-0">
+          <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Sektor Teraktif</span>
-            <TrendingUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <TrendingUp
+              className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0"
+              aria-hidden="true"
+            />
           </div>
           <p
             title={summary.sektorTeraktif}
-            className="text-sm sm:text-base font-extrabold text-slate-800 dark:text-slate-100 mt-2 leading-snug break-words"
+            className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 mt-2 leading-snug break-words"
           >
             {summary.sektorTeraktif}
           </p>
           {summary.sektorTeraktifCount > 0 && (
-            <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 mt-1">
+            <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 mt-1">
               {summary.sektorTeraktifCount} surat direkodkan
             </p>
           )}
         </div>
       </div>
 
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          <div className="relative sm:col-span-2 lg:col-span-1">
-            <Search
-              className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              aria-label="Cari rujukan, tajuk, pengirim atau penerima"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setCurrentPage(1);
-              }}
-              placeholder="Cari rujukan, tajuk, pengirim, PIC..."
-              className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-100"
-            />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <div className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs space-y-3 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100">
+              <Filter
+                className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0"
+                aria-hidden="true"
+              />
+              <span>Penapis &amp; Carian</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center gap-1.5 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Set Semula</span>
+            </button>
           </div>
 
-          <select
-            aria-label="Tapis mengikut status"
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100"
-          >
-            <option value="ALL">Semua Status</option>
-            <option value="PENDING">Menunggu Tindakan</option>
-            <option value="ASSIGNED">Selesai Diagih</option>
-          </select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="relative sm:col-span-2">
+              <Search
+                className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                aria-label="Cari rujukan, tajuk, pengirim atau penerima"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Cari rujukan, tajuk, pengirim, PIC..."
+                className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/70 text-xs font-medium text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 motion-safe:transition-colors motion-safe:duration-150"
+              />
+            </div>
 
-          <div className="relative">
-            <Filter
-              className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
             <select
-              aria-label="Tapis mengikut sektor"
-              value={sektorFilter}
+              aria-label="Tapis mengikut status"
+              value={statusFilter}
               onChange={(e) => {
-                setSektorFilter(e.target.value);
-                setUnitFilter('');
+                setStatusFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100"
+              className="w-full min-w-0 min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 motion-safe:transition-colors motion-safe:duration-150"
             >
-              <option value="">Semua Sektor</option>
-              {sektorOptions.map((s) => (
-                <option key={s} value={s}>
-                  {s}
+              <option value="ALL">Semua Status</option>
+              <option value="PENDING">Menunggu Tindakan</option>
+              <option value="ASSIGNED">Selesai Diagih</option>
+            </select>
+
+            <div className="relative min-w-0">
+              <Filter
+                className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <select
+                aria-label="Tapis mengikut sektor"
+                value={sektorFilter}
+                onChange={(e) => {
+                  setSektorFilter(e.target.value);
+                  setUnitFilter('');
+                  setCurrentPage(1);
+                }}
+                className="w-full min-w-0 min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 motion-safe:transition-colors motion-safe:duration-150"
+              >
+                <option value="">Semua Sektor</option>
+                {sektorOptions.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <select
+              aria-label="Tapis mengikut unit"
+              value={unitFilter}
+              onChange={(e) => {
+                setUnitFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="w-full min-w-0 min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 motion-safe:transition-colors motion-safe:duration-150"
+            >
+              <option value="">Semua Unit</option>
+              {unitOptions.map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Tapis mengikut bulan penerimaan"
+              value={bulanFilter}
+              onChange={(e) => {
+                setBulanFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="w-full min-w-0 min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 motion-safe:transition-colors motion-safe:duration-150"
+            >
+              <option value="">Semua Bulan Penerimaan</option>
+              {bulanOptions.map((ym) => (
+                <option key={ym} value={ym}>
+                  {formatMonthMY(ym)}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Tapis mengikut tarikh penerimaan"
+              value={tarikhFilter}
+              onChange={(e) => {
+                setTarikhFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="sm:col-span-2 w-full min-w-0 min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 motion-safe:transition-colors motion-safe:duration-150"
+            >
+              <option value="">Semua Tarikh Penerimaan</option>
+              {tarikhOptions.map((ymd) => (
+                <option key={ymd} value={ymd}>
+                  {formatDateMY(ymd)}
                 </option>
               ))}
             </select>
           </div>
 
-          <select
-            aria-label="Tapis mengikut unit"
-            value={unitFilter}
-            onChange={(e) => {
-              setUnitFilter(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100"
-          >
-            <option value="">Semua Unit</option>
-            {unitOptions.map((u) => (
-              <option key={u} value={u}>
-                {u}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Tapis mengikut bulan penerimaan"
-            value={bulanFilter}
-            onChange={(e) => {
-              setBulanFilter(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100"
-          >
-            <option value="">Semua Bulan Penerimaan</option>
-            {bulanOptions.map((ym) => (
-              <option key={ym} value={ym}>
-                {formatMonthMY(ym)}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Tapis mengikut tarikh penerimaan"
-            value={tarikhFilter}
-            onChange={(e) => {
-              setTarikhFilter(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100"
-          >
-            <option value="">Semua Tarikh Penerimaan</option>
-            {tarikhOptions.map((ymd) => (
-              <option key={ymd} value={ymd}>
-                {formatDateMY(ymd)}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-slate-600 dark:text-slate-300 font-semibold">
-              <span>Dari:</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-0.5 text-xs">
+            <label className="flex items-center gap-2 text-slate-600 dark:text-slate-300 font-semibold min-w-0">
+              <span className="w-12 shrink-0">Dari:</span>
               <input
                 type="date"
                 value={dateFrom}
@@ -591,11 +613,11 @@ export function AnalyticsPage({
                   setDateFrom(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="min-h-[44px] px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 tabular-nums text-slate-800 dark:text-slate-100"
+                className="flex-1 min-w-0 min-h-[44px] px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/70 tabular-nums text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 motion-safe:transition-colors motion-safe:duration-150"
               />
             </label>
-            <label className="flex items-center gap-2 text-slate-600 dark:text-slate-300 font-semibold">
-              <span>Hingga:</span>
+            <label className="flex items-center gap-2 text-slate-600 dark:text-slate-300 font-semibold min-w-0">
+              <span className="w-12 shrink-0">Hingga:</span>
               <input
                 type="date"
                 value={dateTo}
@@ -603,55 +625,66 @@ export function AnalyticsPage({
                   setDateTo(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="min-h-[44px] px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 tabular-nums text-slate-800 dark:text-slate-100"
+                className="flex-1 min-w-0 min-h-[44px] px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/70 tabular-nums text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 motion-safe:transition-colors motion-safe:duration-150"
               />
             </label>
           </div>
+        </div>
 
-          <button
-            type="button"
-            onClick={handleResetFilters}
-            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4" aria-hidden="true" />
-            <span>Set Semula</span>
-          </button>
+        <div className="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs flex flex-col gap-3 min-w-0">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5 min-h-[44px]">
+            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100 min-w-0">
+              <BarChart3
+                className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0"
+                aria-hidden="true"
+              />
+              <span className="truncate">Pecahan Rekod Mengikut Sektor</span>
+            </div>
+            <span className="font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+              {summary.breakdown.length} sektor
+            </span>
+          </div>
+          {summary.breakdown.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center rounded-xl border border-dashed border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 px-4 py-8 text-center">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Tiada data pecahan sektor bagi penapis semasa.
+              </p>
+            </div>
+          ) : (
+            <div className="flex-1 min-h-0 max-h-[296px] overflow-y-auto custom-scrollbar pr-1 space-y-2.5">
+              {summary.breakdown.map((item) => (
+                <div key={item.label} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                    <span className="text-slate-700 dark:text-slate-200 truncate min-w-0">
+                      {item.label}
+                    </span>
+                    <span className="font-mono text-slate-700 dark:text-slate-300 tabular-nums shrink-0">
+                      {item.count}
+                    </span>
+                  </div>
+                  <progress
+                    value={item.count}
+                    max={summary.maxCount}
+                    aria-label={`${item.label}: ${item.count} rekod`}
+                    className="block h-2 w-full overflow-hidden rounded-full appearance-none bg-slate-100 dark:bg-slate-800 [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-slate-100 dark:[&::-webkit-progress-bar]:bg-slate-800 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-teal-700 dark:[&::-webkit-progress-value]:bg-teal-400 [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-teal-700 dark:[&::-moz-progress-bar]:bg-teal-400"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
-      {summary.breakdown.length > 0 && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs space-y-3">
-          <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-            <BarChart3
-              className="w-4 h-4 text-teal-700 dark:text-teal-400"
-              aria-hidden="true"
-            />
-            <span>Pecahan Rekod Mengikut Sektor</span>
-          </div>
-          <div className="space-y-2.5">
-            {summary.breakdown.map((item) => (
-              <div key={item.label} className="space-y-1">
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span className="text-slate-700 dark:text-slate-200 truncate pr-2">
-                    {item.label}
-                  </span>
-                  <span className="text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
-                    {item.count}
-                  </span>
-                </div>
-                <progress
-                  value={item.count}
-                  max={summary.maxCount}
-                  aria-label={`${item.label}: ${item.count} rekod`}
-                  className="block h-2.5 w-full overflow-hidden rounded-full appearance-none bg-slate-100 dark:bg-slate-800 [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-slate-100 dark:[&::-webkit-progress-bar]:bg-slate-800 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-teal-700 dark:[&::-webkit-progress-value]:bg-teal-400 [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-teal-700 dark:[&::-moz-progress-bar]:bg-teal-400"
-                />
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+            Senarai Rekod Memo
+          </span>
+          <span className="font-mono text-[11px] font-bold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md px-2 py-0.5 tabular-nums">
+            {filteredMemos.length} REKOD
+          </span>
+        </div>
+
         {pagedMemos.length === 0 ? (
           <EmptyState
             icon={FileText}
@@ -660,22 +693,22 @@ export function AnalyticsPage({
           />
         ) : (
           <div className="overflow-x-auto custom-scrollbar">
-            <table className="w-full text-left border-collapse min-w-[1160px]">
+            <table className="w-full text-left border-collapse min-w-[1180px]">
               <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] uppercase tracking-wider font-bold border-b border-slate-200 dark:border-slate-700">
                 <tr>
-                  <th className="p-3 w-12 text-center">Bil</th>
-                  <th className="p-3 w-36">Tarikh Penerimaan</th>
-                  <th className="p-3 w-44">No.Fail Kementerian Ibu Pejabat</th>
-                  <th className="p-3 w-36">Nombor-Nombor Yang Lain</th>
-                  <th className="p-3 w-28">Tarikh Surat</th>
-                  <th className="p-3 w-44">Daripada Siapa</th>
-                  <th className="p-3 min-w-[200px]">Perkara</th>
-                  <th className="p-3 w-52">Dirujukkan Kepada</th>
-                  <th className="p-3 w-36 text-center">Status</th>
-                  <th className="p-3 w-40 text-center">Tindakan</th>
+                  <th className="px-2.5 py-2.5 w-12 text-center">Bil</th>
+                  <th className="px-2.5 py-2.5 w-36">Tarikh Penerimaan</th>
+                  <th className="px-2.5 py-2.5 w-48">No.Fail Kementerian Ibu Pejabat</th>
+                  <th className="px-2.5 py-2.5 w-36">Nombor-Nombor Yang Lain</th>
+                  <th className="px-2.5 py-2.5 w-28">Tarikh Surat</th>
+                  <th className="px-2.5 py-2.5 w-44">Daripada Siapa</th>
+                  <th className="px-2.5 py-2.5 min-w-[200px]">Perkara</th>
+                  <th className="px-2.5 py-2.5 w-52">Dirujukkan Kepada</th>
+                  <th className="px-2.5 py-2.5 w-36 text-center">Status</th>
+                  <th className="px-2.5 py-2.5 w-44 text-center">Tindakan</th>
                 </tr>
               </thead>
-              <tbody className="text-xs divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="text-xs divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
                 {pagedMemos.map((memo, idx) => {
                   const rowNum = (safePage - 1) * PAGE_SIZE + idx + 1;
                   const pending = isPendingManagerMemo(memo);
@@ -688,24 +721,24 @@ export function AnalyticsPage({
                     <tr
                       key={memo.id}
                       onClick={canSelect ? () => onSelectMemo(memo) : undefined}
-                      className={`transition-colors duration-150 ${
+                      className={`motion-safe:transition-colors motion-safe:duration-150 ${
                         canSelect
                           ? 'hover:bg-teal-50/60 dark:hover:bg-teal-950/30 cursor-pointer'
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                       }`}
                     >
-                      <td className="p-3 align-top text-center font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                      <td className="px-2.5 py-2.5 align-top text-center font-mono font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
                         {rowNum}
                       </td>
-                      <td className="p-3 align-top tabular-nums">
-                        <div className="font-bold text-slate-800 dark:text-slate-100">
+                      <td className="px-2.5 py-2.5 align-top tabular-nums">
+                        <div className="font-bold text-slate-900 dark:text-slate-100">
                           {formatDateMY(memo.tarikh_terima)}
                         </div>
-                        <div className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 mt-0.5">
+                        <div className="font-mono text-[11px] font-semibold text-teal-700 dark:text-teal-400 mt-0.5 tabular-nums">
                           {memo.masa_rekod || '-'}
                         </div>
                       </td>
-                      <td className="p-3 align-top break-words">
+                      <td className="px-2.5 py-2.5 align-top break-words">
                         {canSelect ? (
                           <button
                             type="button"
@@ -714,29 +747,29 @@ export function AnalyticsPage({
                               onSelectMemo(memo);
                             }}
                             aria-label={`Lihat butiran ${refLabel}`}
-                            className="min-h-[44px] inline-flex items-center text-left font-bold text-slate-800 dark:text-slate-100 hover:text-teal-700 dark:hover:text-teal-300 hover:underline transition-colors duration-150 rounded-lg cursor-pointer"
+                            className="min-h-[44px] inline-flex items-center text-left font-mono font-bold text-slate-900 dark:text-slate-100 hover:text-teal-700 dark:hover:text-teal-400 hover:underline motion-safe:transition-colors motion-safe:duration-150 rounded-lg cursor-pointer tabular-nums"
                           >
                             {refLabel}
                           </button>
                         ) : (
-                          <span className="font-bold text-slate-800 dark:text-slate-100">
+                          <span className="font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums">
                             {refLabel}
                           </span>
                         )}
                       </td>
-                      <td className="p-3 align-top text-slate-600 dark:text-slate-300 break-words">
+                      <td className="px-2.5 py-2.5 align-top font-mono text-[11px] text-slate-600 dark:text-slate-300 break-words tabular-nums">
                         {memo.no_tambahan || '-'}
                       </td>
-                      <td className="p-3 align-top tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                      <td className="px-2.5 py-2.5 align-top tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap">
                         {formatDateMY(memo.tarikh_surat)}
                       </td>
-                      <td className="p-3 align-top text-slate-700 dark:text-slate-200 break-words">
+                      <td className="px-2.5 py-2.5 align-top text-slate-700 dark:text-slate-200 break-words">
                         {memo.dari || '-'}
                       </td>
-                      <td className="p-3 align-top font-bold text-slate-800 dark:text-slate-100 leading-snug break-words">
+                      <td className="px-2.5 py-2.5 align-top font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
                         {memo.tajuk_program || '-'}
                       </td>
-                      <td className="p-3 align-top space-y-1.5">
+                      <td className="px-2.5 py-2.5 align-top space-y-1.5">
                         <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border border-teal-200 dark:border-teal-800 break-words">
                           {stripSektorCode(memo.sektor) || '-'}
                         </span>
@@ -744,7 +777,7 @@ export function AnalyticsPage({
                           {memo.nama_penerima || '-'}
                         </div>
                       </td>
-                      <td className="p-3 align-top text-center">
+                      <td className="px-2.5 py-2.5 align-top text-center">
                         {pending ? (
                           <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-200 border border-amber-200 dark:border-amber-800 whitespace-nowrap">
                             Menunggu Pengurusan
@@ -755,7 +788,7 @@ export function AnalyticsPage({
                           </span>
                         )}
                       </td>
-                      <td className="p-3 align-top text-center">
+                      <td className="px-2.5 py-2.5 align-top text-center">
                         <div className="flex flex-col items-center gap-1.5">
                           {hasSafeFile ? (
                             <a
@@ -763,7 +796,7 @@ export function AnalyticsPage({
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={(e) => e.stopPropagation()}
-                              className="w-full min-h-[44px] px-3 py-1.5 rounded-lg text-[11px] font-bold bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800 transition-colors duration-150 inline-flex items-center justify-center gap-1"
+                              className="w-full min-h-[44px] px-3 py-1.5 rounded-lg text-[11px] font-bold bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] inline-flex items-center justify-center gap-1"
                             >
                               <span>Buka</span>
                               <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -784,7 +817,7 @@ export function AnalyticsPage({
                                   setMemoModalOpen(true);
                                 }}
                                 aria-label={`Edit memo ${memo.id}`}
-                                className="flex-1 min-h-[44px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-teal-100 text-teal-800 dark:bg-slate-800 dark:hover:bg-teal-950/60 dark:text-teal-300 border border-slate-200 dark:border-slate-700 transition-colors duration-150 inline-flex items-center justify-center gap-1 cursor-pointer"
+                                className="flex-1 min-h-[44px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-teal-100 text-teal-800 dark:bg-slate-800 dark:hover:bg-teal-950/60 dark:text-teal-300 border border-slate-200 dark:border-slate-700 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] inline-flex items-center justify-center gap-1 cursor-pointer"
                               >
                                 <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                 <span>Edit</span>
@@ -797,7 +830,7 @@ export function AnalyticsPage({
                                   handleDeleteMemo(memo);
                                 }}
                                 aria-label={`Padam memo ${memo.id}`}
-                                className="flex-1 min-h-[44px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-900/70 dark:text-red-300 border border-red-200 dark:border-red-800 inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                className="flex-1 min-h-[44px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-900/70 dark:text-red-300 border border-red-200 dark:border-red-800 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                               >
                                 {isDeleting ? (
                                   <Loader2

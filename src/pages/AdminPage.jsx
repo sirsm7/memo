@@ -65,6 +65,7 @@ import {
   scanMemosForSpelling,
   subscribeSpellcheckUpdates
 } from '../lib/spellcheck/service.js';
+import { invokeStaffProxy } from '../lib/user-auth.js';
 import { AdminSpellcheckTab } from './AdminSpellcheckTab.jsx';
 
 const MEMO_PAGE_SIZE = 20;
@@ -77,6 +78,12 @@ function normalizeSectionKey(rawValue) {
     return upper;
   }
   return 'MEMO';
+}
+
+function toTimeInputValue(rawValue) {
+  const clean = String(rawValue || '').trim();
+  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::\d{2})?$/.exec(clean);
+  return match ? `${match[1]}:${match[2]}` : clean;
 }
 
 function sortAdminRows(rows, column, direction) {
@@ -105,13 +112,13 @@ function sortAdminRows(rows, column, direction) {
 function getRoleBadgeClass(role) {
   const upper = normalizeRole(role);
   if (upper === 'SUPER ADMIN') {
-    return 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/70 dark:text-purple-200 dark:border-purple-800';
+    return 'bg-teal-700 text-white border-teal-700 dark:bg-teal-400 dark:text-slate-950 dark:border-teal-400';
   }
   if (upper === 'TPPD') {
-    return 'bg-teal-100 text-teal-800 border-teal-200 dark:bg-teal-950/70 dark:text-teal-200 dark:border-teal-800';
+    return 'bg-teal-50 text-teal-800 border-teal-200 dark:bg-teal-950/60 dark:text-teal-300 dark:border-teal-800';
   }
   if (upper === 'PERAKAM') {
-    return 'bg-amber-100 text-amber-900 border-amber-200 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-800';
+    return 'bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-800';
   }
   return 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700';
 }
@@ -457,9 +464,8 @@ export function AdminPage({
     noRujukan: memo.no_rujukan || 'TIADA',
     tajukProgram: memo.tajuk_program || '',
     tarikhTerima: String(memo.tarikh_terima || '').split('T')[0].trim(),
-    masaRekod: memo.masa_rekod || '08:00',
-    fileUrl: memo.file_url || 'Tiada Salinan',
-    perakamEmail: session?.email || ''
+    masaRekod: toTimeInputValue(memo.masa_rekod) || '08:00',
+    fileUrl: memo.file_url || 'Tiada Salinan'
   });
 
   const handleSyncSingleCalendar = async (memo) => {
@@ -495,10 +501,6 @@ export function AdminPage({
     setBusyRowKey(rowKey);
     try {
       await getEnvReady();
-      const client = getSupabase();
-      if (!client || typeof client.from !== 'function') {
-        throw new Error('Klien Supabase belum sedia.');
-      }
 
       const notifyRes = await notifyMemoGas(buildNotifyPayloadForMemo(memo));
       const newEventId = String(notifyRes?.calendarEventId || '').trim();
@@ -508,20 +510,27 @@ export function AdminPage({
         );
       }
 
-      const { error } = await client
-        .from('memo_rekod')
-        .update({ calendar_event_id: newEventId })
-        .eq('id', memo.id);
-      if (error) throw error;
+      await invokeStaffProxy(
+        'memo_update_calendar',
+        {
+          id: memo.id,
+          calendar_event_id: newEventId
+        },
+        { emitUnauthorized: true }
+      );
 
       await CacheService.clearStore('memo_rekod').catch(() => {});
       notifyCalendarIframeRefresh();
-      showSuccess(`Acara kalendar rekod #${memo.id} berjaya disegerakkan.`);
+      if (mountedRef.current) {
+        showSuccess(`Acara kalendar rekod #${memo.id} berjaya disegerakkan.`);
+      }
       await triggerRefresh();
     } catch (err) {
-      showError(
-        `Gagal menyegerak kalendar #${memo.id}: ${err?.message || 'Ralat tidak diketahui.'}`
-      );
+      if (mountedRef.current && err?.status !== 401) {
+        showError(
+          `Gagal menyegerak kalendar #${memo.id}: ${err?.message || 'Ralat tidak diketahui.'}`
+        );
+      }
     } finally {
       if (mountedRef.current) setBusyRowKey(null);
     }
@@ -538,11 +547,7 @@ export function AdminPage({
     const cleanedCalId = rawCalId.startsWith('PENDING_')
       ? rawCalId.slice('PENDING_'.length).trim()
       : rawCalId;
-    const shouldCallGas = Boolean(
-      cleanedCalId &&
-        cleanedCalId !== 'SYNC' &&
-        !cleanedCalId.startsWith('RESOLVED')
-    );
+    const shouldCallGas = isDeletableCalendarEventId(cleanedCalId);
 
     if (shouldCallGas && !isGasConfigured()) {
       showError(
@@ -567,29 +572,32 @@ export function AdminPage({
     setBusyRowKey(rowKey);
     try {
       await getEnvReady();
-      const client = getSupabase();
-      if (!client || typeof client.from !== 'function') {
-        throw new Error('Klien Supabase belum sedia.');
-      }
 
       if (shouldCallGas) {
         await deleteCalendarEventGas(cleanedCalId);
       }
 
-      const { error } = await client
-        .from('memo_rekod')
-        .update({ calendar_event_id: null })
-        .eq('id', memo.id);
-      if (error) throw error;
+      await invokeStaffProxy(
+        'memo_update_calendar',
+        {
+          id: memo.id,
+          calendar_event_id: null
+        },
+        { emitUnauthorized: true }
+      );
 
       await CacheService.clearStore('memo_rekod').catch(() => {});
       notifyCalendarIframeRefresh();
-      showSuccess(`Acara kalendar rekod #${memo.id} berjaya dipadam.`);
+      if (mountedRef.current) {
+        showSuccess(`Acara kalendar rekod #${memo.id} berjaya dipadam.`);
+      }
       await triggerRefresh();
     } catch (err) {
-      showError(
-        `Gagal memadam kalendar #${memo.id}: ${err?.message || 'Ralat tidak diketahui.'}`
-      );
+      if (mountedRef.current && err?.status !== 401) {
+        showError(
+          `Gagal memadam kalendar #${memo.id}: ${err?.message || 'Ralat tidak diketahui.'}`
+        );
+      }
     } finally {
       if (mountedRef.current) setBusyRowKey(null);
     }
@@ -637,12 +645,11 @@ export function AdminPage({
       text: `Menyediakan penyegerakan kalendar (${total} rekod)...`
     });
 
+    let fatalAuthError = '';
+    let fatalForbiddenError = '';
+
     try {
       await getEnvReady();
-      const client = getSupabase();
-      if (!client || typeof client.from !== 'function') {
-        throw new Error('Klien Supabase belum sedia.');
-      }
 
       for (let i = 0; i < total; i += 1) {
         const memo = targets[i];
@@ -666,14 +673,30 @@ export function AdminPage({
             throw new Error('ID acara kalendar kosong.');
           }
 
-          const { error } = await client
-            .from('memo_rekod')
-            .update({ calendar_event_id: newEventId })
-            .eq('id', memo.id);
-          if (error) throw error;
+          await invokeStaffProxy(
+            'memo_update_calendar',
+            {
+              id: memo.id,
+              calendar_event_id: newEventId
+            },
+            { emitUnauthorized: true }
+          );
 
           successCount += 1;
         } catch (itemErr) {
+          if (itemErr?.status === 401) {
+            fatalAuthError =
+              itemErr.message || 'Sesi anda telah tamat. Sila log masuk semula.';
+            failCount += total - i;
+            break;
+          }
+          if (itemErr?.status === 403) {
+            fatalForbiddenError =
+              itemErr.message ||
+              'Peranan akaun anda tidak dibenarkan untuk tindakan ini.';
+            failCount += total - i;
+            break;
+          }
           failCount += 1;
           failedItems.push(
             `#${memo.id} (${memo.no_rujukan || 'TIADA'}): ${itemErr?.message || 'Ralat'}`
@@ -696,6 +719,15 @@ export function AdminPage({
         await triggerRefresh();
       }
 
+      if (!mountedRef.current || fatalAuthError) {
+        return;
+      }
+
+      if (fatalForbiddenError) {
+        showError(fatalForbiddenError);
+        return;
+      }
+
       if (failCount > 0) {
         showWarning(
           `Segerak pukal selesai: ${successCount}/${total} berjaya, ${failCount} gagal.`
@@ -710,9 +742,11 @@ export function AdminPage({
         showSuccess(`Semua ${successCount} acara kalendar berjaya disegerakkan.`);
       }
     } catch (err) {
-      showError(
-        `Segerak kalendar pukal gagal: ${err?.message || 'Ralat tidak diketahui.'}`
-      );
+      if (mountedRef.current) {
+        showError(
+          `Segerak kalendar pukal gagal: ${err?.message || 'Ralat tidak diketahui.'}`
+        );
+      }
     } finally {
       batchRunningRef.current = false;
       if (mountedRef.current) {
@@ -763,12 +797,11 @@ export function AdminPage({
       text: `Menyediakan pemadaman kalendar (${total} rekod)...`
     });
 
+    let fatalAuthError = '';
+    let fatalForbiddenError = '';
+
     try {
       await getEnvReady();
-      const client = getSupabase();
-      if (!client || typeof client.from !== 'function') {
-        throw new Error('Klien Supabase belum sedia.');
-      }
 
       for (let i = 0; i < total; i += 1) {
         const memo = targets[i];
@@ -784,14 +817,30 @@ export function AdminPage({
 
         try {
           await deleteCalendarEventGas(eventId);
-          const { error } = await client
-            .from('memo_rekod')
-            .update({ calendar_event_id: null })
-            .eq('id', memo.id);
-          if (error) throw error;
+          await invokeStaffProxy(
+            'memo_update_calendar',
+            {
+              id: memo.id,
+              calendar_event_id: null
+            },
+            { emitUnauthorized: true }
+          );
 
           successCount += 1;
         } catch (itemErr) {
+          if (itemErr?.status === 401) {
+            fatalAuthError =
+              itemErr.message || 'Sesi anda telah tamat. Sila log masuk semula.';
+            failCount += total - i;
+            break;
+          }
+          if (itemErr?.status === 403) {
+            fatalForbiddenError =
+              itemErr.message ||
+              'Peranan akaun anda tidak dibenarkan untuk tindakan ini.';
+            failCount += total - i;
+            break;
+          }
           failCount += 1;
           failedItems.push(
             `#${memo.id} (${memo.no_rujukan || 'TIADA'}): ${itemErr?.message || 'Ralat'}`
@@ -814,6 +863,15 @@ export function AdminPage({
         await triggerRefresh();
       }
 
+      if (!mountedRef.current || fatalAuthError) {
+        return;
+      }
+
+      if (fatalForbiddenError) {
+        showError(fatalForbiddenError);
+        return;
+      }
+
       if (failCount > 0) {
         showWarning(
           `Padam pukal selesai: ${successCount}/${total} berjaya, ${failCount} gagal.`
@@ -828,9 +886,11 @@ export function AdminPage({
         showSuccess(`Semua ${successCount} acara kalendar berjaya dipadam.`);
       }
     } catch (err) {
-      showError(
-        `Padam kalendar pukal gagal: ${err?.message || 'Ralat tidak diketahui.'}`
-      );
+      if (mountedRef.current) {
+        showError(
+          `Padam kalendar pukal gagal: ${err?.message || 'Ralat tidak diketahui.'}`
+        );
+      }
     } finally {
       batchRunningRef.current = false;
       if (mountedRef.current) {
@@ -860,33 +920,31 @@ export function AdminPage({
     setBusyRowKey(rowKey);
     try {
       await getEnvReady();
-      const client = getSupabase();
-      if (!client || typeof client.from !== 'function') {
-        throw new Error('Klien Supabase belum sedia.');
-      }
+
+      await invokeStaffProxy(
+        'memo_delete',
+        { id: memo.id },
+        { emitUnauthorized: true }
+      );
 
       const rawCalId = String(memo.calendar_event_id || '').trim();
       const calId = rawCalId.startsWith('PENDING_')
         ? rawCalId.slice('PENDING_'.length).trim()
         : rawCalId;
-      if (
-        calId &&
-        calId !== 'SYNC' &&
-        !calId.startsWith('RESOLVED') &&
-        isGasConfigured()
-      ) {
+      if (isDeletableCalendarEventId(calId) && isGasConfigured()) {
         await deleteCalendarEventGas(calId).catch(() => {});
       }
 
-      const { error } = await client.from('memo_rekod').delete().eq('id', memo.id);
-      if (error) throw error;
-
       await CacheService.clearStore('memo_rekod').catch(() => {});
       notifyCalendarIframeRefresh();
-      showSuccess(`Rekod memo #${memo.id} berjaya dipadam.`);
+      if (mountedRef.current) {
+        showSuccess(`Rekod memo #${memo.id} berjaya dipadam.`);
+      }
       await triggerRefresh();
     } catch (err) {
-      showError(`Gagal memadam memo: ${err?.message || 'Ralat pangkalan data.'}`);
+      if (mountedRef.current && err?.status !== 401) {
+        showError(`Gagal memadam memo: ${err?.message || 'Ralat pangkalan data.'}`);
+      }
     } finally {
       if (mountedRef.current) setBusyRowKey(null);
     }
@@ -913,19 +971,22 @@ export function AdminPage({
     setBusyRowKey(rowKey);
     try {
       await getEnvReady();
-      const client = getSupabase();
-      if (!client || typeof client.from !== 'function') {
-        throw new Error('Klien Supabase belum sedia.');
-      }
 
-      const { error } = await client.from('memo_pegawai').delete().eq('id', pegawai.id);
-      if (error) throw error;
+      await invokeStaffProxy(
+        'pegawai_delete',
+        { id: pegawai.id },
+        { emitUnauthorized: true }
+      );
 
       await CacheService.clearStore('memo_pegawai').catch(() => {});
-      showSuccess('Profil pegawai berjaya dipadam.');
+      if (mountedRef.current) {
+        showSuccess('Profil pegawai berjaya dipadam.');
+      }
       await triggerRefresh();
     } catch (err) {
-      showError(`Gagal memadam pegawai: ${err?.message || 'Ralat pangkalan data.'}`);
+      if (mountedRef.current && err?.status !== 401) {
+        showError(`Gagal memadam pegawai: ${err?.message || 'Ralat pangkalan data.'}`);
+      }
     } finally {
       if (mountedRef.current) setBusyRowKey(null);
     }
@@ -1097,13 +1158,13 @@ export function AdminPage({
       : 0;
 
   return (
-    <section className="p-5 sm:p-8 space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-700 pb-4">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">
+    <section className="p-5 sm:p-8 space-y-5 fade-in-panel">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
+        <div className="min-w-0">
+          <p className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400">
             Konsol Pentadbir • {session?.role}
           </p>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
             Penyelenggaraan Sistem Memo@AG
           </h1>
         </div>
@@ -1113,7 +1174,7 @@ export function AdminPage({
             type="button"
             onClick={triggerRefresh}
             disabled={isRefreshing || isProcessingBatch}
-            className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center gap-1.5 shadow-xs motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-50"
           >
             <RefreshCw
               className={`w-4 h-4 ${isRefreshing ? 'animate-spin motion-reduce:animate-none' : ''}`}
@@ -1126,7 +1187,7 @@ export function AdminPage({
               type="button"
               disabled={isProcessingBatch}
               onClick={onBack}
-              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1.5 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-50"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               <span>Menu Utama</span>
@@ -1135,10 +1196,66 @@ export function AdminPage({
         </div>
       </div>
 
+      <ul
+        aria-label="Ringkasan statistik pentadbir"
+        className="flex items-stretch gap-2.5 overflow-x-auto scrollbar-none snap-x snap-mandatory lg:grid lg:grid-cols-4 lg:overflow-visible"
+      >
+        <li className="snap-start shrink-0 min-w-[144px] rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 px-4 py-3 shadow-xs tabular-nums">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+            Rekod Memo
+          </span>
+          <span className="text-xl font-extrabold text-slate-900 dark:text-slate-100 mt-0.5 block">
+            {safeMemos.length}
+          </span>
+        </li>
+        <li
+          className={`snap-start shrink-0 min-w-[144px] rounded-2xl border px-4 py-3 shadow-xs tabular-nums ${
+            unsyncedCalendarMemos.length > 0
+              ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/80'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+          }`}
+        >
+          <span
+            className={`text-[11px] font-bold uppercase tracking-wider block ${
+              unsyncedCalendarMemos.length > 0
+                ? 'text-amber-800 dark:text-amber-300'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            Tanpa Kalendar
+          </span>
+          <span
+            className={`text-xl font-extrabold mt-0.5 block ${
+              unsyncedCalendarMemos.length > 0
+                ? 'text-amber-900 dark:text-amber-100'
+                : 'text-teal-700 dark:text-teal-400'
+            }`}
+          >
+            {unsyncedCalendarMemos.length}
+          </span>
+        </li>
+        <li className="snap-start shrink-0 min-w-[144px] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-4 py-3 shadow-xs tabular-nums">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+            Pegawai
+          </span>
+          <span className="text-xl font-extrabold text-slate-900 dark:text-slate-100 mt-0.5 block">
+            {pegawaiList.length}
+          </span>
+        </li>
+        <li className="snap-start shrink-0 min-w-[144px] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-4 py-3 shadow-xs tabular-nums">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+            Akses Sistem
+          </span>
+          <span className="text-xl font-extrabold text-teal-700 dark:text-teal-400 mt-0.5 block">
+            {admins.length}
+          </span>
+        </li>
+      </ul>
+
       <div
         role="tablist"
         aria-label="Tab Konsol Pentadbir"
-        className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-700 pb-3"
+        className="flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-none snap-x snap-mandatory sm:flex-wrap sm:overflow-visible border-b border-slate-200 dark:border-slate-800 pb-3"
       >
         {tabs.map((tab) => {
           const isSelected = activeTab === tab.id;
@@ -1154,9 +1271,9 @@ export function AdminPage({
               aria-selected={isSelected}
               aria-controls={panelId}
               onClick={() => handleTabSelect(tab.id)}
-              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-colors duration-150 cursor-pointer tabular-nums inline-flex items-center gap-2 disabled:opacity-50 ${
+              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold snap-start shrink-0 whitespace-nowrap motion-safe:transition-colors motion-safe:duration-150 cursor-pointer tabular-nums inline-flex items-center gap-2 disabled:opacity-50 ${
                 isSelected
-                  ? 'bg-teal-700 text-white shadow-xs'
+                  ? 'bg-teal-700 text-white dark:bg-teal-400 dark:text-slate-950 shadow-xs'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
               }`}
             >
@@ -1211,8 +1328,8 @@ export function AdminPage({
             </div>
           )}
 
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div className="relative flex-1 max-w-md">
                 <Search
                   className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1228,7 +1345,7 @@ export function AdminPage({
                     setMemoPage(1);
                   }}
                   placeholder="Cari rujukan, tajuk, sektor, PIC..."
-                  className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-100 disabled:opacity-50"
+                  className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 motion-safe:transition-colors motion-safe:duration-150 disabled:opacity-50"
                 />
               </div>
 
@@ -1241,7 +1358,7 @@ export function AdminPage({
                     unsyncedCalendarMemos.length === 0
                   }
                   onClick={handleBatchSyncCalendar}
-                  className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed tabular-nums"
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs inline-flex items-center gap-1.5 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed tabular-nums"
                 >
                   <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>Segerak Kalendar</span>
@@ -1258,7 +1375,7 @@ export function AdminPage({
                     deletableCalendarMemos.length === 0
                   }
                   onClick={handleBatchDeleteCalendar}
-                  className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed tabular-nums"
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white shadow-xs inline-flex items-center gap-1.5 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed tabular-nums"
                 >
                   <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>Padam Kalendar</span>
@@ -1267,8 +1384,8 @@ export function AdminPage({
                   </span>
                 </button>
 
-                <span className="text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums px-1">
-                  {filteredMemos.length} rekod sepadan
+                <span className="font-mono text-[11px] font-bold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md px-2 py-1 tabular-nums">
+                  {filteredMemos.length} REKOD
                 </span>
               </div>
             </div>
@@ -1285,50 +1402,50 @@ export function AdminPage({
                   <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] uppercase tracking-wider font-bold border-b border-slate-200 dark:border-slate-700">
                     <tr>
                       <th
-                        className="p-2 w-20"
+                        className="px-2 py-1.5 w-20"
                         aria-sort={getAriaSort(memoSort, 'id')}
                       >
                         <button
                           type="button"
                           onClick={() => toggleMemoSort('id')}
-                          className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-300 transition-colors duration-150 cursor-pointer"
+                          className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-400 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
                         >
                           <span>ID</span>
                           <SortIndicator sortState={memoSort} column="id" />
                         </button>
                       </th>
                       <th
-                        className="p-2 min-w-[240px]"
+                        className="px-2 py-1.5 min-w-[240px]"
                         aria-sort={getAriaSort(memoSort, 'no_rujukan')}
                       >
                         <button
                           type="button"
                           onClick={() => toggleMemoSort('no_rujukan')}
-                          className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-300 transition-colors duration-150 cursor-pointer"
+                          className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-400 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
                         >
                           <span>Rujukan &amp; Tajuk Surat</span>
                           <SortIndicator sortState={memoSort} column="no_rujukan" />
                         </button>
                       </th>
                       <th
-                        className="p-2 w-36"
+                        className="px-2 py-1.5 w-36"
                         aria-sort={getAriaSort(memoSort, 'tarikh_terima')}
                       >
                         <button
                           type="button"
                           onClick={() => toggleMemoSort('tarikh_terima')}
-                          className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-300 transition-colors duration-150 cursor-pointer"
+                          className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-400 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
                         >
                           <span>Tarikh &amp; Masa</span>
                           <SortIndicator sortState={memoSort} column="tarikh_terima" />
                         </button>
                       </th>
-                      <th className="p-3 w-48">Sektor / Unit</th>
-                      <th className="p-3 w-44 text-center">Tindakan Kalendar</th>
-                      <th className="p-3 w-36 text-center">Tindakan</th>
+                      <th className="px-2.5 py-2.5 w-48">Sektor / Unit</th>
+                      <th className="px-2.5 py-2.5 w-44 text-center">Tindakan Kalendar</th>
+                      <th className="px-2.5 py-2.5 w-36 text-center">Tindakan</th>
                     </tr>
                   </thead>
-                  <tbody className="text-xs divide-y divide-slate-100 dark:divide-slate-800">
+                  <tbody className="text-xs divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
                     {pagedMemos.map((memo) => {
                       const rawCalId = String(memo.calendar_event_id || '').trim();
                       const hasCalendar = Boolean(rawCalId);
@@ -1339,13 +1456,13 @@ export function AdminPage({
                       return (
                         <tr
                           key={memo.id}
-                          className="hover:bg-slate-50 dark:hover:bg-slate-800/50 align-top"
+                          className="hover:bg-slate-50 dark:hover:bg-slate-800/50 motion-safe:transition-colors motion-safe:duration-150 align-top"
                         >
-                          <td className="p-3 font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                          <td className="px-2.5 py-2.5 font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                             #{memo.id}
                           </td>
-                          <td className="p-3 max-w-md space-y-1">
-                            <div className="font-bold text-slate-800 dark:text-slate-100 break-words">
+                          <td className="px-2.5 py-2.5 max-w-md space-y-1">
+                            <div className="font-mono font-bold text-slate-900 dark:text-slate-100 break-words tabular-nums">
                               {memo.no_rujukan || 'TIADA'}
                             </div>
                             <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 break-words">
@@ -1359,22 +1476,22 @@ export function AdminPage({
                                 href={memo.file_url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex min-h-[44px] items-center gap-1 text-[11px] font-bold text-teal-700 dark:text-teal-300 hover:underline transition-colors duration-150"
+                                className="inline-flex min-h-[44px] items-center gap-1 text-[11px] font-bold text-teal-700 dark:text-teal-400 hover:underline motion-safe:transition-colors motion-safe:duration-150"
                               >
                                 <span>Dokumen</span>
                                 <ExternalLink className="w-3 h-3" aria-hidden="true" />
                               </a>
                             )}
                           </td>
-                          <td className="p-3 tabular-nums">
-                            <div className="font-bold text-slate-800 dark:text-slate-100">
+                          <td className="px-2.5 py-2.5 tabular-nums">
+                            <div className="font-bold text-slate-900 dark:text-slate-100">
                               {formatDateMY(memo.tarikh_terima)}
                             </div>
-                            <div className="text-[11px] font-bold text-teal-700 dark:text-teal-300 mt-0.5">
+                            <div className="font-mono text-[11px] font-bold text-teal-700 dark:text-teal-400 mt-0.5 tabular-nums">
                               {memo.masa_rekod || '-'}
                             </div>
                           </td>
-                          <td className="p-3">
+                          <td className="px-2.5 py-2.5">
                             <div className="font-semibold text-slate-700 dark:text-slate-200 break-words">
                               {stripSektorCode(memo.sektor) || '-'}
                             </div>
@@ -1382,7 +1499,7 @@ export function AdminPage({
                               {memo.unit || '-'}
                             </div>
                           </td>
-                          <td className="p-3 text-center">
+                          <td className="px-2.5 py-2.5 text-center">
                             {hasCalendar ? (
                               <button
                                 type="button"
@@ -1393,7 +1510,7 @@ export function AdminPage({
                                     ? 'Rekod RESOLVED — kosongkan ID tanpa memadam acara luaran'
                                     : 'Padam acara daripada Google Calendar'
                                 }
-                                className="min-h-[44px] w-full px-2.5 py-2 rounded-lg text-[11px] font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-900/70 dark:text-red-300 border border-red-200 dark:border-red-800 inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                className="min-h-[44px] w-full px-2.5 py-2 rounded-lg text-[11px] font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-900/70 dark:text-red-300 border border-red-200 dark:border-red-800 inline-flex items-center justify-center gap-1 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                               >
                                 {isRowCalDeleting ? (
                                   <Loader2
@@ -1410,7 +1527,7 @@ export function AdminPage({
                                 type="button"
                                 disabled={isMemoActionsLocked || !dbConnected}
                                 onClick={() => handleSyncSingleCalendar(memo)}
-                                className="min-h-[44px] w-full px-2.5 py-2 rounded-lg text-[11px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/70 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                className="min-h-[44px] w-full px-2.5 py-2 rounded-lg text-[11px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/70 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 inline-flex items-center justify-center gap-1 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                               >
                                 {isRowCalSyncing ? (
                                   <Loader2
@@ -1424,7 +1541,7 @@ export function AdminPage({
                               </button>
                             )}
                           </td>
-                          <td className="p-3 text-center">
+                          <td className="px-2.5 py-2.5 text-center">
                             <div className="inline-flex items-center gap-1.5">
                               <button
                                 type="button"
@@ -1434,7 +1551,7 @@ export function AdminPage({
                                   setMemoModalOpen(true);
                                 }}
                                 aria-label={`Sunting memo ${memo.id}`}
-                                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 transition-colors duration-150 cursor-pointer disabled:opacity-40"
+                                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-40"
                               >
                                 <Pencil className="w-4 h-4" aria-hidden="true" />
                               </button>
@@ -1443,7 +1560,7 @@ export function AdminPage({
                                 disabled={isMemoActionsLocked}
                                 onClick={() => handleDeleteMemo(memo)}
                                 aria-label={`Padam memo ${memo.id}`}
-                                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 cursor-pointer disabled:opacity-40"
+                                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-900/70 dark:text-red-300 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-40"
                               >
                                 {isRowDeleting ? (
                                   <Loader2
@@ -1481,9 +1598,9 @@ export function AdminPage({
           id={`${baseId}-panel-PEGAWAI`}
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-PEGAWAI`}
-          className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden"
+          className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden"
         >
-          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-md">
               <Search
                 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1498,7 +1615,7 @@ export function AdminPage({
                   setPegawaiPage(1);
                 }}
                 placeholder="Cari nama, sektor, unit, emel..."
-                className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-100"
+                className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 motion-safe:transition-colors motion-safe:duration-150"
               />
             </div>
 
@@ -1508,7 +1625,7 @@ export function AdminPage({
                 setEditingPegawai(null);
                 setPegawaiModalOpen(true);
               }}
-              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white dark:bg-teal-400 dark:hover:bg-teal-300 dark:text-slate-950 shadow-xs inline-flex items-center gap-1.5 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer self-start sm:self-auto"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
               <span>Tambah Pegawai</span>
@@ -1527,45 +1644,45 @@ export function AdminPage({
                 <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] uppercase tracking-wider font-bold border-b border-slate-200 dark:border-slate-700">
                   <tr>
                     <th
-                      className="p-2"
+                      className="px-2 py-1.5"
                       aria-sort={getAriaSort(pegawaiSort, 'nama')}
                     >
                       <button
                         type="button"
                         onClick={() => togglePegawaiSort('nama')}
-                        className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-300 transition-colors duration-150 cursor-pointer"
+                        className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-400 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
                       >
                         <span>Nama Pegawai</span>
                         <SortIndicator sortState={pegawaiSort} column="nama" />
                       </button>
                     </th>
                     <th
-                      className="p-2"
+                      className="px-2 py-1.5"
                       aria-sort={getAriaSort(pegawaiSort, 'sektor')}
                     >
                       <button
                         type="button"
                         onClick={() => togglePegawaiSort('sektor')}
-                        className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-300 transition-colors duration-150 cursor-pointer"
+                        className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-400 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
                       >
                         <span>Sektor / Unit</span>
                         <SortIndicator sortState={pegawaiSort} column="sektor" />
                       </button>
                     </th>
                     <th
-                      className="p-2"
+                      className="px-2 py-1.5"
                       aria-sort={getAriaSort(pegawaiSort, 'emel_rasmi')}
                     >
                       <button
                         type="button"
                         onClick={() => togglePegawaiSort('emel_rasmi')}
-                        className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-300 transition-colors duration-150 cursor-pointer"
+                        className="min-h-[44px] w-full px-1 inline-flex items-center gap-1 uppercase hover:text-teal-700 dark:hover:text-teal-400 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
                       >
                         <span>Emel Rasmi</span>
                         <SortIndicator sortState={pegawaiSort} column="emel_rasmi" />
                       </button>
                     </th>
-                    <th className="p-3 text-center w-36">Tindakan</th>
+                    <th className="px-2.5 py-2.5 text-center w-36">Tindakan</th>
                   </tr>
                 </thead>
                 <tbody className="text-xs divide-y divide-slate-100 dark:divide-slate-800">
@@ -1574,12 +1691,12 @@ export function AdminPage({
                     return (
                       <tr
                         key={p.id}
-                        className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                        className="hover:bg-slate-50 dark:hover:bg-slate-800/50 motion-safe:transition-colors motion-safe:duration-150"
                       >
-                        <td className="p-3 font-bold text-slate-800 dark:text-slate-100">
+                        <td className="px-2.5 py-2.5 font-bold text-slate-900 dark:text-slate-100">
                           {p.nama}
                         </td>
-                        <td className="p-3">
+                        <td className="px-2.5 py-2.5">
                           <div className="font-semibold text-slate-700 dark:text-slate-200">
                             {stripSektorCode(p.sektor) || '-'}
                           </div>
@@ -1587,10 +1704,10 @@ export function AdminPage({
                             {p.unit || '-'}
                           </div>
                         </td>
-                        <td className="p-3 font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                        <td className="px-2.5 py-2.5 font-mono text-[11px] text-slate-600 dark:text-slate-300">
                           {p.emel_rasmi}
                         </td>
-                        <td className="p-3 text-center">
+                        <td className="px-2.5 py-2.5 text-center">
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
@@ -1599,7 +1716,7 @@ export function AdminPage({
                                 setPegawaiModalOpen(true);
                               }}
                               aria-label={`Sunting pegawai ${p.nama}`}
-                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 transition-colors duration-150 cursor-pointer"
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer"
                             >
                               <Pencil className="w-4 h-4" aria-hidden="true" />
                             </button>
@@ -1608,7 +1725,7 @@ export function AdminPage({
                               disabled={busyRowKey !== null}
                               onClick={() => handleDeletePegawai(p)}
                               aria-label={`Padam pegawai ${p.nama}`}
-                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 cursor-pointer disabled:opacity-40"
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-900/70 dark:text-red-300 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-40"
                             >
                               {isBusy ? (
                                 <Loader2
@@ -1646,9 +1763,9 @@ export function AdminPage({
           aria-labelledby={`${baseId}-tab-SISTEM`}
           className="space-y-5"
         >
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-100">
                 <KeyRound
                   className="w-4 h-4 text-teal-700 dark:text-teal-400"
                   aria-hidden="true"
@@ -1660,7 +1777,7 @@ export function AdminPage({
                 <button
                   type="button"
                   onClick={() => setAddAdminOpen(true)}
-                  className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white dark:bg-teal-400 dark:hover:bg-teal-300 dark:text-slate-950 shadow-xs inline-flex items-center gap-1.5 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer"
                 >
                   <Plus className="w-4 h-4" aria-hidden="true" />
                   <span>Tambah Akses Sistem</span>
@@ -1672,13 +1789,13 @@ export function AdminPage({
               <table className="w-full text-left border-collapse min-w-[660px]">
                 <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] uppercase tracking-wider font-bold border-b border-slate-200 dark:border-slate-700">
                   <tr>
-                    <th className="p-3 w-32">ID Pentadbir</th>
-                    <th className="p-3">Emel Pengguna</th>
-                    <th className="p-3 w-44">Peranan</th>
-                    <th className="p-3 text-center w-36">Tindakan</th>
+                    <th className="px-2.5 py-2.5 w-32">ID Pentadbir</th>
+                    <th className="px-2.5 py-2.5">Emel Pengguna</th>
+                    <th className="px-2.5 py-2.5 w-44">Peranan</th>
+                    <th className="px-2.5 py-2.5 text-center w-36">Tindakan</th>
                   </tr>
                 </thead>
-                <tbody className="text-xs divide-y divide-slate-100 dark:divide-slate-800">
+                <tbody className="text-xs divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
                   {admins.length === 0 ? (
                     <tr>
                       <td
@@ -1699,29 +1816,29 @@ export function AdminPage({
                       return (
                         <tr
                           key={adm.id ?? adm.email}
-                          className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                          className="hover:bg-slate-50 dark:hover:bg-slate-800/50 motion-safe:transition-colors motion-safe:duration-150"
                         >
-                          <td className="p-3 font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                          <td className="px-2.5 py-2.5 font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                             #{adm.id ?? '-'}
                           </td>
-                          <td className="p-3 font-semibold text-slate-800 dark:text-slate-100 break-all">
+                          <td className="px-2.5 py-2.5 font-mono text-[11px] font-semibold text-slate-900 dark:text-slate-100 break-all">
                             {adm.email}
                           </td>
-                          <td className="p-3">
+                          <td className="px-2.5 py-2.5">
                             <span
                               className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border ${getRoleBadgeClass(adm.role)}`}
                             >
                               {normalizeRole(adm.role) || '-'}
                             </span>
                           </td>
-                          <td className="p-3 text-center">
+                          <td className="px-2.5 py-2.5 text-center">
                             {canRevoke ? (
                               <button
                                 type="button"
                                 disabled={busyRowKey !== null}
                                 onClick={() => handleDeleteAdmin(adm)}
                                 aria-label={`Gugurkan akses ${adm.email}`}
-                                className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 border border-red-200 dark:border-red-800 cursor-pointer disabled:opacity-40"
+                                className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-900/70 dark:text-red-300 border border-red-200 dark:border-red-800 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-40"
                               >
                                 {isBusy ? 'Memproses...' : 'Gugurkan'}
                               </button>
@@ -1740,14 +1857,14 @@ export function AdminPage({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-            <div className="lg:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 space-y-4 shadow-xs">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            <div className="lg:col-span-8 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xs min-w-0">
               <div>
-                <h2 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 uppercase tracking-wider">
+                <h2 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
                   Sandaran &amp; Pemulihan Data 1-to-1 (JSON)
                 </h2>
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                  Skema aktif:{' '}
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 tabular-nums">
+                  5 jadual • Skema aktif:{' '}
                   <span className="font-mono font-bold">{getTargetSchema()}</span> • Terhad kepada SUPER ADMIN dengan sesi Auth aktif.
                 </p>
               </div>
@@ -1765,7 +1882,7 @@ export function AdminPage({
                   type="button"
                   disabled={!isSuperAdmin || isMigratingUi}
                   onClick={handleExportBackup}
-                  className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white transition-colors duration-150 inline-flex items-center gap-2 cursor-pointer disabled:opacity-40"
+                  className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white dark:bg-teal-400 dark:hover:bg-teal-300 dark:text-slate-950 shadow-xs motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] inline-flex items-center gap-2 cursor-pointer disabled:opacity-40"
                 >
                   <Download className="w-4 h-4" aria-hidden="true" />
                   <span>Eksport Sandaran JSON</span>
@@ -1775,7 +1892,7 @@ export function AdminPage({
                   type="button"
                   disabled={!isSuperAdmin || isMigratingUi}
                   onClick={() => backupFileInputRef.current?.click()}
-                  className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white inline-flex items-center gap-2 cursor-pointer disabled:opacity-40"
+                  className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-xs motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] inline-flex items-center gap-2 cursor-pointer disabled:opacity-40"
                 >
                   <Upload className="w-4 h-4" aria-hidden="true" />
                   <span>Import &amp; Pulihkan JSON</span>
@@ -1785,7 +1902,7 @@ export function AdminPage({
                   <button
                     type="button"
                     onClick={abortMigration}
-                    className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white cursor-pointer"
+                    className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white shadow-xs motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
                   >
                     Batal Operasi
                   </button>
@@ -1798,7 +1915,7 @@ export function AdminPage({
                   aria-live="polite"
                   className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-3.5 text-xs space-y-1.5"
                 >
-                  <p className="font-bold text-slate-800 dark:text-slate-100">
+                  <p className="font-bold text-slate-900 dark:text-slate-100">
                     {migrationStatus.title}
                   </p>
                   {Array.isArray(migrationStatus.details) ? (
@@ -1818,18 +1935,18 @@ export function AdminPage({
               )}
             </div>
 
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 space-y-4 shadow-xs">
+            <div className="lg:col-span-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xs min-w-0 flex flex-col justify-between">
               <div>
-                <h2 className="text-sm font-extrabold text-slate-800 dark:text-slate-100 uppercase tracking-wider">
+                <h2 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
                   Kamus Khas Ejaan
                 </h2>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 tabular-nums">
                   Perkataan sah:{' '}
-                  <strong className="text-slate-800 dark:text-slate-100">
+                  <strong className="font-mono text-slate-900 dark:text-slate-100">
                     {dictCounts.words}
                   </strong>{' '}
                   • Pembetulan:{' '}
-                  <strong className="text-slate-800 dark:text-slate-100">
+                  <strong className="font-mono text-slate-900 dark:text-slate-100">
                     {dictCounts.typos}
                   </strong>
                 </p>
@@ -1838,7 +1955,7 @@ export function AdminPage({
               <button
                 type="button"
                 onClick={() => setDictModalOpen(true)}
-                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white dark:bg-teal-400 dark:hover:bg-teal-300 dark:text-slate-950 shadow-xs motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] inline-flex items-center justify-center gap-1.5 cursor-pointer self-start"
               >
                 <BookOpen className="w-4 h-4" aria-hidden="true" />
                 <span>Urus Kamus Khas</span>

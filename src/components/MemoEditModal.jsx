@@ -12,9 +12,10 @@ import { DialogModal } from './DialogModal.jsx';
 import { RecipientPicker } from './RecipientPicker.jsx';
 import { useToast } from './ToastProvider.jsx';
 import { canEditMemoRecords } from '../lib/auth.js';
-import { getEnvReady, getSupabase, isDbConnected } from '../lib/config.js';
+import { getEnvReady, isDbConnected } from '../lib/config.js';
 import {
   isAllowedUploadFile,
+  isDeletableCalendarEventId,
   isSafeHttpUrl,
   normalizeEmail,
   normalizeTextUpper,
@@ -29,6 +30,7 @@ import {
   uploadFileToGas
 } from '../lib/gas-client.js';
 import { CacheService } from '../lib/idb-cache.js';
+import { invokeStaffProxy } from '../lib/user-auth.js';
 
 const ACCEPTED_FILE_TYPES =
   '.doc,.docx,.pdf,.jpg,.jpeg,.png,.webp,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf,image/jpeg,image/png,image/webp';
@@ -71,6 +73,12 @@ function toDateInputValue(rawValue) {
     return '';
   }
   return String(rawValue).split('T')[0].trim();
+}
+
+function toTimeInputValue(rawValue) {
+  const clean = String(rawValue || '').trim();
+  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::\d{2})?$/.exec(clean);
+  return match ? `${match[1]}:${match[2]}` : clean;
 }
 
 export function MemoEditModal({
@@ -149,7 +157,7 @@ export function MemoEditModal({
     setTajukProgram(String(memo.tajuk_program || ''));
     setTarikhSurat(toDateInputValue(memo.tarikh_surat));
     setTarikhTerima(toDateInputValue(memo.tarikh_terima));
-    setMasaRekod(String(memo.masa_rekod || '').trim());
+    setMasaRekod(toTimeInputValue(memo.masa_rekod));
     setSektor(String(memo.sektor || ''));
     setUnit(String(memo.unit || ''));
     setSelectedRecipients(parseInitialRecipients(memo, pegawaiListRef.current));
@@ -286,7 +294,7 @@ export function MemoEditModal({
     const cleanTajuk = normalizeTextUpper(tajukProgram);
     const cleanTarikhSurat = tarikhSurat.trim();
     const cleanTarikhTerima = tarikhTerima.trim();
-    const cleanMasaRekod = masaRekod.trim();
+    const cleanMasaRekod = toTimeInputValue(masaRekod);
 
     if (!cleanNoRujukan) {
       setErrorMessage('Sila masukkan No. Fail Kementerian Ibu Pejabat.');
@@ -355,9 +363,7 @@ export function MemoEditModal({
     const cleanCalId = rawCalId.startsWith('PENDING_')
       ? rawCalId.slice('PENDING_'.length).trim()
       : rawCalId;
-    const hasCalendarIdForUpdate = Boolean(
-      cleanCalId && cleanCalId !== 'SYNC' && !cleanCalId.startsWith('RESOLVED')
-    );
+    const hasCalendarIdForUpdate = isDeletableCalendarEventId(cleanCalId);
 
     const adminEmail = normalizeEmail(session?.email);
     const safePegawaiList = Array.isArray(pegawaiList) ? pegawaiList : [];
@@ -393,12 +399,9 @@ export function MemoEditModal({
 
     try {
       await getEnvReady();
-      const client = getSupabase();
-      if (!client || typeof client.from !== 'function') {
-        throw new Error('Klien Supabase belum sedia.');
-      }
 
       const isGasReadyNow = isGasConfigured();
+      let savedRow = null;
       let finalFileUrl = String(memo.file_url || '').trim();
       let fileWasReplaced = false;
 
@@ -455,14 +458,12 @@ export function MemoEditModal({
       }
 
       setSubmitStage('Menyimpan kemaskini rekod ke pangkalan data...');
-      const { error } = await client
-        .from('memo_rekod')
-        .update(payload)
-        .eq('id', memo.id);
-
-      if (error) {
-        throw error;
-      }
+      const updateRes = await invokeStaffProxy(
+        'memo_update',
+        { id: memo.id, ...payload },
+        { emitUnauthorized: true }
+      );
+      savedRow = updateRes?.data || { ...memo, ...payload };
 
       uploadedReplacementRef.current = { file: null, fileUrl: '' };
       await CacheService.clearStore('memo_rekod').catch(() => {});
@@ -572,13 +573,13 @@ export function MemoEditModal({
 
       resetReplacementFileState();
       if (typeof onSaved === 'function') {
-        onSaved({ ...memo, ...payload });
+        onSaved(savedRow || { ...memo, ...payload });
       }
       if (typeof onClose === 'function') {
         onClose();
       }
     } catch (err) {
-      if (!mountedRef.current) {
+      if (!mountedRef.current || err?.status === 401) {
         return;
       }
       setErrorMessage(
@@ -621,8 +622,8 @@ export function MemoEditModal({
         )}
 
         <section className="space-y-4">
-          <div className="border-b border-slate-200 dark:border-slate-700 pb-2">
-            <h4 className="text-sm font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-2">
+            <h4 className="text-sm font-bold text-teal-700 dark:text-teal-400 uppercase tracking-wider">
               Bahagian A: Maklumat Surat
             </h4>
           </div>
@@ -631,7 +632,7 @@ export function MemoEditModal({
             <div className="sm:col-span-2 min-w-0">
               <label
                 htmlFor={noRujukanId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
               >
                 No. Fail Kementerian Ibu Pejabat <span className="text-red-500">*</span>
               </label>
@@ -648,16 +649,16 @@ export function MemoEditModal({
                 }}
                 required
                 disabled={isSubmitting}
-                aria-invalid={Boolean(errorMessage) || undefined}
+                aria-invalid={Boolean(errorMessage) && !noRujukan.trim() ? true : undefined}
                 aria-describedby={errorMessage ? errorBoxId : undefined}
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm font-bold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
               />
             </div>
 
             <div className="sm:col-span-2 min-w-0">
               <label
                 htmlFor={noTambahanId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
               >
                 Nombor-Nombor Yang Lain (EXT)
               </label>
@@ -667,14 +668,14 @@ export function MemoEditModal({
                 value={noTambahan}
                 onChange={(event) => setNoTambahan(event.target.value)}
                 disabled={isSubmitting}
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input font-mono text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
               />
             </div>
 
             <div className="sm:col-span-2 min-w-0">
               <label
                 htmlFor={dariId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
               >
                 Daripada Siapa <span className="text-red-500">*</span>
               </label>
@@ -690,14 +691,14 @@ export function MemoEditModal({
                 }}
                 required
                 disabled={isSubmitting}
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
               />
             </div>
 
             <div className="sm:col-span-2 min-w-0">
               <label
                 htmlFor={tajukId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
               >
                 Perkara / Tajuk Surat <span className="text-red-500">*</span>
               </label>
@@ -713,14 +714,14 @@ export function MemoEditModal({
                 }}
                 required
                 disabled={isSubmitting}
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
               />
             </div>
 
             <div className="min-w-0">
               <label
                 htmlFor={tarikhSuratId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
               >
                 Tarikh Surat <span className="text-red-500">*</span>
               </label>
@@ -736,14 +737,14 @@ export function MemoEditModal({
                 }}
                 required
                 disabled={isSubmitting}
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm tabular-nums text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
               />
             </div>
 
             <div className="min-w-0">
               <label
                 htmlFor={tarikhTerimaId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
               >
                 Tarikh Terima <span className="text-red-500">*</span>
               </label>
@@ -759,14 +760,14 @@ export function MemoEditModal({
                 }}
                 required
                 disabled={isSubmitting}
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm tabular-nums text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
               />
             </div>
 
             <div className="sm:col-span-2 min-w-0">
               <label
                 htmlFor={masaRekodId}
-                className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
               >
                 Masa Rekod <span className="text-red-500">*</span>
               </label>
@@ -782,30 +783,30 @@ export function MemoEditModal({
                 }}
                 required
                 disabled={isSubmitting}
-                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm tabular-nums text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg font-mono text-sm tabular-nums text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
               />
             </div>
           </div>
         </section>
 
         <section className="space-y-3">
-          <div className="border-b border-slate-200 dark:border-slate-700 pb-2">
-            <h4 className="text-sm font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-2">
+            <h4 className="text-sm font-bold text-teal-700 dark:text-teal-400 uppercase tracking-wider">
               Bahagian B: Salinan Dokumen
             </h4>
           </div>
 
           {hasCurrentFile ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 p-3.5">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 border border-teal-200/80 dark:border-teal-800/80 flex items-center justify-center shrink-0">
                   <FileText className="w-4 h-4" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                     Salinan Semasa
                   </p>
-                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                     Dokumen sedia ada dipautkan dalam rekod ini
                   </p>
                 </div>
@@ -814,14 +815,14 @@ export function MemoEditModal({
                 href={currentFileUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800 inline-flex items-center gap-1.5 transition-colors duration-150 shrink-0"
+                className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800 inline-flex items-center gap-1.5 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] shrink-0"
               >
                 <span>Lihat Fail Semasa</span>
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               </a>
             </div>
           ) : (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-3.5 py-3 text-xs font-medium text-slate-500 dark:text-slate-400 italic">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 px-3.5 py-3 text-xs font-medium text-slate-500 dark:text-slate-400 italic">
               Tiada salinan dokumen disertakan bagi rekod ini.
             </div>
           )}
@@ -846,7 +847,7 @@ export function MemoEditModal({
                 }}
                 onDragLeave={() => setIsDragOver(false)}
                 onDrop={handleFileDrop}
-                className={`border-2 border-dashed rounded-xl p-4 text-center transition-colors duration-150 ${
+                className={`border-2 border-dashed rounded-xl p-4 text-center motion-safe:transition-colors motion-safe:duration-150 ${
                   isDragOver
                     ? 'border-teal-600 bg-teal-50/70 dark:border-teal-400 dark:bg-teal-950/40'
                     : replacementFile
@@ -876,7 +877,7 @@ export function MemoEditModal({
                         <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
                           Fail Pengganti Dipilih
                         </p>
-                        <p className="text-xs font-bold text-slate-800 dark:text-slate-100 break-all">
+                        <p className="text-xs font-bold text-slate-900 dark:text-slate-100 break-all">
                           {replacementFile.name}
                         </p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
@@ -888,7 +889,7 @@ export function MemoEditModal({
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <label
                         htmlFor={fileInputId}
-                        className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center cursor-pointer transition-colors duration-150 ${
+                        className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 inline-flex items-center cursor-pointer motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] ${
                           isSubmitting ? 'opacity-50 pointer-events-none' : ''
                         }`}
                       >
@@ -898,7 +899,7 @@ export function MemoEditModal({
                         type="button"
                         onClick={resetReplacementFileState}
                         disabled={isSubmitting}
-                        className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-900/70 dark:text-red-300 border border-red-200 dark:border-red-800 inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-900/70 dark:text-red-300 border border-red-200 dark:border-red-800 inline-flex items-center gap-1.5 cursor-pointer motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>Batal</span>
@@ -915,7 +916,7 @@ export function MemoEditModal({
                       Ganti salinan dokumen: seret &amp; lepas fail di sini, atau{' '}
                       <label
                         htmlFor={fileInputId}
-                        className={`inline-flex min-h-[44px] items-center text-teal-700 hover:text-teal-800 dark:text-teal-300 dark:hover:text-teal-200 underline cursor-pointer transition-colors duration-150 ${
+                        className={`inline-flex min-h-[44px] items-center text-teal-700 hover:text-teal-800 dark:text-teal-400 dark:hover:text-teal-300 underline cursor-pointer motion-safe:transition-colors motion-safe:duration-150 ${
                           isSubmitting ? 'opacity-50 pointer-events-none' : ''
                         }`}
                       >
@@ -946,8 +947,8 @@ export function MemoEditModal({
         </section>
 
         <section className="space-y-4">
-          <div className="border-b border-slate-200 dark:border-slate-700 pb-2">
-            <h4 className="text-sm font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-2">
+            <h4 className="text-sm font-bold text-teal-700 dark:text-teal-400 uppercase tracking-wider">
               Bahagian C: Edaran &amp; Penerima (Ubah Hala)
             </h4>
           </div>
@@ -1007,19 +1008,19 @@ export function MemoEditModal({
           </div>
         )}
 
-        <div className="pt-4 flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-200 dark:border-slate-700">
+        <div className="pt-4 flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-200 dark:border-slate-800">
           <button
             type="button"
             onClick={handleClose}
             disabled={isSubmitting}
-            className="min-h-[44px] px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 font-bold rounded-xl text-sm border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="min-h-[44px] px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 font-bold rounded-xl text-sm border border-slate-200 dark:border-slate-700 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Batal
           </button>
           <button
             type="submit"
             disabled={isSubmitting}
-            className="min-h-[44px] px-6 py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-bold rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-colors duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            className="min-h-[44px] px-6 py-2.5 bg-teal-700 hover:bg-teal-800 text-white dark:bg-teal-400 dark:hover:bg-teal-300 dark:text-slate-950 font-bold rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-xs motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {isSubmitting ? (
               <>

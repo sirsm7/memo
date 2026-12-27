@@ -2,11 +2,11 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Loader2, Save, UserPlus } from 'lucide-react';
 import { DialogModal } from './DialogModal.jsx';
 import { useToast } from './ToastProvider.jsx';
-import { getEnvReady, getSupabase, isDbConnected } from '../lib/config.js';
+import { getEnvReady, isDbConnected } from '../lib/config.js';
 import { normalizeEmail, normalizeTextUpper } from '../lib/formatters.js';
 import { CacheService } from '../lib/idb-cache.js';
+import { invokeStaffProxy, isValidEmailAddress } from '../lib/user-auth.js';
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MANUAL_OPTION = 'MANUAL';
 
 export function PegawaiModal({
@@ -190,7 +190,7 @@ export function PegawaiModal({
       return;
     }
 
-    if (!cleanEmel || !EMAIL_PATTERN.test(cleanEmel)) {
+    if (!isValidEmailAddress(cleanEmel)) {
       setErrorMessage('Sila masukkan alamat emel rasmi yang sah.');
       return;
     }
@@ -207,24 +207,22 @@ export function PegawaiModal({
 
     try {
       await getEnvReady();
-      const client = getSupabase();
-      if (!client || typeof client.from !== 'function') {
-        throw new Error('Klien Supabase belum sedia.');
-      }
 
+      let savedRow = null;
       if (isEditMode) {
-        const { error } = await client
-          .from('memo_pegawai')
-          .update(payload)
-          .eq('id', pegawai.id);
-        if (error) {
-          throw error;
-        }
+        const updateRes = await invokeStaffProxy(
+          'pegawai_update',
+          { id: pegawai.id, ...payload },
+          { emitUnauthorized: true }
+        );
+        savedRow = updateRes?.data || { id: pegawai.id, ...payload };
       } else {
-        const { error } = await client.from('memo_pegawai').insert([payload]);
-        if (error) {
-          throw error;
-        }
+        const createRes = await invokeStaffProxy(
+          'pegawai_create',
+          payload,
+          { emitUnauthorized: true }
+        );
+        savedRow = createRes?.data || { id: null, ...payload };
       }
 
       await CacheService.clearStore('memo_pegawai').catch(() => {});
@@ -240,13 +238,13 @@ export function PegawaiModal({
       );
 
       if (typeof onSaved === 'function') {
-        onSaved({ id: isEditMode ? pegawai.id : null, ...payload, isEdit: isEditMode });
+        onSaved({ ...savedRow, isEdit: isEditMode });
       }
       if (typeof onClose === 'function') {
         onClose();
       }
     } catch (err) {
-      if (!mountedRef.current) {
+      if (!mountedRef.current || err?.status === 401) {
         return;
       }
       setErrorMessage(
@@ -289,7 +287,7 @@ export function PegawaiModal({
         <div>
           <label
             htmlFor={namaInputId}
-            className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase mb-1.5 tracking-wider"
+            className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase mb-1.5 tracking-wider"
           >
             Nama Penuh <span className="text-red-500">*</span>
           </label>
@@ -306,17 +304,17 @@ export function PegawaiModal({
             }}
             required
             disabled={isSubmitting}
-            aria-invalid={Boolean(errorMessage) || undefined}
+            aria-invalid={Boolean(errorMessage) && !nama.trim() ? true : undefined}
             aria-describedby={errorMessage ? errorBoxId : undefined}
             placeholder="CTH: AHMAD BIN ABU"
-            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm font-semibold text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg uppercase-input text-sm font-semibold text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
           />
         </div>
 
         <div className="space-y-2">
           <label
             htmlFor={sektorSelectId}
-            className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider"
+            className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider"
           >
             Sektor <span className="text-red-500">*</span>
           </label>
@@ -326,7 +324,9 @@ export function PegawaiModal({
             onChange={handleSektorChange}
             required
             disabled={isSubmitting}
-            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+            aria-invalid={Boolean(errorMessage) && !sektorSelect ? true : undefined}
+            aria-describedby={errorMessage ? errorBoxId : undefined}
+            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-medium text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
           >
             <option value="">-- PILIH SEKTOR --</option>
             {sektorOptions.map((item) => (
@@ -354,8 +354,12 @@ export function PegawaiModal({
                   }
                 }}
                 disabled={isSubmitting}
+                aria-invalid={
+                  Boolean(errorMessage) && !sektorManual.trim() ? true : undefined
+                }
+                aria-describedby={errorMessage ? errorBoxId : undefined}
                 placeholder="MASUKKAN SEKTOR BARU (CTH: 01 SEKTOR PENGURUSAN)"
-                className="w-full min-h-[44px] px-3.5 py-2.5 border border-teal-400 dark:border-teal-700 rounded-lg text-sm font-semibold uppercase-input bg-teal-50 dark:bg-teal-950/40 text-slate-800 dark:text-slate-100 placeholder-teal-600/70 dark:placeholder-teal-300/70 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+                className="w-full min-h-[44px] px-3.5 py-2.5 border border-teal-400 dark:border-teal-700 rounded-lg text-sm font-semibold uppercase-input bg-teal-50 dark:bg-teal-950/40 text-slate-900 dark:text-slate-100 placeholder-teal-700/60 dark:placeholder-teal-300/70 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
               />
             </div>
           )}
@@ -364,7 +368,7 @@ export function PegawaiModal({
         <div className="space-y-2">
           <label
             htmlFor={unitSelectId}
-            className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider"
+            className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider"
           >
             Unit <span className="text-red-500">*</span>
           </label>
@@ -374,7 +378,9 @@ export function PegawaiModal({
             onChange={handleUnitChange}
             required
             disabled={isSubmitting}
-            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+            aria-invalid={Boolean(errorMessage) && !unitSelect ? true : undefined}
+            aria-describedby={errorMessage ? errorBoxId : undefined}
+            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm font-medium text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
           >
             <option value="">-- PILIH UNIT --</option>
             {unitOptions.map((item) => (
@@ -402,8 +408,12 @@ export function PegawaiModal({
                   }
                 }}
                 disabled={isSubmitting}
+                aria-invalid={
+                  Boolean(errorMessage) && !unitManual.trim() ? true : undefined
+                }
+                aria-describedby={errorMessage ? errorBoxId : undefined}
                 placeholder="MASUKKAN UNIT BARU"
-                className="w-full min-h-[44px] px-3.5 py-2.5 border border-teal-400 dark:border-teal-700 rounded-lg text-sm font-semibold uppercase-input bg-teal-50 dark:bg-teal-950/40 text-slate-800 dark:text-slate-100 placeholder-teal-600/70 dark:placeholder-teal-300/70 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+                className="w-full min-h-[44px] px-3.5 py-2.5 border border-teal-400 dark:border-teal-700 rounded-lg text-sm font-semibold uppercase-input bg-teal-50 dark:bg-teal-950/40 text-slate-900 dark:text-slate-100 placeholder-teal-700/60 dark:placeholder-teal-300/70 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
               />
             </div>
           )}
@@ -412,7 +422,7 @@ export function PegawaiModal({
         <div>
           <label
             htmlFor={emelInputId}
-            className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase mb-1.5 tracking-wider"
+            className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase mb-1.5 tracking-wider"
           >
             Emel Rasmi <span className="text-red-500">*</span>
           </label>
@@ -429,24 +439,30 @@ export function PegawaiModal({
             autoComplete="email"
             required
             disabled={isSubmitting}
+            aria-invalid={
+              Boolean(errorMessage) && !isValidEmailAddress(emelRasmi)
+                ? true
+                : undefined
+            }
+            aria-describedby={errorMessage ? errorBoxId : undefined}
             placeholder="cth@moe.gov.my"
-            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed transition-colors duration-150"
+            className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg font-mono text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
           />
         </div>
 
-        <div className="pt-4 flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-100 dark:border-slate-800">
+        <div className="pt-4 flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-200 dark:border-slate-800">
           <button
             type="button"
             onClick={handleClose}
             disabled={isSubmitting}
-            className="min-h-[44px] px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 font-bold rounded-xl text-sm border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="min-h-[44px] px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 font-bold rounded-xl text-sm border border-slate-200 dark:border-slate-700 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Batal
           </button>
           <button
             type="submit"
             disabled={isSubmitting}
-            className="min-h-[44px] px-6 py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-bold rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-colors duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            className="min-h-[44px] px-6 py-2.5 bg-teal-700 hover:bg-teal-800 text-white dark:bg-teal-400 dark:hover:bg-teal-300 dark:text-slate-950 font-bold rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-xs motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {isSubmitting ? (
               <>
