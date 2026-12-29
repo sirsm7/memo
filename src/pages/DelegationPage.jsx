@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   ClipboardList,
@@ -7,16 +7,13 @@ import {
   Loader2,
   Search,
   ShieldCheck,
-  UserCheck
-} from 'lucide-react';
-import { DelegationModal } from '../components/DelegationModal.jsx';
-import { EmptyState, PaginationBar } from '../components/UiPrimitives.jsx';
-import { useDialog } from '../components/DialogModal.jsx';
-import { useToast } from '../components/ToastProvider.jsx';
-import {
-  isManagerUser,
-  isSystemAdminUser
-} from '../lib/auth.js';
+  UserCheck,
+} from "lucide-react";
+import { DelegationModal } from "../components/DelegationModal.jsx";
+import { EmptyState, PaginationBar } from "../components/UiPrimitives.jsx";
+import { useDialog } from "../components/DialogModal.jsx";
+import { useToast } from "../components/ToastProvider.jsx";
+import { isManagerUser, isSystemAdminUser } from "../lib/auth.js";
 import {
   extractPenerimaAsalDisplay,
   extractPenerimaAsalKey,
@@ -25,8 +22,8 @@ import {
   isSafeHttpUrl,
   normalizeEmail,
   normalizeRole,
-  stripSektorCode
-} from '../lib/formatters.js';
+  stripSektorCode,
+} from "../lib/formatters.js";
 
 const PAGE_SIZE = 20;
 
@@ -35,25 +32,25 @@ export function DelegationPage({
   memos = [],
   pegawaiList = [],
   dbConnected = true,
-  onRefresh = null
+  onRefresh = null,
 }) {
   const { showAlert } = useDialog();
   const { showError, showSuccess, showWarning } = useToast();
 
-  const [statusFilter, setStatusFilter] = useState('PENDING');
-  const [sektorFilter, setSektorFilter] = useState('');
-  const [asalFilter, setAsalFilter] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState("PENDING");
+  const [sektorFilter, setSektorFilter] = useState("");
+  const [asalFilter, setAsalFilter] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [manualDeselectedAsalIds, setManualDeselectedAsalIds] = useState(
-    () => new Set()
+    () => new Set(),
   );
 
   const [modalOpen, setModalOpen] = useState(false);
   const [isBulkModal, setIsBulkModal] = useState(false);
   const [targetMemo, setTargetMemo] = useState(null);
-  const [activeAsalKey, setActiveAsalKey] = useState('');
+  const [activeAsalKey, setActiveAsalKey] = useState("");
   const [batchProgress, setBatchProgress] = useState(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -68,7 +65,7 @@ export function DelegationPage({
   }, []);
 
   const normalizedRole = normalizeRole(session?.role);
-  const isSuperAdmin = normalizedRole === 'SUPER ADMIN';
+  const isSuperAdmin = normalizedRole === "SUPER ADMIN";
   const isSystemAdmin = isSystemAdminUser(session);
   const canAccessDelegation = Boolean(isManagerUser(session) || isSystemAdmin);
   const isGlobalScope = isSystemAdmin;
@@ -79,27 +76,27 @@ export function DelegationPage({
     if (isSystemAdmin) {
       return list;
     }
-    const managerUnit = String(session?.managerUnit || '').trim();
-    if (normalizedRole === 'TPPD') {
+    const managerUnit = String(session?.managerUnit || "").trim();
+    if (normalizedRole === "TPPD") {
       if (!managerUnit || !activeSessionEmail) {
         return [];
       }
       return list.filter((m) => {
-        const unitMatch = String(m.unit || '').trim() === managerUnit;
-        const emailMatch = String(m.emel_penerima || '')
+        const unitMatch = String(m.unit || "").trim() === managerUnit;
+        const emailMatch = String(m.emel_penerima || "")
           .toLowerCase()
           .includes(activeSessionEmail);
         return unitMatch && emailMatch;
       });
     }
-    const managerSektor = String(session?.managerSektor || '').trim();
+    const managerSektor = String(session?.managerSektor || "").trim();
     if (!managerSektor || !managerUnit) {
       return [];
     }
     return list.filter(
       (m) =>
-        String(m.sektor || '').trim() === managerSektor &&
-        String(m.unit || '').trim() === managerUnit
+        String(m.sektor || "").trim() === managerSektor &&
+        String(m.unit || "").trim() === managerUnit,
     );
   }, [
     memos,
@@ -107,7 +104,7 @@ export function DelegationPage({
     normalizedRole,
     activeSessionEmail,
     session?.managerSektor,
-    session?.managerUnit
+    session?.managerUnit,
   ]);
 
   const sektorOptions = useMemo(() => {
@@ -131,7 +128,7 @@ export function DelegationPage({
     return {
       total: scopedMemos.length,
       pending,
-      assigned
+      assigned,
     };
   }, [scopedMemos]);
 
@@ -139,14 +136,14 @@ export function DelegationPage({
     () =>
       scopedMemos.filter((m) => {
         const pending = isPendingManagerMemo(m);
-        if (statusFilter === 'PENDING' && !pending) return false;
-        if (statusFilter === 'ASSIGNED' && pending) return false;
-        if (sektorFilter && String(m.sektor || '').trim() !== sektorFilter) {
+        if (statusFilter === "PENDING" && !pending) return false;
+        if (statusFilter === "ASSIGNED" && pending) return false;
+        if (sektorFilter && String(m.sektor || "").trim() !== sektorFilter) {
           return false;
         }
         return true;
       }),
-    [scopedMemos, statusFilter, sektorFilter]
+    [scopedMemos, statusFilter, sektorFilter],
   );
 
   const asalOptions = useMemo(() => {
@@ -167,7 +164,11 @@ export function DelegationPage({
   const filteredMemos = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return statusScopedMemos.filter((m) => {
-      if (isSuperAdmin && asalFilter && extractPenerimaAsalKey(m) !== asalFilter) {
+      if (
+        isSuperAdmin &&
+        asalFilter &&
+        extractPenerimaAsalKey(m) !== asalFilter
+      ) {
         return false;
       }
       if (q) {
@@ -178,10 +179,10 @@ export function DelegationPage({
           m.dari,
           m.nama_penerima,
           m.unit,
-          m.sektor
+          m.sektor,
         ]
-          .map((v) => String(v || '').toLowerCase())
-          .join(' ');
+          .map((v) => String(v || "").toLowerCase())
+          .join(" ");
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -221,13 +222,13 @@ export function DelegationPage({
   useEffect(() => {
     if (!isSuperAdmin) {
       if (asalFilter) {
-        setAsalFilter('');
+        setAsalFilter("");
         setManualDeselectedAsalIds(new Set());
       }
       return;
     }
     if (asalFilter && !asalOptions.some((opt) => opt.key === asalFilter)) {
-      setAsalFilter('');
+      setAsalFilter("");
       setManualDeselectedAsalIds(new Set());
     }
   }, [isSuperAdmin, asalFilter, asalOptions]);
@@ -242,7 +243,7 @@ export function DelegationPage({
 
   const selectedMemoObjects = useMemo(
     () => scopedMemos.filter((m) => selectedIds.has(m.id)),
-    [scopedMemos, selectedIds]
+    [scopedMemos, selectedIds],
   );
 
   const isAsalMode = Boolean(isSuperAdmin && asalFilter);
@@ -351,7 +352,7 @@ export function DelegationPage({
   const openSingleAssign = (memo) => {
     setIsBulkModal(false);
     setTargetMemo(memo);
-    setActiveAsalKey(isSuperAdmin ? extractPenerimaAsalKey(memo) : '');
+    setActiveAsalKey(isSuperAdmin ? extractPenerimaAsalKey(memo) : "");
     setModalOpen(true);
   };
 
@@ -359,7 +360,9 @@ export function DelegationPage({
     if (!isSuperAdmin) {
       return;
     }
-    const cleanKey = String(nextKey || '').trim().toUpperCase();
+    const cleanKey = String(nextKey || "")
+      .trim()
+      .toUpperCase();
     setAsalFilter(cleanKey);
     setManualDeselectedAsalIds(new Set());
     setCurrentPage(1);
@@ -377,7 +380,7 @@ export function DelegationPage({
   };
 
   const handleClearSelection = () => {
-    setAsalFilter('');
+    setAsalFilter("");
     setSelectedIds(new Set());
     setManualDeselectedAsalIds(new Set());
     setCurrentPage(1);
@@ -385,7 +388,7 @@ export function DelegationPage({
 
   const openBulkAssign = () => {
     if (selectedMemoObjects.length === 0) return;
-    let resolvedAsalKey = '';
+    let resolvedAsalKey = "";
     if (isSuperAdmin) {
       if (asalFilter) {
         resolvedAsalKey = asalFilter;
@@ -393,7 +396,7 @@ export function DelegationPage({
         const distinctKeys = new Set(
           selectedMemoObjects
             .map((m) => extractPenerimaAsalKey(m))
-            .filter(Boolean)
+            .filter(Boolean),
         );
         if (distinctKeys.size === 1) {
           resolvedAsalKey = Array.from(distinctKeys)[0];
@@ -411,9 +414,9 @@ export function DelegationPage({
     setBatchProgress(null);
     setSelectedIds(new Set());
     setManualDeselectedAsalIds(new Set());
-    setAsalFilter('');
+    setAsalFilter("");
 
-    if (typeof onRefresh === 'function') {
+    if (typeof onRefresh === "function") {
       setIsRefreshing(true);
       try {
         await onRefresh();
@@ -426,7 +429,8 @@ export function DelegationPage({
     const successCount = Number(result?.successCount) || 0;
     const errorCount = Number(result?.errorCount) || 0;
     const notifyErrorCount = Number(result?.notifyErrorCount) || 0;
-    const notifyUnconfiguredCount = Number(result?.notifyUnconfiguredCount) || 0;
+    const notifyUnconfiguredCount =
+      Number(result?.notifyUnconfiguredCount) || 0;
 
     if (result?.fatalError) {
       showError(result.fatalError);
@@ -435,50 +439,52 @@ export function DelegationPage({
 
     if (errorCount > 0 || notifyErrorCount > 0 || notifyUnconfiguredCount > 0) {
       const details = [
-        `Berjaya disimpan ke pangkalan data: ${successCount}/${totalJobs} rekod.`
+        `Berjaya disimpan ke pangkalan data: ${successCount}/${totalJobs} rekod.`,
       ];
       if (errorCount > 0) {
         details.push(`Gagal kemaskini pangkalan data: ${errorCount} rekod.`);
       }
       if (notifyErrorCount > 0) {
-        details.push(`Notifikasi e-mel GAS gagal dihantar: ${notifyErrorCount} rekod.`);
+        details.push(
+          `Notifikasi e-mel GAS gagal dihantar: ${notifyErrorCount} rekod.`,
+        );
       }
       if (notifyUnconfiguredCount > 0) {
-        details.push(`Endpoint GAS belum dikonfigurasi: ${notifyUnconfiguredCount} rekod.`);
+        details.push(
+          `Endpoint GAS belum dikonfigurasi: ${notifyUnconfiguredCount} rekod.`,
+        );
       }
 
       if (errorCount > 0) {
         showWarning(
-          `Delegasi separa: ${successCount}/${totalJobs} dikemaskini, ${errorCount} gagal.`
+          `Delegasi separa: ${successCount}/${totalJobs} dikemaskini, ${errorCount} gagal.`,
         );
       } else if (notifyErrorCount > 0) {
         showWarning(
-          `Rekod dikemaskini (${successCount}/${totalJobs}), tetapi ${notifyErrorCount} notifikasi e-mel GAS gagal.`
+          `Rekod dikemaskini (${successCount}/${totalJobs}), tetapi ${notifyErrorCount} notifikasi e-mel GAS gagal.`,
         );
       } else {
         showWarning(
-          `Rekod dikemaskini (${successCount}/${totalJobs}), tetapi endpoint GAS belum dikonfigurasi.`
+          `Rekod dikemaskini (${successCount}/${totalJobs}), tetapi endpoint GAS belum dikonfigurasi.`,
         );
       }
 
       await showAlert({
-        tone: 'warning',
+        tone: "warning",
         title:
           errorCount > 0
-            ? 'Status Delegasi Tidak Lengkap'
-            : 'Notifikasi E-mel Tidak Lengkap',
+            ? "Status Delegasi Tidak Lengkap"
+            : "Notifikasi E-mel Tidak Lengkap",
         message:
           errorCount > 0
-            ? 'Sebahagian rekod gagal dikemaskini atau dihantar notifikasi.'
-            : 'Penugasan pangkalan data berjaya, namun terdapat isu penghantaran notifikasi e-mel.',
-        details
+            ? "Sebahagian rekod gagal dikemaskini atau dihantar notifikasi."
+            : "Penugasan pangkalan data berjaya, namun terdapat isu penghantaran notifikasi e-mel.",
+        details,
       });
       return;
     }
 
-    showSuccess(
-      `Penugasan PIC selesai untuk ${successCount} rekod memo.`
-    );
+    showSuccess(`Penugasan PIC selesai untuk ${successCount} rekod memo.`);
   };
 
   if (!canAccessDelegation) {
@@ -495,107 +501,108 @@ export function DelegationPage({
   }
 
   return (
-    <section className="p-5 sm:p-8 space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-700 pb-4">
+    <section className="p-5 sm:p-8 space-y-6 fade-in-panel">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-border-subtle pb-4">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+          <p className="text-xs font-bold uppercase tracking-wider text-accent-primary">
             Pengurusan &amp; Agihan PIC
           </p>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-800 dark:text-slate-100 tracking-tight">
+          <h1 className="font-display text-xl sm:text-2xl font-extrabold text-ink tracking-tight">
             Panel Delegasi Memo
           </h1>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-0.5">
+          <p className="text-xs sm:text-sm text-ink-muted mt-0.5">
             {isSystemAdmin
-              ? 'Skop Global: Tetapkan unit dan pegawai bertanggungjawab rentas sektor.'
-              : normalizedRole === 'TPPD'
-                ? `Skop TPPD: ${session?.managerUnit || 'TPPD'} (${activeSessionEmail || '-'})`
-                : `Skop Sektor / Unit: ${session?.managerSektor || 'Tidak ditetapkan'} — ${session?.managerUnit || 'Tidak ditetapkan'}`}
+              ? "Skop Global: Tetapkan unit dan pegawai bertanggungjawab rentas sektor."
+              : normalizedRole === "TPPD"
+                ? `Skop TPPD: ${session?.managerUnit || "TPPD"} (${activeSessionEmail || "-"})`
+                : `Skop Sektor / Unit: ${session?.managerSektor || "Tidak ditetapkan"} — ${session?.managerUnit || "Tidak ditetapkan"}`}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
-          <div className="px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-xs">
-            <span className="text-amber-700 dark:text-amber-300 block font-semibold">
+          <div className="px-3.5 py-2 rounded-xl bg-card-tint-amber border border-warning/40 border-l-4 border-l-accent-secondary text-xs shadow-xs">
+            <span className="text-warning-ink block font-semibold">
               Belum Diagih
             </span>
-            <span className="font-extrabold text-amber-900 dark:text-amber-100 text-sm">
+            <span className="font-display font-extrabold text-warning-ink text-sm">
               {stats.pending}
             </span>
           </div>
-          <div className="px-3.5 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs">
-            <span className="text-emerald-700 dark:text-emerald-300 block font-semibold">
+          <div className="px-3.5 py-2 rounded-xl bg-card-tint-emerald border border-success/35 border-l-4 border-l-success text-xs shadow-xs">
+            <span className="text-success-ink block font-semibold">
               Telah Diagih
             </span>
-            <span className="font-extrabold text-emerald-900 dark:text-emerald-100 text-sm">
+            <span className="font-display font-extrabold text-success-ink text-sm">
               {stats.assigned}
             </span>
           </div>
-          <div className="px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
-            <span className="text-slate-500 dark:text-slate-400 block font-semibold">
+          <div className="px-3.5 py-2 rounded-xl bg-card-tint-indigo border border-accent-primary/30 border-l-4 border-l-accent-primary text-xs shadow-xs">
+            <span className="text-info-ink block font-semibold">
               Jumlah Skop
             </span>
-            <span className="font-extrabold text-slate-800 dark:text-slate-100 text-sm">
+            <span className="font-display font-extrabold text-ink text-sm">
               {stats.total}
             </span>
           </div>
         </div>
       </div>
 
-      {batchProgress && (() => {
-        const total = Math.max(0, Number(batchProgress.total) || 0);
-        const current =
-          total > 0
-            ? Math.max(0, Math.min(Number(batchProgress.current) || 0, total))
-            : 0;
-        const percent = total > 0 ? Math.round((current / total) * 100) : 0;
-        return (
-          <div
-            role="status"
-            aria-live="polite"
-            className="px-4 py-3 rounded-xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 text-xs font-bold text-teal-800 dark:text-teal-200 space-y-2 tabular-nums"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <span className="inline-flex items-center gap-2 min-w-0">
-                <Loader2
-                  className="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0"
-                  aria-hidden="true"
-                />
-                <span className="truncate">{batchProgress.text}</span>
-              </span>
-              <span className="shrink-0 font-extrabold">{percent}%</span>
+      {batchProgress &&
+        (() => {
+          const total = Math.max(0, Number(batchProgress.total) || 0);
+          const current =
+            total > 0
+              ? Math.max(0, Math.min(Number(batchProgress.current) || 0, total))
+              : 0;
+          const percent = total > 0 ? Math.round((current / total) * 100) : 0;
+          return (
+            <div
+              role="status"
+              aria-live="polite"
+              className="px-4 py-3 rounded-xl bg-info-soft border border-info/30 border-l-4 border-l-accent-primary text-xs font-bold text-info-ink space-y-2 tabular-nums"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <Loader2
+                    className="w-4 h-4 text-info animate-spin motion-reduce:animate-none shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{batchProgress.text}</span>
+                </span>
+                <span className="shrink-0 font-extrabold">{percent}%</span>
+              </div>
+              <progress
+                value={percent}
+                max={100}
+                aria-label={`Kemajuan delegasi pukal: ${percent}%`}
+                className="block h-2.5 w-full overflow-hidden rounded-full appearance-none bg-surface [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-surface [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-accent-primary [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-accent-primary"
+              />
             </div>
-            <progress
-              value={percent}
-              max={100}
-              aria-label={`Kemajuan delegasi pukal: ${percent}%`}
-              className="block h-2.5 w-full overflow-hidden rounded-full appearance-none bg-teal-100 dark:bg-teal-900/70 [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-teal-100 dark:[&::-webkit-progress-bar]:bg-teal-900/70 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-teal-700 dark:[&::-webkit-progress-value]:bg-teal-400 [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-teal-700 dark:[&::-moz-progress-bar]:bg-teal-400"
-            />
-          </div>
-        );
-      })()}
+          );
+        })()}
 
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-3 shadow-xs">
+      <div className="bg-surface-elevated rounded-2xl border border-border-subtle p-4 space-y-3 shadow-card-primary">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             {[
-              { key: 'PENDING', label: `Belum Diagih (${stats.pending})` },
-              { key: 'ASSIGNED', label: `Telah Diagih (${stats.assigned})` },
-              { key: 'ALL', label: `Semua (${stats.total})` }
+              { key: "PENDING", label: `Belum Diagih (${stats.pending})` },
+              { key: "ASSIGNED", label: `Telah Diagih (${stats.assigned})` },
+              { key: "ALL", label: `Semua (${stats.total})` },
             ].map((tab) => (
               <button
                 key={tab.key}
                 type="button"
                 onClick={() => {
                   setStatusFilter(tab.key);
-                  setAsalFilter('');
+                  setAsalFilter("");
                   setSelectedIds(new Set());
                   setManualDeselectedAsalIds(new Set());
                   setCurrentPage(1);
                 }}
-                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-colors duration-150 cursor-pointer tabular-nums ${
+                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold motion-safe:transition-colors motion-safe:duration-150 cursor-pointer tabular-nums ${
                   statusFilter === tab.key
-                    ? 'bg-teal-700 text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                    ? "bg-accent-primary text-white dark:text-[#0B1730] shadow-xs"
+                    : "bg-surface text-ink hover:bg-accent-primary-soft border border-border-subtle"
                 }`}
               >
                 {tab.label}
@@ -607,7 +614,7 @@ export function DelegationPage({
             {isGlobalScope && (
               <div className="relative">
                 <Filter
-                  className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  className="w-4 h-4 text-accent-primary absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                   aria-hidden="true"
                 />
                 <select
@@ -617,7 +624,7 @@ export function DelegationPage({
                     setSektorFilter(e.target.value);
                     setCurrentPage(1);
                   }}
-                  className="w-full sm:w-52 min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                  className="w-full sm:w-52 min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-border-strong bg-surface text-xs font-semibold text-ink focus:bg-surface-elevated focus:outline-none focus:ring-2 focus:ring-accent-primary motion-safe:transition-colors motion-safe:duration-150"
                 >
                   <option value="">Semua Sektor</option>
                   {sektorOptions.map((s) => (
@@ -631,7 +638,7 @@ export function DelegationPage({
 
             <div className="relative flex-1 sm:w-64">
               <Search
-                className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                className="w-4 h-4 text-accent-primary absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                 aria-hidden="true"
               />
               <input
@@ -643,17 +650,17 @@ export function DelegationPage({
                   setCurrentPage(1);
                 }}
                 placeholder="Cari rujukan, tajuk, PIC..."
-                className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-100"
+                className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-border-strong bg-surface text-xs font-medium text-ink placeholder:text-ink-muted/80 focus:bg-surface-elevated focus:outline-none focus:ring-2 focus:ring-accent-primary motion-safe:transition-colors motion-safe:duration-150"
               />
             </div>
           </div>
         </div>
 
         {isSuperAdmin && (
-          <div className="flex flex-wrap items-center gap-2.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 bg-surface border border-border-subtle border-l-4 border-l-accent-secondary rounded-xl px-3.5 py-2.5">
             <label
               htmlFor="delegation-asal-filter"
-              className="text-xs font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap"
+              className="text-xs font-bold text-ink whitespace-nowrap"
             >
               Tanda Pukal (Nama Asal):
             </label>
@@ -662,12 +669,12 @@ export function DelegationPage({
               value={asalFilter}
               disabled={asalOptions.length === 0}
               onChange={(e) => handleAsalFilterChange(e.target.value)}
-              className="flex-1 min-w-[220px] sm:max-w-sm min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100 disabled:opacity-50"
+              className="flex-1 min-w-[220px] sm:max-w-sm min-h-[44px] px-3 py-2 rounded-xl border border-border-strong bg-surface-elevated text-xs font-semibold text-ink focus:outline-none focus:ring-2 focus:ring-accent-primary disabled:opacity-50"
             >
               <option value="">
                 {asalOptions.length > 0
-                  ? '-- Pilih Nama Asal untuk Tanda Pukal --'
-                  : '-- Tiada Rekod Dalam Paparan --'}
+                  ? "-- Pilih Nama Asal untuk Tanda Pukal --"
+                  : "-- Tiada Rekod Dalam Paparan --"}
               </option>
               {asalOptions.map((opt) => (
                 <option key={opt.key} value={opt.key}>
@@ -676,15 +683,16 @@ export function DelegationPage({
               ))}
             </select>
             {isAsalMode && (
-              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border border-teal-200 dark:border-teal-800 tabular-nums whitespace-nowrap">
-                {selectedMatchingAsalCount}/{allMatchingAsalIds.length} surat sepadan ditanda (semua halaman)
+              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-melaka-yellow text-melaka-blue border border-[#E5BC0E] tabular-nums whitespace-nowrap">
+                {selectedMatchingAsalCount}/{allMatchingAsalIds.length} surat
+                sepadan ditanda (semua halaman)
               </span>
             )}
             {(asalFilter || selectedIds.size > 0) && (
               <button
                 type="button"
                 onClick={handleClearSelection}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-surface-elevated hover:bg-accent-primary-soft text-ink border border-border-strong motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
               >
                 Kosongkan Tanda
               </button>
@@ -693,22 +701,22 @@ export function DelegationPage({
         )}
 
         {selectedIds.size > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 rounded-xl px-4 py-2.5">
-            <span className="text-xs font-bold text-teal-800 dark:text-teal-200 tabular-nums">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-info-soft border border-info/30 border-l-4 border-l-accent-primary rounded-xl px-4 py-2.5">
+            <span className="text-xs font-bold text-info-ink tabular-nums">
               {selectedIds.size} rekod dipilih untuk penugasan pukal
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleClearSelection}
-                className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold bg-surface-elevated hover:bg-surface text-ink border border-border-strong motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
               >
                 Batal Pilihan
               </button>
               <button
                 type="button"
                 onClick={openBulkAssign}
-                className="min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-400 dark:hover:bg-emerald-300 text-white dark:text-[#0B1730] shadow-xs inline-flex items-center gap-1.5 motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer"
               >
                 <UserCheck className="w-4 h-4" aria-hidden="true" />
                 <span>Tugaskan Pukal</span>
@@ -718,10 +726,14 @@ export function DelegationPage({
         )}
       </div>
 
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
+      <div className="bg-surface-elevated rounded-2xl border border-border-subtle shadow-card-primary overflow-hidden">
+        <div aria-hidden="true" className="melaka-ribbon h-1 w-full" />
         {isRefreshing && (
-          <div className="px-4 py-2 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50/70 dark:bg-teal-950/40 border-b border-teal-100 dark:border-teal-900 flex items-center gap-2">
-            <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          <div className="px-4 py-2 text-xs font-semibold text-info-ink bg-info-soft border-b border-info/25 flex items-center gap-2">
+            <Loader2
+              className="w-3.5 h-3.5 text-info animate-spin motion-reduce:animate-none"
+              aria-hidden="true"
+            />
             <span>Menyegarkan senarai delegasi...</span>
           </div>
         )}
@@ -729,18 +741,18 @@ export function DelegationPage({
         {pagedMemos.length === 0 ? (
           <EmptyState
             icon={ClipboardList}
-            tone={statusFilter === 'PENDING' ? 'success' : 'default'}
+            tone={statusFilter === "PENDING" ? "success" : "default"}
             title={
-              statusFilter === 'PENDING'
-                ? 'Tiada memo belum diagih dalam skop ini.'
-                : 'Tiada rekod memo sepadan dengan penapis.'
+              statusFilter === "PENDING"
+                ? "Tiada memo belum diagih dalam skop ini."
+                : "Tiada rekod memo sepadan dengan penapis."
             }
             description="Cuba tukar tab status, sektor, atau kata kunci carian."
           />
         ) : (
           <div className="overflow-x-auto custom-scrollbar">
             <table className="w-full text-left border-collapse min-w-[780px]">
-              <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] uppercase tracking-wider font-bold border-b border-slate-200 dark:border-slate-700">
+              <thead className="bg-surface text-ink-muted text-[11px] uppercase tracking-wider font-bold border-b border-border-subtle">
                 <tr>
                   <th className="p-1.5 w-12 text-center">
                     <label className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center cursor-pointer">
@@ -749,12 +761,12 @@ export function DelegationPage({
                         type="checkbox"
                         aria-label={
                           isAsalMode
-                            ? 'Pilih atau batal semua rekod sepadan merentas semua halaman'
-                            : 'Pilih semua rekod di halaman ini'
+                            ? "Pilih atau batal semua rekod sepadan merentas semua halaman"
+                            : "Pilih semua rekod di halaman ini"
                         }
                         checked={headerChecked}
                         onChange={toggleSelectPage}
-                        className="w-4 h-4 rounded border-slate-300 accent-teal-700 dark:accent-teal-400 text-teal-700 focus:ring-teal-600 dark:focus:ring-teal-400 cursor-pointer"
+                        className="w-4 h-4 rounded border-border-strong accent-accent-primary focus:ring-accent-primary cursor-pointer"
                       />
                     </label>
                   </th>
@@ -765,14 +777,14 @@ export function DelegationPage({
                   <th className="p-3 text-center w-36">Tindakan</th>
                 </tr>
               </thead>
-              <tbody className="text-xs divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="text-xs divide-y divide-border-subtle">
                 {pagedMemos.map((memo) => {
                   const pending = isPendingManagerMemo(memo);
                   const isChecked = selectedIds.has(memo.id);
                   const asalDisplay = extractPenerimaAsalDisplay(memo);
                   const isMine =
                     activeSessionEmail &&
-                    String(memo.emel_penerima || '')
+                    String(memo.emel_penerima || "")
                       .toLowerCase()
                       .includes(activeSessionEmail);
 
@@ -781,8 +793,8 @@ export function DelegationPage({
                       key={memo.id}
                       className={
                         isChecked
-                          ? 'bg-teal-50/70 dark:bg-teal-950/30'
-                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors duration-150'
+                          ? "bg-accent-primary-soft"
+                          : "hover:bg-accent-primary-soft/50 motion-safe:transition-colors motion-safe:duration-150"
                       }
                     >
                       <td className="p-1.5 text-center align-top">
@@ -792,15 +804,15 @@ export function DelegationPage({
                             aria-label={`Pilih memo ${memo.no_rujukan || memo.id}`}
                             checked={isChecked}
                             onChange={() => toggleSelectOne(memo.id)}
-                            className="w-4 h-4 rounded border-slate-300 accent-teal-700 dark:accent-teal-400 text-teal-700 focus:ring-teal-600 dark:focus:ring-teal-400 cursor-pointer"
+                            className="w-4 h-4 rounded border-border-strong accent-accent-primary focus:ring-accent-primary cursor-pointer"
                           />
                         </label>
                       </td>
                       <td className="p-3 align-top tabular-nums">
-                        <div className="font-bold text-slate-800 dark:text-slate-100">
-                          {memo.no_rujukan || 'TIADA RUJUKAN'}
+                        <div className="font-mono font-bold text-ink">
+                          {memo.no_rujukan || "TIADA RUJUKAN"}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        <div className="text-[11px] text-ink-muted mt-0.5">
                           Terima: {formatDateMY(memo.tarikh_terima)}
                         </div>
                         {isSafeHttpUrl(memo.file_url) && (
@@ -808,50 +820,56 @@ export function DelegationPage({
                             href={memo.file_url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex min-h-[44px] items-center gap-1 text-[11px] font-bold text-teal-700 dark:text-teal-300 hover:underline transition-colors duration-150"
+                            className="inline-flex min-h-[44px] items-center gap-1 text-[11px] font-bold text-info-ink hover:text-accent-primary hover:underline motion-safe:transition-colors motion-safe:duration-150"
                           >
                             <span>Salinan</span>
-                            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            <ExternalLink
+                              className="w-3 h-3"
+                              aria-hidden="true"
+                            />
                           </a>
                         )}
                       </td>
                       <td className="p-3 align-top max-w-md">
-                        <div className="font-bold text-slate-800 dark:text-slate-100 leading-snug break-words">
-                          {memo.tajuk_program || '-'}
+                        <div className="font-bold text-ink leading-snug break-words">
+                          {memo.tajuk_program || "-"}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 break-words">
-                          Daripada: {memo.dari || '-'}
+                        <div className="text-[11px] text-ink-muted mt-0.5 break-words">
+                          Daripada: {memo.dari || "-"}
                         </div>
                       </td>
                       <td className="p-3 align-top">
-                        <div className="font-semibold text-slate-700 dark:text-slate-200">
-                          {stripSektorCode(memo.sektor) || '-'}
+                        <div className="font-semibold text-ink">
+                          {stripSektorCode(memo.sektor) || "-"}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {memo.unit || 'Belum ditetapkan'}
+                        <div className="text-[11px] text-ink-muted">
+                          {memo.unit || "Belum ditetapkan"}
                         </div>
                       </td>
                       <td className="p-3 align-top space-y-1.5">
                         {pending ? (
                           <div>
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-200 border border-amber-200 dark:border-amber-800">
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-melaka-yellow text-melaka-blue border border-[#E5BC0E]">
                               Belum Diagih
                             </span>
                           </div>
                         ) : (
                           <div className="space-y-1">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800">
-                              <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-                              <span>{isMine ? 'Tugasan Anda' : 'Diagih'}</span>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-success-soft text-success-ink border border-success/30">
+                              <CheckCircle2
+                                className="w-3 h-3"
+                                aria-hidden="true"
+                              />
+                              <span>{isMine ? "Tugasan Anda" : "Diagih"}</span>
                             </span>
-                            <div className="text-[11px] text-slate-700 dark:text-slate-200 break-words">
-                              {memo.nama_penerima || asalDisplay || '-'}
+                            <div className="text-[11px] text-ink-muted break-words">
+                              {memo.nama_penerima || asalDisplay || "-"}
                             </div>
                           </div>
                         )}
                         {asalDisplay && (
                           <div>
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 break-words">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-neutral-soft text-neutral-ink border border-border-subtle break-words">
                               Asal: {asalDisplay}
                             </span>
                           </div>
@@ -861,9 +879,9 @@ export function DelegationPage({
                         <button
                           type="button"
                           onClick={() => openSingleAssign(memo)}
-                          className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white shadow-xs transition-colors duration-150 cursor-pointer"
+                          className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-accent-primary hover:bg-accent-primary-hover text-white dark:text-[#0B1730] shadow-xs motion-safe:transition-colors motion-safe:duration-150 motion-safe:active:scale-[0.98] cursor-pointer whitespace-nowrap"
                         >
-                          {pending ? 'Tetapkan PIC' : 'Ubah Hala'}
+                          {pending ? "Tetapkan PIC" : "Ubah Hala"}
                         </button>
                       </td>
                     </tr>
