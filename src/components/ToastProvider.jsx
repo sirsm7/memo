@@ -5,25 +5,25 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState
-} from 'react';
+  useState,
+} from "react";
 import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
   Info,
   Loader2,
-  X
-} from 'lucide-react';
+  X,
+} from "lucide-react";
 
 const MAX_TOASTS = 5;
 
 const DEFAULT_TITLES = Object.freeze({
-  success: 'Berjaya',
-  error: 'Ralat Sistem',
-  warning: 'Perhatian',
-  info: 'Makluman',
-  loading: 'Sedang Memproses'
+  success: "Berjaya",
+  error: "Ralat Sistem",
+  warning: "Perhatian",
+  info: "Makluman",
+  loading: "Sedang Memproses",
 });
 
 const DEFAULT_DURATIONS = Object.freeze({
@@ -31,116 +31,129 @@ const DEFAULT_DURATIONS = Object.freeze({
   error: 6000,
   warning: 5000,
   info: 4000,
-  loading: 0
+  loading: 0,
 });
 
 const VARIANT_STYLES = Object.freeze({
   success: {
-    container: 'border-emerald-200 border-l-emerald-600 dark:border-emerald-800/80 dark:border-l-emerald-400',
-    icon: 'text-emerald-600 dark:text-emerald-400',
-    title: 'text-emerald-800 dark:text-emerald-300',
-    Icon: CheckCircle2
+    container: "border-success/30 border-l-success",
+    icon: "text-success",
+    title: "text-success-ink",
+    Icon: CheckCircle2,
   },
   error: {
-    container: 'border-red-200 border-l-red-600 dark:border-red-800/80 dark:border-l-red-400',
-    icon: 'text-red-600 dark:text-red-400',
-    title: 'text-red-800 dark:text-red-300',
-    Icon: AlertCircle
+    container: "border-critical/30 border-l-critical",
+    icon: "text-critical",
+    title: "text-critical-ink",
+    Icon: AlertCircle,
   },
   warning: {
-    container: 'border-amber-200 border-l-amber-500 dark:border-amber-800/80 dark:border-l-amber-400',
-    icon: 'text-amber-600 dark:text-amber-400',
-    title: 'text-amber-800 dark:text-amber-300',
-    Icon: AlertTriangle
+    container: "border-warning/40 border-l-accent-secondary",
+    icon: "text-warning",
+    title: "text-warning-ink",
+    Icon: AlertTriangle,
   },
   info: {
-    container: 'border-teal-200 border-l-teal-700 dark:border-teal-800/80 dark:border-l-teal-400',
-    icon: 'text-teal-700 dark:text-teal-400',
-    title: 'text-teal-800 dark:text-teal-300',
-    Icon: Info
+    container: "border-info/30 border-l-info",
+    icon: "text-info",
+    title: "text-info-ink",
+    Icon: Info,
   },
   loading: {
-    container: 'border-teal-200 border-l-teal-700 dark:border-teal-800/80 dark:border-l-teal-400',
-    icon: 'text-teal-700 dark:text-teal-400',
-    title: 'text-teal-800 dark:text-teal-300',
-    Icon: Loader2
-  }
+    container: "border-info/30 border-l-info",
+    icon: "text-info",
+    title: "text-info-ink",
+    Icon: Loader2,
+  },
 });
 
 const ToastContext = createContext(null);
 
 function normalizeType(rawType) {
-  const clean = String(rawType || 'info').trim().toLowerCase();
+  const clean = String(rawType || "info")
+    .trim()
+    .toLowerCase();
   if (Object.prototype.hasOwnProperty.call(VARIANT_STYLES, clean)) {
     return clean;
   }
-  return 'info';
+  return "info";
 }
 
 function normalizeToastInput(input, typeOrOptions, fallbackId) {
-  if (input && typeof input === 'object' && !Array.isArray(input)) {
+  if (input && typeof input === "object" && !Array.isArray(input)) {
     const type = normalizeType(input.type);
-    const hasCustomTitle = Object.prototype.hasOwnProperty.call(input, 'title');
+    const hasCustomTitle = Object.prototype.hasOwnProperty.call(input, "title");
     return {
       id: input.id ? String(input.id) : fallbackId,
       type,
-      title: hasCustomTitle ? String(input.title || '') : DEFAULT_TITLES[type],
-      message: String(input.message || ''),
+      title: hasCustomTitle ? String(input.title || "") : DEFAULT_TITLES[type],
+      message: String(input.message || ""),
       duration:
-        typeof input.duration === 'number' && Number.isFinite(input.duration)
+        typeof input.duration === "number" && Number.isFinite(input.duration)
           ? Math.max(0, input.duration)
           : DEFAULT_DURATIONS[type],
       dismissible:
-        typeof input.dismissible === 'boolean' ? input.dismissible : type !== 'loading'
+        typeof input.dismissible === "boolean"
+          ? input.dismissible
+          : type !== "loading",
     };
   }
 
   const options =
-    typeOrOptions && typeof typeOrOptions === 'object' && !Array.isArray(typeOrOptions)
+    typeOrOptions &&
+    typeof typeOrOptions === "object" &&
+    !Array.isArray(typeOrOptions)
       ? typeOrOptions
       : {};
-  const rawType = typeof typeOrOptions === 'string' ? typeOrOptions : options.type;
+  const rawType =
+    typeof typeOrOptions === "string" ? typeOrOptions : options.type;
   const type = normalizeType(rawType);
-  const hasCustomTitle = Object.prototype.hasOwnProperty.call(options, 'title');
+  const hasCustomTitle = Object.prototype.hasOwnProperty.call(options, "title");
 
   return {
     id: options.id ? String(options.id) : fallbackId,
     type,
-    title: hasCustomTitle ? String(options.title || '') : DEFAULT_TITLES[type],
-    message: String(input || ''),
+    title: hasCustomTitle ? String(options.title || "") : DEFAULT_TITLES[type],
+    message: String(input || ""),
     duration:
-      typeof options.duration === 'number' && Number.isFinite(options.duration)
+      typeof options.duration === "number" && Number.isFinite(options.duration)
         ? Math.max(0, options.duration)
         : DEFAULT_DURATIONS[type],
     dismissible:
-      typeof options.dismissible === 'boolean' ? options.dismissible : type !== 'loading'
+      typeof options.dismissible === "boolean"
+        ? options.dismissible
+        : type !== "loading",
   };
 }
 
 function ToastItem({ toast, onDismiss }) {
   const variant = VARIANT_STYLES[toast.type] || VARIANT_STYLES.info;
   const StatusIcon = variant.Icon;
-  const isUrgent = toast.type === 'error' || toast.type === 'warning';
-  const isLoading = toast.type === 'loading';
+  const isUrgent = toast.type === "error" || toast.type === "warning";
+  const isLoading = toast.type === "loading";
 
   return (
     <div
-      role={isUrgent ? 'alert' : 'status'}
+      role={isUrgent ? "alert" : "status"}
       aria-atomic="true"
-      className={`pointer-events-auto fade-in-panel w-full rounded-xl border border-l-4 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 shadow-lg p-3.5 flex items-start gap-3 ${variant.container}`}
+      className={`pointer-events-auto fade-in-panel w-full rounded-xl border border-l-4 bg-surface-elevated text-ink shadow-lg p-3.5 flex items-start gap-3 ${variant.container}`}
     >
       <StatusIcon
         aria-hidden="true"
-        className={`w-5 h-5 mt-0.5 shrink-0 ${variant.icon} ${isLoading ? 'animate-spin motion-reduce:animate-none' : ''}`}
+        className={`w-5 h-5 mt-0.5 shrink-0 ${variant.icon} ${isLoading ? "animate-spin motion-reduce:animate-none" : ""}`}
       />
       <div className="min-w-0 flex-1">
         {toast.title && (
-          <p className={`text-xs font-extrabold tracking-tight leading-snug ${variant.title}`}>
+          <p
+            className={`font-display text-xs font-extrabold tracking-tight leading-snug ${variant.title}`}
+          >
             {toast.title}
           </p>
         )}
         {toast.message && (
-          <p className={`text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line break-words ${toast.title ? 'mt-0.5' : ''}`}>
+          <p
+            className={`text-xs text-ink-muted leading-relaxed whitespace-pre-line break-words ${toast.title ? "mt-0.5" : ""}`}
+          >
             {toast.message}
           </p>
         )}
@@ -150,7 +163,7 @@ function ToastItem({ toast, onDismiss }) {
           type="button"
           onClick={() => onDismiss(toast.id)}
           aria-label="Tutup notifikasi"
-          className="min-h-[44px] min-w-[44px] -my-2 -mr-2 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+          className="min-h-[44px] min-w-[44px] -my-2 -mr-2 flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-accent-primary-soft motion-safe:transition-colors motion-safe:duration-150 cursor-pointer shrink-0"
         >
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -186,7 +199,7 @@ export function ToastProvider({ children }) {
       clearToastTimer(id);
       setToasts((prev) => prev.filter((item) => item.id !== id));
     },
-    [clearToastTimer]
+    [clearToastTimer],
   );
 
   const clearToasts = useCallback(() => {
@@ -197,7 +210,7 @@ export function ToastProvider({ children }) {
   const scheduleToastTimer = useCallback(
     (id, duration) => {
       clearToastTimer(id);
-      if (typeof duration === 'number' && duration > 0) {
+      if (typeof duration === "number" && duration > 0) {
         const timerId = window.setTimeout(() => {
           timersRef.current.delete(id);
           setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -205,7 +218,7 @@ export function ToastProvider({ children }) {
         timersRef.current.set(id, timerId);
       }
     },
-    [clearToastTimer]
+    [clearToastTimer],
   );
 
   const showToast = useCallback(
@@ -226,12 +239,12 @@ export function ToastProvider({ children }) {
       scheduleToastTimer(nextToast.id, nextToast.duration);
       return nextToast.id;
     },
-    [scheduleToastTimer]
+    [scheduleToastTimer],
   );
 
   const updateToast = useCallback(
     (id, patch = {}) => {
-      if (!id || !patch || typeof patch !== 'object') {
+      if (!id || !patch || typeof patch !== "object") {
         return;
       }
 
@@ -243,26 +256,33 @@ export function ToastProvider({ children }) {
             return item;
           }
           const nextType = patch.type ? normalizeType(patch.type) : item.type;
-          const hasCustomTitle = Object.prototype.hasOwnProperty.call(patch, 'title');
+          const hasCustomTitle = Object.prototype.hasOwnProperty.call(
+            patch,
+            "title",
+          );
           const nextTitle = hasCustomTitle
-            ? String(patch.title || '')
+            ? String(patch.title || "")
             : patch.type && nextType !== item.type
               ? DEFAULT_TITLES[nextType]
               : item.title;
-          const nextMessage = Object.prototype.hasOwnProperty.call(patch, 'message')
-            ? String(patch.message || '')
+          const nextMessage = Object.prototype.hasOwnProperty.call(
+            patch,
+            "message",
+          )
+            ? String(patch.message || "")
             : item.message;
           const nextDuration =
-            typeof patch.duration === 'number' && Number.isFinite(patch.duration)
+            typeof patch.duration === "number" &&
+            Number.isFinite(patch.duration)
               ? Math.max(0, patch.duration)
               : patch.type && nextType !== item.type
                 ? DEFAULT_DURATIONS[nextType]
                 : item.duration;
           const nextDismissible =
-            typeof patch.dismissible === 'boolean'
+            typeof patch.dismissible === "boolean"
               ? patch.dismissible
               : patch.type && nextType !== item.type
-                ? nextType !== 'loading'
+                ? nextType !== "loading"
                 : item.dismissible;
 
           resolvedDuration = nextDuration;
@@ -272,36 +292,40 @@ export function ToastProvider({ children }) {
             title: nextTitle,
             message: nextMessage,
             duration: nextDuration,
-            dismissible: nextDismissible
+            dismissible: nextDismissible,
           };
-        })
+        }),
       );
 
       if (resolvedDuration !== null) {
         scheduleToastTimer(id, resolvedDuration);
       }
     },
-    [scheduleToastTimer]
+    [scheduleToastTimer],
   );
 
   const showSuccess = useCallback(
-    (message, options) => showToast(message, { ...(options || {}), type: 'success' }),
-    [showToast]
+    (message, options) =>
+      showToast(message, { ...(options || {}), type: "success" }),
+    [showToast],
   );
 
   const showError = useCallback(
-    (message, options) => showToast(message, { ...(options || {}), type: 'error' }),
-    [showToast]
+    (message, options) =>
+      showToast(message, { ...(options || {}), type: "error" }),
+    [showToast],
   );
 
   const showWarning = useCallback(
-    (message, options) => showToast(message, { ...(options || {}), type: 'warning' }),
-    [showToast]
+    (message, options) =>
+      showToast(message, { ...(options || {}), type: "warning" }),
+    [showToast],
   );
 
   const showInfo = useCallback(
-    (message, options) => showToast(message, { ...(options || {}), type: 'info' }),
-    [showToast]
+    (message, options) =>
+      showToast(message, { ...(options || {}), type: "info" }),
+    [showToast],
   );
 
   const showLoading = useCallback(
@@ -310,25 +334,25 @@ export function ToastProvider({ children }) {
         duration: 0,
         dismissible: false,
         ...(options || {}),
-        type: 'loading'
+        type: "loading",
       }),
-    [showToast]
+    [showToast],
   );
 
   const hasToasts = toasts.length > 0;
-  const latestToastId = hasToasts ? toasts[toasts.length - 1].id : '';
+  const latestToastId = hasToasts ? toasts[toasts.length - 1].id : "";
 
   useEffect(() => {
     const containerEl = containerRef.current;
-    if (!containerEl || typeof containerEl.showPopover !== 'function') {
+    if (!containerEl || typeof containerEl.showPopover !== "function") {
       return;
     }
 
-    const supportsMatch = typeof containerEl.matches === 'function';
-    const isOpen = supportsMatch && containerEl.matches(':popover-open');
+    const supportsMatch = typeof containerEl.matches === "function";
+    const isOpen = supportsMatch && containerEl.matches(":popover-open");
 
     if (!hasToasts) {
-      if (isOpen && typeof containerEl.hidePopover === 'function') {
+      if (isOpen && typeof containerEl.hidePopover === "function") {
         try {
           containerEl.hidePopover();
         } catch {
@@ -340,12 +364,19 @@ export function ToastProvider({ children }) {
 
     try {
       const hasOpenDialog =
-        typeof document !== 'undefined' &&
-        Boolean(document.querySelector('dialog[open]'));
-      if (isOpen && hasOpenDialog && typeof containerEl.hidePopover === 'function') {
+        typeof document !== "undefined" &&
+        Boolean(document.querySelector("dialog[open]"));
+      if (
+        isOpen &&
+        hasOpenDialog &&
+        typeof containerEl.hidePopover === "function"
+      ) {
         containerEl.hidePopover();
       }
-      if (!isOpen || (hasOpenDialog && typeof containerEl.hidePopover === 'function')) {
+      if (
+        !isOpen ||
+        (hasOpenDialog && typeof containerEl.hidePopover === "function")
+      ) {
         containerEl.showPopover();
       }
     } catch {
@@ -357,11 +388,11 @@ export function ToastProvider({ children }) {
     const containerEl = containerRef.current;
     return () => {
       clearAllTimers();
-      if (containerEl && typeof containerEl.hidePopover === 'function') {
+      if (containerEl && typeof containerEl.hidePopover === "function") {
         try {
           if (
-            typeof containerEl.matches === 'function' &&
-            containerEl.matches(':popover-open')
+            typeof containerEl.matches === "function" &&
+            containerEl.matches(":popover-open")
           ) {
             containerEl.hidePopover();
           }
@@ -382,7 +413,7 @@ export function ToastProvider({ children }) {
       showError,
       showWarning,
       showInfo,
-      showLoading
+      showLoading,
     }),
     [
       showToast,
@@ -393,15 +424,15 @@ export function ToastProvider({ children }) {
       showError,
       showWarning,
       showInfo,
-      showLoading
-    ]
+      showLoading,
+    ],
   );
 
   const urgentToasts = toasts.filter(
-    (item) => item.type === 'error' || item.type === 'warning'
+    (item) => item.type === "error" || item.type === "warning",
   );
   const politeToasts = toasts.filter(
-    (item) => item.type !== 'error' && item.type !== 'warning'
+    (item) => item.type !== "error" && item.type !== "warning",
   );
 
   return (
@@ -411,14 +442,22 @@ export function ToastProvider({ children }) {
         ref={containerRef}
         popover="manual"
         aria-label="Notifikasi sistem"
-        className={`pointer-events-none fixed top-4 right-4 bottom-auto left-auto z-[9999] m-0 w-[calc(100vw-2rem)] max-w-sm overflow-visible border-0 bg-transparent p-0 flex-col gap-2.5 ${hasToasts ? 'flex' : 'hidden'}`}
+        className={`pointer-events-none fixed top-4 right-4 bottom-auto left-auto z-[9999] m-0 w-[calc(100vw-2rem)] max-w-sm overflow-visible border-0 bg-transparent p-0 flex-col gap-2.5 ${hasToasts ? "flex" : "hidden"}`}
       >
-        <div aria-live="assertive" aria-relevant="additions text" className="flex flex-col gap-2.5">
+        <div
+          aria-live="assertive"
+          aria-relevant="additions text"
+          className="flex flex-col gap-2.5"
+        >
           {urgentToasts.map((toast) => (
             <ToastItem key={toast.id} toast={toast} onDismiss={dismissToast} />
           ))}
         </div>
-        <div aria-live="polite" aria-relevant="additions text" className="flex flex-col gap-2.5">
+        <div
+          aria-live="polite"
+          aria-relevant="additions text"
+          className="flex flex-col gap-2.5"
+        >
           {politeToasts.map((toast) => (
             <ToastItem key={toast.id} toast={toast} onDismiss={dismissToast} />
           ))}
@@ -431,7 +470,7 @@ export function ToastProvider({ children }) {
 export function useToast() {
   const ctx = useContext(ToastContext);
   if (!ctx) {
-    throw new Error('useToast mesti digunakan di dalam ToastProvider.');
+    throw new Error("useToast mesti digunakan di dalam ToastProvider.");
   }
   return ctx;
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   BookOpen,
@@ -12,24 +12,24 @@ import {
   LogOut,
   ShieldCheck,
   Wifi,
-  WifiOff
-} from 'lucide-react';
-import { DialogProvider, useDialog } from './components/DialogModal.jsx';
-import { LoginModal } from './components/LoginModal.jsx';
-import { ToastProvider, useToast } from './components/ToastProvider.jsx';
+  WifiOff,
+} from "lucide-react";
+import { DialogProvider, useDialog } from "./components/DialogModal.jsx";
+import { LoginModal } from "./components/LoginModal.jsx";
+import { ToastProvider, useToast } from "./components/ToastProvider.jsx";
 import {
   DbInitialSkeleton,
   DbMaintenanceScreen,
   THEME_STORAGE_KEY,
-  ThemeToggle
-} from './components/UiPrimitives.jsx';
-import { AboutPage } from './pages/AboutPage.jsx';
-import { AdminPage } from './pages/AdminPage.jsx';
-import { AnalyticsPage } from './pages/AnalyticsPage.jsx';
-import { CalendarPage } from './pages/CalendarPage.jsx';
-import { DelegationPage } from './pages/DelegationPage.jsx';
-import { HomePage } from './pages/HomePage.jsx';
-import { RegisterPage } from './pages/RegisterPage.jsx';
+  ThemeToggle,
+} from "./components/UiPrimitives.jsx";
+import { AboutPage } from "./pages/AboutPage.jsx";
+import { AdminPage } from "./pages/AdminPage.jsx";
+import { AnalyticsPage } from "./pages/AnalyticsPage.jsx";
+import { CalendarPage } from "./pages/CalendarPage.jsx";
+import { DelegationPage } from "./pages/DelegationPage.jsx";
+import { HomePage } from "./pages/HomePage.jsx";
+import { RegisterPage } from "./pages/RegisterPage.jsx";
 import {
   canAccessTab,
   clearStoredStaffSession,
@@ -41,62 +41,65 @@ import {
   isSystemAdminUser,
   logoutStaff,
   restoreStaffSession,
-  subscribeSessionInvalidated
-} from './lib/auth.js';
+  subscribeSessionInvalidated,
+} from "./lib/auth.js";
 import {
   callStaffProxy,
   clearResetTokenFromUrl,
-  extractResetTokenFromHash
-} from './lib/user-auth.js';
+  extractResetTokenFromHash,
+} from "./lib/user-auth.js";
 import {
   getEnvReady,
   getSupabase,
   isDbConnected,
   reloadAppConfig,
   subscribeDbStatus,
-  verifyDatabaseConnection
-} from './lib/config.js';
+  verifyDatabaseConnection,
+} from "./lib/config.js";
 import {
   formatDateMY,
   isPendingManagerMemo,
   normalizeEmail,
   normalizeRole,
   sortRecords,
-  stripSektorCode
-} from './lib/formatters.js';
-import { CacheService } from './lib/idb-cache.js';
-import { RealtimeService } from './lib/realtime.js';
+  stripSektorCode,
+} from "./lib/formatters.js";
+import { CacheService } from "./lib/idb-cache.js";
+import { RealtimeService } from "./lib/realtime.js";
 import {
   ensureSpellcheckReady,
   scanMemosForSpelling,
   stopSpellcheckRealtime,
   subscribeSpellcheckUpdates,
-  syncSpellcheckOfficerNames
-} from './lib/spellcheck/service.js';
+  syncSpellcheckOfficerNames,
+} from "./lib/spellcheck/service.js";
 
 function readInitialTheme() {
-  if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) {
-    return 'dark';
+  if (
+    typeof document !== "undefined" &&
+    document.documentElement.classList.contains("dark")
+  ) {
+    return "dark";
   }
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
+    if (typeof window !== "undefined" && window.localStorage) {
       const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-      if (saved === 'dark' || saved === 'light') {
+      if (saved === "dark" || saved === "light") {
         return saved;
       }
     }
   } catch {
-    return 'light';
+    return "light";
   }
-  return 'light';
+  return "light";
 }
 
 function applyThemeToDom(nextTheme) {
-  if (typeof document !== 'undefined') {
-    document.documentElement.classList.toggle('dark', nextTheme === 'dark');
+  if (typeof document !== "undefined") {
+    document.documentElement.classList.toggle("dark", nextTheme === "dark");
   }
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
+    if (typeof window !== "undefined" && window.localStorage) {
       window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
     }
   } catch {
@@ -107,15 +110,15 @@ function applyThemeToDom(nextTheme) {
 function sanitizeAdminRow(item) {
   return {
     id: item?.id ?? null,
-    email: item?.email || '',
-    role: item?.role || '',
-    created_at: item?.created_at ?? null
+    email: item?.email || "",
+    role: item?.role || "",
+    created_at: item?.created_at ?? null,
   };
 }
 
 function areRowsShallowEqual(rowA, rowB) {
   if (rowA === rowB) return true;
-  if (!rowA || !rowB || typeof rowA !== 'object' || typeof rowB !== 'object') {
+  if (!rowA || !rowB || typeof rowA !== "object" || typeof rowB !== "object") {
     return false;
   }
   const keysA = Object.keys(rowA);
@@ -123,7 +126,10 @@ function areRowsShallowEqual(rowA, rowB) {
   if (keysA.length !== keysB.length) return false;
   for (let i = 0; i < keysA.length; i += 1) {
     const key = keysA[i];
-    if (!Object.prototype.hasOwnProperty.call(rowB, key) || rowA[key] !== rowB[key]) {
+    if (
+      !Object.prototype.hasOwnProperty.call(rowB, key) ||
+      rowA[key] !== rowB[key]
+    ) {
       return false;
     }
   }
@@ -142,10 +148,16 @@ function areRowListsEqual(prevRows, nextRows) {
   return true;
 }
 
-function applyLocalRowPatch(prevRows, incomingRows, orderCol, ascending, sanitizeFn = null) {
-  const incomingList = (Array.isArray(incomingRows) ? incomingRows : [incomingRows]).filter(
-    (item) => item && item.id !== undefined && item.id !== null
-  );
+function applyLocalRowPatch(
+  prevRows,
+  incomingRows,
+  orderCol,
+  ascending,
+  sanitizeFn = null,
+) {
+  const incomingList = (
+    Array.isArray(incomingRows) ? incomingRows : [incomingRows]
+  ).filter((item) => item && item.id !== undefined && item.id !== null);
   if (incomingList.length === 0) {
     return prevRows;
   }
@@ -164,13 +176,16 @@ function applyLocalRowPatch(prevRows, incomingRows, orderCol, ascending, sanitiz
 
   for (let i = 0; i < incomingList.length; i += 1) {
     const rawItem = incomingList[i];
-    const cleanItem = typeof sanitizeFn === 'function' ? sanitizeFn(rawItem) : rawItem;
+    const cleanItem =
+      typeof sanitizeFn === "function" ? sanitizeFn(rawItem) : rawItem;
     const key = String(cleanItem.id);
     if (indexById.has(key)) {
       const idx = indexById.get(key);
       const existing = nextRows[idx];
       const merged =
-        existing && typeof existing === 'object' ? { ...existing, ...cleanItem } : cleanItem;
+        existing && typeof existing === "object"
+          ? { ...existing, ...cleanItem }
+          : cleanItem;
       if (areRowsShallowEqual(existing, merged)) {
         continue;
       }
@@ -203,25 +218,29 @@ function removeLocalRowById(prevRows, targetId) {
   }
   const key = String(targetId);
   const nextRows = prevRows.filter(
-    (item) => !(item && item.id !== undefined && item.id !== null && String(item.id) === key)
+    (item) =>
+      !(
+        item &&
+        item.id !== undefined &&
+        item.id !== null &&
+        String(item.id) === key
+      ),
   );
   return nextRows.length === prevRows.length ? prevRows : nextRows;
 }
-
-
 
 function MemoAppShell() {
   const { showAlert } = useDialog();
   const { showError, showInfo, showSuccess } = useToast();
 
   const [theme, setTheme] = useState(readInitialTheme);
-  const [activeTab, setActiveTab] = useState('utama');
+  const [activeTab, setActiveTab] = useState("utama");
   const [session, setSession] = useState(null);
 
   const [dbState, setDbState] = useState(() => ({
     initialized: false,
     connected: false,
-    reason: ''
+    reason: "",
   }));
   const [isRetryingDb, setIsRetryingDb] = useState(false);
 
@@ -230,14 +249,14 @@ function MemoAppShell() {
   const [admins, setAdmins] = useState([]);
   const [isLoadingData, setIsLoadingData] = useState(false);
 
-  const [adminSection, setAdminSection] = useState('MEMO');
+  const [adminSection, setAdminSection] = useState("MEMO");
   const [calendarRefreshKey, setCalendarRefreshKey] = useState(0);
   const [spellcheckIssueCount, setSpellcheckIssueCount] = useState(0);
   const [spellDictVersion, setSpellDictVersion] = useState(0);
 
   const [loginOpen, setLoginOpen] = useState(false);
-  const [loginInfoMessage, setLoginInfoMessage] = useState('');
-  const [resetToken, setResetToken] = useState('');
+  const [loginInfoMessage, setLoginInfoMessage] = useState("");
+  const [resetToken, setResetToken] = useState("");
   const [pendingDelegasiRedirect, setPendingDelegasiRedirect] = useState(false);
   const [logoError, setLogoError] = useState(false);
 
@@ -280,12 +299,14 @@ function MemoAppShell() {
 
   const handlePatchMemos = useCallback((rows) => {
     const incomingList = (Array.isArray(rows) ? rows : [rows]).filter(
-      (item) => item && item.id !== undefined && item.id !== null
+      (item) => item && item.id !== undefined && item.id !== null,
     );
     if (incomingList.length === 0 || !mountedRef.current) {
       return;
     }
-    setMemos((prev) => applyLocalRowPatch(prev, incomingList, 'created_at', false));
+    setMemos((prev) =>
+      applyLocalRowPatch(prev, incomingList, "created_at", false),
+    );
   }, []);
 
   const loadAllDatasets = useCallback(async (currentSession) => {
@@ -299,7 +320,7 @@ function MemoAppShell() {
     try {
       await getEnvReady();
       const client = getSupabase();
-      if (!isDbConnected() || !client || typeof client.from !== 'function') {
+      if (!isDbConnected() || !client || typeof client.from !== "function") {
         return;
       }
 
@@ -307,8 +328,8 @@ function MemoAppShell() {
         currentSession === undefined ? sessionRef.current : currentSession;
 
       const memoTask = CacheService.fetchSWR(
-        'memo_rekod',
-        'created_at',
+        "memo_rekod",
+        "created_at",
         false,
         (data) => {
           if (!mountedRef.current || seq !== fetchSeqRef.current) {
@@ -317,21 +338,23 @@ function MemoAppShell() {
           if (Array.isArray(data)) {
             setMemos((prev) => (areRowListsEqual(prev, data) ? prev : data));
           }
-        }
+        },
       );
 
       const pegawaiTask = CacheService.fetchSWR(
-        'memo_pegawai',
-        'nama',
+        "memo_pegawai",
+        "nama",
         true,
         (data) => {
           if (!mountedRef.current || seq !== fetchSeqRef.current) {
             return;
           }
           if (Array.isArray(data)) {
-            setPegawaiList((prev) => (areRowListsEqual(prev, data) ? prev : data));
+            setPegawaiList((prev) =>
+              areRowListsEqual(prev, data) ? prev : data,
+            );
           }
-        }
+        },
       );
 
       const adminTask = (async () => {
@@ -342,9 +365,11 @@ function MemoAppShell() {
           return;
         }
 
-        const cachedAdmins = await CacheService.getAll('memo_admin', 'id', true).catch(
-          () => []
-        );
+        const cachedAdmins = await CacheService.getAll(
+          "memo_admin",
+          "id",
+          true,
+        ).catch(() => []);
         if (
           mountedRef.current &&
           seq === fetchSeqRef.current &&
@@ -353,14 +378,16 @@ function MemoAppShell() {
         ) {
           const cleanCachedAdmins = cachedAdmins.map(sanitizeAdminRow);
           setAdmins((prev) =>
-            areRowListsEqual(prev, cleanCachedAdmins) ? prev : cleanCachedAdmins
+            areRowListsEqual(prev, cleanCachedAdmins)
+              ? prev
+              : cleanCachedAdmins,
           );
         }
 
         const adminRes = await callStaffProxy(
-          'get_admin_list',
+          "get_admin_list",
           {},
-          { emitUnauthorized: true }
+          { emitUnauthorized: true },
         );
         if (!mountedRef.current || seq !== fetchSeqRef.current) {
           return;
@@ -368,11 +395,13 @@ function MemoAppShell() {
 
         if (adminRes.ok && Array.isArray(adminRes.data)) {
           const cleanAdmins = adminRes.data.map(sanitizeAdminRow);
-          setAdmins((prev) => (areRowListsEqual(prev, cleanAdmins) ? prev : cleanAdmins));
-          CacheService.setAll('memo_admin', cleanAdmins).catch(() => {});
+          setAdmins((prev) =>
+            areRowListsEqual(prev, cleanAdmins) ? prev : cleanAdmins,
+          );
+          CacheService.setAll("memo_admin", cleanAdmins).catch(() => {});
         } else if (adminRes.status === 401 || adminRes.status === 403) {
           setAdmins((prev) => (prev.length === 0 ? prev : []));
-          CacheService.clearStore('memo_admin').catch(() => {});
+          CacheService.clearStore("memo_admin").catch(() => {});
         }
       })();
 
@@ -399,7 +428,7 @@ function MemoAppShell() {
         loadAllDatasets(sessionRef.current).catch(() => {});
       }, delayMs);
     },
-    [loadAllDatasets]
+    [loadAllDatasets],
   );
 
   useEffect(() => {
@@ -409,7 +438,7 @@ function MemoAppShell() {
       clearResetTokenFromUrl();
       setResetToken(initialResetToken);
       setLoginInfoMessage(
-        'Sila tetapkan kata laluan baharu anda (8 hingga 72 bait UTF-8).'
+        "Sila tetapkan kata laluan baharu anda (8 hingga 72 bait UTF-8).",
       );
       setLoginOpen(true);
     }
@@ -426,7 +455,7 @@ function MemoAppShell() {
           ? true
           : await verifyDatabaseConnection({
               timeoutMs: 10000,
-              silent: true
+              silent: true,
             });
         if (cancelled || !mountedRef.current) return;
 
@@ -434,8 +463,8 @@ function MemoAppShell() {
           initialized: true,
           connected: Boolean(isAlive),
           reason: isAlive
-            ? ''
-            : 'Status: Tiada sambungan langsung ke pelayan pangkalan data.'
+            ? ""
+            : "Status: Tiada sambungan langsung ke pelayan pangkalan data.",
         });
 
         if (!isAlive) {
@@ -448,18 +477,19 @@ function MemoAppShell() {
         if (restored) {
           setSession(restored);
           if (initialResetToken) {
-            setActiveTab('utama');
-          } else if (urlWantsDelegasi && canAccessTab('tppd', restored)) {
-            setActiveTab('tppd');
+            setActiveTab("utama");
+          } else if (urlWantsDelegasi && canAccessTab("tppd", restored)) {
+            setActiveTab("tppd");
           } else {
             setActiveTab(getDefaultTabForSession(restored));
           }
           await loadAllDatasets(restored);
           RealtimeService.start();
           if (isSystemAdminUser(restored)) {
-            ensureSpellcheckReady({ withRealtime: true, session: restored }).catch(
-              () => {}
-            );
+            ensureSpellcheckReady({
+              withRealtime: true,
+              session: restored,
+            }).catch(() => {});
           }
         } else {
           await loadAllDatasets(null);
@@ -467,7 +497,7 @@ function MemoAppShell() {
           if (!initialResetToken && urlWantsDelegasi) {
             setPendingDelegasiRedirect(true);
             setLoginInfoMessage(
-              'Sila log masuk untuk meneruskan ke Panel Delegasi Memo.'
+              "Sila log masuk untuk meneruskan ke Panel Delegasi Memo.",
             );
             setLoginOpen(true);
           }
@@ -477,7 +507,7 @@ function MemoAppShell() {
         setDbState({
           initialized: true,
           connected: false,
-          reason: err?.message || 'Gagal menyambung ke pangkalan data.'
+          reason: err?.message || "Gagal menyambung ke pangkalan data.",
         });
       }
     };
@@ -491,14 +521,16 @@ function MemoAppShell() {
         initialized: true,
         connected,
         reason: connected
-          ? ''
-          : detail?.reason || 'Tiada sambungan langsung ke pangkalan data.'
+          ? ""
+          : detail?.reason || "Tiada sambungan langsung ke pangkalan data.",
       });
     });
 
     const unsubSession = subscribeSessionInvalidated(() => {
       if (!mountedRef.current) return;
-      const wasSupabaseAuth = Boolean(sessionRef.current?.isSupabaseAuthSession);
+      const wasSupabaseAuth = Boolean(
+        sessionRef.current?.isSupabaseAuthSession,
+      );
       sessionRef.current = null;
       fetchSeqRef.current += 1;
       spellScanSeqRef.current += 1;
@@ -506,16 +538,20 @@ function MemoAppShell() {
       clearStoredStaffSession();
       setSession(null);
       setAdmins([]);
-      setAdminSection('MEMO');
+      setAdminSection("MEMO");
       setSpellcheckIssueCount(0);
-      setActiveTab('utama');
-      CacheService.clearStore('memo_admin').catch(() => {});
+      setActiveTab("utama");
+      CacheService.clearStore("memo_admin").catch(() => {});
       stopSpellcheckRealtime();
       Promise.resolve(RealtimeService.stop())
         .then(() => {
           if (wasSupabaseAuth) {
             const client = getSupabase();
-            if (client && client.auth && typeof client.auth.signOut === 'function') {
+            if (
+              client &&
+              client.auth &&
+              typeof client.auth.signOut === "function"
+            ) {
               return client.auth.signOut().catch(() => {});
             }
           }
@@ -526,7 +562,7 @@ function MemoAppShell() {
             RealtimeService.start();
           }
         });
-      showInfo('Sesi staf telah tamat. Sila log masuk semula.');
+      showInfo("Sesi staf telah tamat. Sila log masuk semula.");
     });
 
     const unsubRealtime = RealtimeService.subscribe((eventDetail) => {
@@ -537,52 +573,52 @@ function MemoAppShell() {
         return;
       }
 
-      if (table === 'memo_admin' && !isSystemAdminUser(sessionRef.current)) {
+      if (table === "memo_admin" && !isSystemAdminUser(sessionRef.current)) {
         return;
       }
 
-      if (eventType === 'INSERT' || eventType === 'UPDATE') {
+      if (eventType === "INSERT" || eventType === "UPDATE") {
         const newRecord = payload.new;
         if (!newRecord || newRecord.id === undefined || newRecord.id === null) {
           scheduleDatasetsRefresh(450);
           return;
         }
-        if (table === 'memo_rekod') {
+        if (table === "memo_rekod") {
           setMemos((prev) =>
-            applyLocalRowPatch(prev, newRecord, 'created_at', false)
+            applyLocalRowPatch(prev, newRecord, "created_at", false),
           );
           return;
         }
-        if (table === 'memo_pegawai') {
+        if (table === "memo_pegawai") {
           setPegawaiList((prev) =>
-            applyLocalRowPatch(prev, newRecord, 'nama', true)
+            applyLocalRowPatch(prev, newRecord, "nama", true),
           );
           return;
         }
-        if (table === 'memo_admin') {
+        if (table === "memo_admin") {
           setAdmins((prev) =>
-            applyLocalRowPatch(prev, newRecord, 'id', true, sanitizeAdminRow)
+            applyLocalRowPatch(prev, newRecord, "id", true, sanitizeAdminRow),
           );
           return;
         }
-      } else if (eventType === 'DELETE') {
+      } else if (eventType === "DELETE") {
         const targetId =
           payload.old && payload.old.id !== undefined
             ? payload.old.id
-            : payload.id ?? null;
+            : (payload.id ?? null);
         if (targetId === null || targetId === undefined) {
           scheduleDatasetsRefresh(450);
           return;
         }
-        if (table === 'memo_rekod') {
+        if (table === "memo_rekod") {
           setMemos((prev) => removeLocalRowById(prev, targetId));
           return;
         }
-        if (table === 'memo_pegawai') {
+        if (table === "memo_pegawai") {
           setPegawaiList((prev) => removeLocalRowById(prev, targetId));
           return;
         }
-        if (table === 'memo_admin') {
+        if (table === "memo_admin") {
           setAdmins((prev) => removeLocalRowById(prev, targetId));
           return;
         }
@@ -603,18 +639,18 @@ function MemoAppShell() {
       setResetToken(nextToken);
       setPendingDelegasiRedirect(false);
       setLoginInfoMessage(
-        'Sila tetapkan kata laluan baharu anda (8 hingga 72 bait UTF-8).'
+        "Sila tetapkan kata laluan baharu anda (8 hingga 72 bait UTF-8).",
       );
       setLoginOpen(true);
     };
 
-    window.addEventListener('hashchange', onHashChange);
+    window.addEventListener("hashchange", onHashChange);
 
     return () => {
       cancelled = true;
       spellScanSeqRef.current += 1;
       clearPendingRealtimeRefresh();
-      window.removeEventListener('hashchange', onHashChange);
+      window.removeEventListener("hashchange", onHashChange);
       unsubDb();
       unsubSession();
       unsubRealtime();
@@ -622,7 +658,12 @@ function MemoAppShell() {
       RealtimeService.stop();
       stopSpellcheckRealtime();
     };
-  }, [clearPendingRealtimeRefresh, loadAllDatasets, scheduleDatasetsRefresh, showInfo]);
+  }, [
+    clearPendingRealtimeRefresh,
+    loadAllDatasets,
+    scheduleDatasetsRefresh,
+    showInfo,
+  ]);
 
   useEffect(() => {
     syncSpellcheckOfficerNames(pegawaiList);
@@ -647,7 +688,7 @@ function MemoAppShell() {
       !isSystemAdminUser(session) ||
       !dbState.connected ||
       !isDbConnected() ||
-      activeTab === 'admin'
+      activeTab === "admin"
     ) {
       return undefined;
     }
@@ -661,19 +702,26 @@ function MemoAppShell() {
         await ensureSpellcheckReady({
           forceReload: false,
           withRealtime: true,
-          session
+          session,
         });
         if (!mountedRef.current || spellScanSeqRef.current !== seq) {
           return;
         }
         const scanRes = await scanMemosForSpelling(memos, {
           includeDari,
-          shouldCancel: () => !mountedRef.current || spellScanSeqRef.current !== seq
+          shouldCancel: () =>
+            !mountedRef.current || spellScanSeqRef.current !== seq,
         });
-        if (!scanRes || !mountedRef.current || spellScanSeqRef.current !== seq) {
+        if (
+          !scanRes ||
+          !mountedRef.current ||
+          spellScanSeqRef.current !== seq
+        ) {
           return;
         }
-        const tajukCount = Array.isArray(scanRes.tajuk) ? scanRes.tajuk.length : 0;
+        const tajukCount = Array.isArray(scanRes.tajuk)
+          ? scanRes.tajuk.length
+          : 0;
         const dariCount =
           includeDari && Array.isArray(scanRes.dari) ? scanRes.dari.length : 0;
         setSpellcheckIssueCount(tajukCount + dariCount);
@@ -696,7 +744,7 @@ function MemoAppShell() {
       } else {
         await verifyDatabaseConnection({
           timeoutMs: 10000,
-          silent: false
+          silent: false,
         });
       }
       if (!mountedRef.current) return;
@@ -705,8 +753,8 @@ function MemoAppShell() {
         initialized: true,
         connected,
         reason: connected
-          ? ''
-          : 'Status: Tiada sambungan langsung ke pelayan pangkalan data.'
+          ? ""
+          : "Status: Tiada sambungan langsung ke pelayan pangkalan data.",
       });
       if (connected) {
         let activeSession = sessionRef.current;
@@ -720,19 +768,20 @@ function MemoAppShell() {
         await loadAllDatasets(activeSession);
         RealtimeService.start();
         if (isSystemAdminUser(activeSession)) {
-          ensureSpellcheckReady({ withRealtime: true, session: activeSession }).catch(
-            () => {}
-          );
+          ensureSpellcheckReady({
+            withRealtime: true,
+            session: activeSession,
+          }).catch(() => {});
         }
-        showSuccess('Sambungan pangkalan data berjaya dipulihkan.');
+        showSuccess("Sambungan pangkalan data berjaya dipulihkan.");
       }
     } catch (err) {
       if (!mountedRef.current) return;
-      const reason = err?.message || 'Gagal menyambung ke pangkalan data.';
+      const reason = err?.message || "Gagal menyambung ke pangkalan data.";
       setDbState({
         initialized: true,
         connected: false,
-        reason
+        reason,
       });
       showError(reason);
     } finally {
@@ -746,35 +795,39 @@ function MemoAppShell() {
     }
 
     if (
-      tabName === 'utama' ||
-      tabName === 'analisis' ||
-      tabName === 'kalendar' ||
-      tabName === 'about'
+      tabName === "utama" ||
+      tabName === "analisis" ||
+      tabName === "kalendar" ||
+      tabName === "about"
     ) {
       setActiveTab(tabName);
       return;
     }
 
     if (!session) {
-      setLoginInfoMessage('Sila log masuk menggunakan akaun staf untuk membuka modul ini.');
+      setLoginInfoMessage(
+        "Sila log masuk menggunakan akaun staf untuk membuka modul ini.",
+      );
       setLoginOpen(true);
       return;
     }
 
     if (!canAccessTab(tabName, session)) {
-      showError('Akses Ditolak: Peranan akaun anda tidak dibenarkan membuka modul ini.');
+      showError(
+        "Akses Ditolak: Peranan akaun anda tidak dibenarkan membuka modul ini.",
+      );
       return;
     }
 
-    if (tabName === 'ejaan') {
-      setAdminSection('EJAAN');
-      setActiveTab('admin');
+    if (tabName === "ejaan") {
+      setAdminSection("EJAAN");
+      setActiveTab("admin");
       return;
     }
 
-    if (tabName === 'admin') {
-      setAdminSection('MEMO');
-      setActiveTab('admin');
+    if (tabName === "admin") {
+      setAdminSection("MEMO");
+      setActiveTab("admin");
       return;
     }
 
@@ -783,15 +836,16 @@ function MemoAppShell() {
 
   const handleLoginSuccess = async (nextSession) => {
     setSession(nextSession);
-    const shouldGoDelegasi = pendingDelegasiRedirect && canAccessTab('tppd', nextSession);
+    const shouldGoDelegasi =
+      pendingDelegasiRedirect && canAccessTab("tppd", nextSession);
     setPendingDelegasiRedirect(false);
-    setLoginInfoMessage('');
+    setLoginInfoMessage("");
 
     const targetTab = shouldGoDelegasi
-      ? 'tppd'
+      ? "tppd"
       : getDefaultTabForSession(nextSession);
-    if (targetTab === 'admin') {
-      setAdminSection('MEMO');
+    if (targetTab === "admin") {
+      setAdminSection("MEMO");
     }
     setActiveTab(targetTab);
 
@@ -804,7 +858,7 @@ function MemoAppShell() {
     RealtimeService.start();
     if (isSystemAdminUser(nextSession)) {
       ensureSpellcheckReady({ withRealtime: true, session: nextSession }).catch(
-        () => {}
+        () => {},
       );
     }
   };
@@ -817,18 +871,18 @@ function MemoAppShell() {
     stopSpellcheckRealtime();
     await RealtimeService.stop();
     await logoutStaff();
-    await CacheService.clearStore('memo_admin').catch(() => {});
+    await CacheService.clearStore("memo_admin").catch(() => {});
     if (!mountedRef.current) return;
     setSession(null);
     setAdmins([]);
-    setAdminSection('MEMO');
+    setAdminSection("MEMO");
     setSpellcheckIssueCount(0);
     setPendingDelegasiRedirect(false);
-    setActiveTab('utama');
+    setActiveTab("utama");
     if (isDbConnected()) {
       RealtimeService.start();
     }
-    showInfo('Anda telah log keluar daripada sesi staf.');
+    showInfo("Anda telah log keluar daripada sesi staf.");
   };
 
   const handleResetComplete = async (msg) => {
@@ -839,18 +893,18 @@ function MemoAppShell() {
     stopSpellcheckRealtime();
     await RealtimeService.stop();
     clearStoredStaffSession();
-    await CacheService.clearStore('memo_admin').catch(() => {});
+    await CacheService.clearStore("memo_admin").catch(() => {});
     if (!mountedRef.current) return;
-    setResetToken('');
+    setResetToken("");
     setSession(null);
     setAdmins([]);
-    setAdminSection('MEMO');
+    setAdminSection("MEMO");
     setSpellcheckIssueCount(0);
     setPendingDelegasiRedirect(false);
-    setActiveTab('utama');
+    setActiveTab("utama");
     setLoginInfoMessage(
       msg ||
-        'Kata laluan berjaya dikemaskini. Sila log masuk menggunakan kata laluan baharu.'
+        "Kata laluan berjaya dikemaskini. Sila log masuk menggunakan kata laluan baharu.",
     );
     if (isDbConnected()) {
       RealtimeService.start();
@@ -860,21 +914,21 @@ function MemoAppShell() {
   const handleSelectMemoFromView = async (memo) => {
     if (!memo) return;
     await showAlert({
-      tone: 'info',
+      tone: "info",
       title: memo.no_rujukan || `Rekod Memo #${memo.id}`,
-      message: memo.tajuk_program || '-',
+      message: memo.tajuk_program || "-",
       details: [
-        `Daripada: ${memo.dari || '-'}`,
-        `Sektor / Unit: ${stripSektorCode(memo.sektor) || '-'} / ${memo.unit || 'Belum ditetapkan'}`,
+        `Daripada: ${memo.dari || "-"}`,
+        `Sektor / Unit: ${stripSektorCode(memo.sektor) || "-"} / ${memo.unit || "Belum ditetapkan"}`,
         `Tarikh Surat: ${formatDateMY(memo.tarikh_surat)}`,
-        `Tarikh Terima: ${formatDateMY(memo.tarikh_terima)} (${memo.masa_rekod || '08:00'})`,
-        `Penerima: ${memo.nama_penerima || 'Belum ditetapkan'}`
-      ]
+        `Tarikh Terima: ${formatDateMY(memo.tarikh_terima)} (${memo.masa_rekod || "08:00"})`,
+        `Penerima: ${memo.nama_penerima || "Belum ditetapkan"}`,
+      ],
     });
   };
 
   const pendingDelegationCount = useMemo(() => {
-    if (!session || !canAccessTab('tppd', session)) {
+    if (!session || !canAccessTab("tppd", session)) {
       return 0;
     }
     const list = Array.isArray(memos) ? memos.filter(Boolean) : [];
@@ -882,79 +936,83 @@ function MemoAppShell() {
       return list.filter((m) => isPendingManagerMemo(m)).length;
     }
     const normalizedRole = normalizeRole(session?.role);
-    const managerUnit = String(session?.managerUnit || '').trim();
-    if (normalizedRole === 'TPPD') {
+    const managerUnit = String(session?.managerUnit || "").trim();
+    if (normalizedRole === "TPPD") {
       const activeSessionEmail = normalizeEmail(session?.email);
       if (!managerUnit || !activeSessionEmail) {
         return 0;
       }
       return list.filter((m) => {
         if (!isPendingManagerMemo(m)) return false;
-        const unitMatch = String(m.unit || '').trim() === managerUnit;
-        const emailMatch = String(m.emel_penerima || '')
+        const unitMatch = String(m.unit || "").trim() === managerUnit;
+        const emailMatch = String(m.emel_penerima || "")
           .toLowerCase()
           .includes(activeSessionEmail);
         return unitMatch && emailMatch;
       }).length;
     }
-    const managerSektor = String(session?.managerSektor || '').trim();
+    const managerSektor = String(session?.managerSektor || "").trim();
     if (!managerSektor || !managerUnit) {
       return 0;
     }
     return list.filter(
       (m) =>
         isPendingManagerMemo(m) &&
-        String(m.sektor || '').trim() === managerSektor &&
-        String(m.unit || '').trim() === managerUnit
+        String(m.sektor || "").trim() === managerSektor &&
+        String(m.unit || "").trim() === managerUnit,
     ).length;
   }, [memos, session]);
 
   const navItems = useMemo(() => {
-    const items = [{ key: 'utama', label: 'Utama', icon: Home }];
+    const items = [{ key: "utama", label: "Utama", icon: Home }];
 
-    if (session && canAccessTab('daftar', session)) {
-      items.push({ key: 'daftar', label: 'Daftar Surat', icon: FilePlus2 });
+    if (session && canAccessTab("daftar", session)) {
+      items.push({ key: "daftar", label: "Daftar Surat", icon: FilePlus2 });
     }
 
     items.push(
-      { key: 'analisis', label: 'Analisis', icon: BarChart3 },
-      { key: 'kalendar', label: 'Kalendar', icon: CalendarDays }
+      { key: "analisis", label: "Analisis", icon: BarChart3 },
+      { key: "kalendar", label: "Kalendar", icon: CalendarDays },
     );
 
-    if (session && canAccessTab('tppd', session)) {
+    if (session && canAccessTab("tppd", session)) {
       items.push({
-        key: 'tppd',
-        label: 'Delegasi',
+        key: "tppd",
+        label: "Delegasi",
         icon: ClipboardList,
         badge: pendingDelegationCount,
-        badgeClass: 'bg-amber-700 text-white'
+        badgeClass: "bg-melaka-yellow text-melaka-blue border border-[#E5BC0E]",
       });
     }
-    if (session && canAccessTab('admin', session)) {
-      items.push({ key: 'admin', label: 'Pentadbir', icon: ShieldCheck });
+    if (session && canAccessTab("admin", session)) {
+      items.push({ key: "admin", label: "Pentadbir", icon: ShieldCheck });
       items.push({
-        key: 'ejaan',
-        label: 'Semak Ejaan',
+        key: "ejaan",
+        label: "Semak Ejaan",
         icon: BookOpen,
-        badge: spellcheckIssueCount
+        badge: spellcheckIssueCount,
       });
     }
 
-    items.push({ key: 'about', label: 'Tentang', icon: Info });
+    items.push({ key: "about", label: "Tentang", icon: Info });
     return items;
   }, [session, pendingDelegationCount, spellcheckIssueCount]);
 
   const showSyncBar =
-    dbState.initialized && dbState.connected && isLoadingData && memos.length === 0;
+    dbState.initialized &&
+    dbState.connected &&
+    isLoadingData &&
+    memos.length === 0;
 
   return (
-    <div className="min-h-dvh bg-canvas dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col">
-      <header className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 sticky top-0 z-40 shadow-xs">
+    <div className="min-h-dvh bg-canvas text-ink flex flex-col">
+      <header className="bg-surface-elevated/95 backdrop-blur-xs border-b border-border-subtle sticky top-0 z-40 shadow-xs">
+        <div aria-hidden="true" className="melaka-ribbon h-1 w-full" />
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             disabled={!dbState.connected}
-            onClick={() => handleNavigate('utama')}
+            onClick={() => handleNavigate("utama")}
             className="min-h-[44px] text-left flex items-center gap-3 cursor-pointer disabled:cursor-default group shrink-0 min-w-0"
           >
             {logoError ? (
@@ -962,12 +1020,12 @@ function MemoAppShell() {
                 role="img"
                 aria-label="Fail logo PPD Alor Gajah gagal dimuat"
                 title="Fail /assets/icoppdag.png gagal dimuat"
-                className="w-11 h-11 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-dashed border-amber-400 dark:border-amber-600 text-amber-800 dark:text-amber-200 flex items-center justify-center text-xs font-extrabold tracking-tight shrink-0"
+                className="w-11 h-11 rounded-xl bg-warning-soft border border-dashed border-warning/60 text-warning-ink flex items-center justify-center text-xs font-extrabold tracking-tight shrink-0"
               >
                 AG
               </span>
             ) : (
-              <span className="w-11 h-11 rounded-xl bg-white dark:bg-slate-100 border border-slate-200/80 dark:border-slate-600 shadow-xs flex items-center justify-center p-1 shrink-0">
+              <span className="w-11 h-11 rounded-xl bg-white border border-border-subtle shadow-xs flex items-center justify-center p-1 shrink-0">
                 <img
                   src="/assets/icoppdag.png"
                   alt="Logo PPD Alor Gajah"
@@ -977,10 +1035,10 @@ function MemoAppShell() {
               </span>
             )}
             <div className="min-w-0">
-              <span className="block text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white group-hover:text-teal-700 dark:group-hover:text-teal-400 group-disabled:group-hover:text-slate-900 dark:group-disabled:group-hover:text-white motion-safe:transition-colors motion-safe:duration-150 leading-tight">
+              <span className="font-display block text-base sm:text-lg font-extrabold tracking-tight text-ink group-hover:text-accent-primary group-disabled:group-hover:text-ink motion-safe:transition-colors motion-safe:duration-150 leading-tight">
                 Memo@AG
               </span>
-              <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 leading-snug max-w-[260px] sm:max-w-xs">
+              <span className="block text-[11px] font-medium text-ink-muted leading-snug max-w-[260px] sm:max-w-xs">
                 Platform pengurusan memo dan surat rasmi rentas sektor.
               </span>
             </div>
@@ -994,10 +1052,10 @@ function MemoAppShell() {
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive =
-                  item.key === 'ejaan'
-                    ? activeTab === 'admin' && adminSection === 'EJAAN'
-                    : item.key === 'admin'
-                      ? activeTab === 'admin' && adminSection !== 'EJAAN'
+                  item.key === "ejaan"
+                    ? activeTab === "admin" && adminSection === "EJAAN"
+                    : item.key === "admin"
+                      ? activeTab === "admin" && adminSection !== "EJAAN"
                       : activeTab === item.key;
                 return (
                   <button
@@ -1005,21 +1063,21 @@ function MemoAppShell() {
                     type="button"
                     aria-label={item.label}
                     title={item.label}
-                    aria-current={isActive ? 'page' : undefined}
+                    aria-current={isActive ? "page" : undefined}
                     onClick={() => handleNavigate(item.key)}
                     className={`min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 snap-start shrink-0 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer ${
                       isActive
-                        ? 'bg-teal-700 text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-teal-50 hover:text-teal-800 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-teal-200'
+                        ? "bg-accent-primary text-white dark:text-[#0B1730] shadow-xs"
+                        : "text-ink-muted hover:bg-accent-primary-soft hover:text-info-ink"
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span className="hidden md:inline">{item.label}</span>
-                    {typeof item.badge === 'number' && item.badge > 0 && (
+                    {typeof item.badge === "number" && item.badge > 0 && (
                       <span
                         className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-extrabold tabular-nums ${
-                          item.badgeClass || 'bg-red-600 text-white'
-                        } ${isActive ? 'ring-1 ring-white/40' : ''}`}
+                          item.badgeClass || "bg-melaka-red text-white"
+                        } ${isActive ? "ring-1 ring-white/50 dark:ring-[#0B1730]/40" : ""}`}
                       >
                         {item.badge}
                       </span>
@@ -1034,8 +1092,8 @@ function MemoAppShell() {
             <span
               className={`hidden sm:inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-full text-[11px] font-bold border ${
                 dbState.connected
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
-                  : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
+                  ? "bg-success-soft text-success-ink border-success/30"
+                  : "bg-warning-soft text-warning-ink border-warning/35"
               }`}
             >
               {dbState.connected ? (
@@ -1043,7 +1101,7 @@ function MemoAppShell() {
               ) : (
                 <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              <span>{dbState.connected ? 'DB Aktif' : 'Luar Talian'}</span>
+              <span>{dbState.connected ? "DB Aktif" : "Luar Talian"}</span>
             </span>
 
             <ThemeToggle theme={theme} onToggle={handleToggleTheme} />
@@ -1054,7 +1112,7 @@ function MemoAppShell() {
                   type="button"
                   onClick={handleLogout}
                   aria-label="Log keluar"
-                  className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/60 dark:hover:bg-red-950 dark:text-red-300 border border-red-200 dark:border-red-800 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl text-xs font-bold bg-critical-soft hover:bg-[#FCD4D4] dark:hover:bg-[#571B24] text-critical-ink border border-critical/30 inline-flex items-center justify-center gap-1.5 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
                 >
                   <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span className="hidden sm:inline">Keluar</span>
@@ -1063,10 +1121,10 @@ function MemoAppShell() {
                 <button
                   type="button"
                   onClick={() => {
-                    setLoginInfoMessage('');
+                    setLoginInfoMessage("");
                     setLoginOpen(true);
                   }}
-                  className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white shadow-xs inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer"
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold bg-accent-primary hover:bg-accent-primary-hover text-white dark:text-[#0B1730] shadow-xs inline-flex items-center justify-center gap-1.5 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
                 >
                   <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>Log Masuk</span>
@@ -1078,13 +1136,13 @@ function MemoAppShell() {
 
       <main
         aria-busy={isLoadingData || undefined}
-        className="flex-1 max-w-7xl w-full mx-auto bg-white dark:bg-slate-900 sm:my-6 sm:rounded-2xl border-y sm:border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden"
+        className="flex-1 max-w-7xl w-full mx-auto bg-surface-elevated sm:my-6 sm:rounded-2xl border-y sm:border border-border-subtle shadow-card-primary overflow-hidden"
       >
         {showSyncBar && (
           <div
             role="status"
             aria-live="polite"
-            className="bg-teal-50/80 dark:bg-teal-950/40 border-b border-teal-100 dark:border-teal-900 px-4 sm:px-6 py-2 flex items-center gap-2 text-xs font-semibold text-teal-800 dark:text-teal-300"
+            className="bg-info-soft border-b border-info/25 px-4 sm:px-6 py-2 flex items-center gap-2 text-xs font-semibold text-info-ink"
           >
             <Loader2
               className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none shrink-0"
@@ -1102,7 +1160,7 @@ function MemoAppShell() {
             onRetry={handleRetryDb}
             isRetrying={isRetryingDb}
           />
-        ) : activeTab === 'utama' ? (
+        ) : activeTab === "utama" ? (
           <HomePage
             session={session}
             onNavigate={handleNavigate}
@@ -1110,35 +1168,35 @@ function MemoAppShell() {
             pegawaiCount={pegawaiList.length}
             pendingDelegationCount={pendingDelegationCount}
           />
-        ) : activeTab === 'daftar' ? (
+        ) : activeTab === "daftar" ? (
           <RegisterPage
             session={session}
             pegawaiList={pegawaiList}
             dbConnected={dbState.connected}
-            onBack={() => setActiveTab('utama')}
+            onBack={() => setActiveTab("utama")}
             onRegistered={() => {
               handleCalendarChanged();
               loadAllDatasets(sessionRef.current);
             }}
           />
-        ) : activeTab === 'analisis' ? (
+        ) : activeTab === "analisis" ? (
           <AnalyticsPage
             session={session}
             memos={memos}
             pegawaiList={pegawaiList}
             dbConnected={dbState.connected}
-            onBack={() => setActiveTab('utama')}
+            onBack={() => setActiveTab("utama")}
             onSelectMemo={handleSelectMemoFromView}
             onRefresh={() => loadAllDatasets(sessionRef.current)}
           />
-        ) : activeTab === 'kalendar' ? (
+        ) : activeTab === "kalendar" ? (
           <CalendarPage
             memos={memos}
             refreshKey={calendarRefreshKey}
-            onBack={() => setActiveTab('utama')}
+            onBack={() => setActiveTab("utama")}
             onSelectMemo={handleSelectMemoFromView}
           />
-        ) : activeTab === 'tppd' ? (
+        ) : activeTab === "tppd" ? (
           <DelegationPage
             session={session}
             memos={memos}
@@ -1146,26 +1204,26 @@ function MemoAppShell() {
             dbConnected={dbState.connected}
             onRefresh={() => loadAllDatasets(sessionRef.current)}
           />
-        ) : activeTab === 'admin' || activeTab === 'ejaan' ? (
+        ) : activeTab === "admin" || activeTab === "ejaan" ? (
           <AdminPage
             session={session}
             memos={memos}
             pegawaiList={pegawaiList}
             admins={admins}
             dbConnected={dbState.connected}
-            activeSection={activeTab === 'ejaan' ? 'EJAAN' : adminSection}
+            activeSection={activeTab === "ejaan" ? "EJAAN" : adminSection}
             onSectionChange={(nextSec) => {
               setAdminSection(nextSec);
-              setActiveTab('admin');
+              setActiveTab("admin");
             }}
-            onBack={() => setActiveTab('utama')}
+            onBack={() => setActiveTab("utama")}
             onRefresh={() => loadAllDatasets(sessionRef.current)}
             onPatchMemos={handlePatchMemos}
             onCalendarChanged={handleCalendarChanged}
             onSpellcheckCountChange={handleSpellcheckCountChange}
           />
-        ) : activeTab === 'about' ? (
-          <AboutPage onBack={() => setActiveTab('utama')} />
+        ) : activeTab === "about" ? (
+          <AboutPage onBack={() => setActiveTab("utama")} />
         ) : (
           <HomePage
             session={session}
@@ -1177,8 +1235,9 @@ function MemoAppShell() {
         )}
       </main>
 
-      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-6 py-4 text-center text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
-        Hakcipta terpelihara USTP © Pejabat Pendidikan Daerah Alor Gajah {new Date().getFullYear()}.
+      <footer className="border-t border-border-subtle bg-surface-elevated px-4 sm:px-6 py-4 text-center text-xs font-medium text-ink-muted tabular-nums">
+        Hakcipta terpelihara USTP © Pejabat Pendidikan Daerah Alor Gajah{" "}
+        {new Date().getFullYear()}.
       </footer>
 
       <LoginModal
@@ -1186,8 +1245,8 @@ function MemoAppShell() {
         onClose={() => {
           setLoginOpen(false);
           setPendingDelegasiRedirect(false);
-          setLoginInfoMessage('');
-          setResetToken('');
+          setLoginInfoMessage("");
+          setResetToken("");
         }}
         onSuccess={handleLoginSuccess}
         dbConnected={dbState.connected}

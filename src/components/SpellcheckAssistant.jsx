@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Zap } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Zap } from "lucide-react";
 import {
   getActiveWordContextAtCursor,
-  splitTextByIssues
-} from '../lib/spellcheck/engine.js';
+  splitTextByIssues,
+} from "../lib/spellcheck/engine.js";
 import {
   analyzeSpellText,
   ensureSpellcheckReady,
   subscribeSpellcheckUpdates,
-  suggestSpellCompletions
-} from '../lib/spellcheck/service.js';
+  suggestSpellCompletions,
+} from "../lib/spellcheck/service.js";
 
 const DEFAULT_DEBOUNCE_MS = 120;
 const DEFAULT_COMPLETION_LIMIT = 8;
@@ -19,55 +19,66 @@ export function applySpellReplacement(
   startIdx,
   endIdx,
   replacementWord,
-  appendSpace = false
+  appendSpace = false,
 ) {
-  const source = String(rawText || '');
-  const cleanWord = String(replacementWord || '').trim().toUpperCase();
+  const source = String(rawText || "");
+  const cleanWord = String(replacementWord || "")
+    .trim()
+    .toUpperCase();
   if (!source || !cleanWord) {
     return { text: source, caret: source.length };
   }
 
   const safeStart = Math.max(0, Math.min(Number(startIdx) || 0, source.length));
-  const safeEnd = Math.max(safeStart, Math.min(Number(endIdx) || safeStart, source.length));
-  const afterText = source.slice(safeEnd);
-  const suffixSpace = appendSpace && !/^\s/.test(afterText) ? ' ' : '';
-  const collapsedPrefix = (source.slice(0, safeStart) + cleanWord + suffixSpace).replace(
-    /\s{2,}/g,
-    ' '
+  const safeEnd = Math.max(
+    safeStart,
+    Math.min(Number(endIdx) || safeStart, source.length),
   );
-  const collapsedAfter = afterText.replace(/\s{2,}/g, ' ');
-  const updatedText = (collapsedPrefix + collapsedAfter).replace(/\s{2,}/g, ' ');
+  const afterText = source.slice(safeEnd);
+  const suffixSpace = appendSpace && !/^\s/.test(afterText) ? " " : "";
+  const collapsedPrefix = (
+    source.slice(0, safeStart) +
+    cleanWord +
+    suffixSpace
+  ).replace(/\s{2,}/g, " ");
+  const collapsedAfter = afterText.replace(/\s{2,}/g, " ");
+  const updatedText = (collapsedPrefix + collapsedAfter).replace(
+    /\s{2,}/g,
+    " ",
+  );
   const nextCaret = Math.min(collapsedPrefix.length, updatedText.length);
 
   return { text: updatedText, caret: nextCaret };
 }
 
 export function SpellcheckAssistant({
-  value = '',
+  value = "",
   caretPos = null,
   isFocused = false,
   enabled = true,
   dbConnected = true,
-  headerLabel = 'Semakan Ejaan Masa Nyata (BM & EN)',
+  headerLabel = "Semakan Ejaan Masa Nyata (BM & EN)",
   ignoredWords = null,
   onIgnoreWord = null,
   onApplyReplacement,
   completionLimit = DEFAULT_COMPLETION_LIMIT,
   debounceMs = DEFAULT_DEBOUNCE_MS,
-  className = ''
+  className = "",
 }) {
-  const initialText = String(value || '');
-  const initialCaret = typeof caretPos === 'number' ? caretPos : initialText.length;
+  const initialText = String(value || "");
+  const initialCaret =
+    typeof caretPos === "number" ? caretPos : initialText.length;
 
   const prevTextRef = useRef(initialText);
   const [debouncedState, setDebouncedState] = useState({
     text: initialText,
-    caret: initialCaret
+    caret: initialCaret,
   });
   const [dictVersion, setDictVersion] = useState(0);
   const [internalIgnored, setInternalIgnored] = useState(() => new Set());
 
-  const isControlledIgnored = ignoredWords instanceof Set || Array.isArray(ignoredWords);
+  const isControlledIgnored =
+    ignoredWords instanceof Set || Array.isArray(ignoredWords);
 
   useEffect(() => {
     const unsubscribe = subscribeSpellcheckUpdates(() => {
@@ -88,13 +99,15 @@ export function SpellcheckAssistant({
       return undefined;
     }
 
-    const nextText = String(value || '');
-    const nextCaret = typeof caretPos === 'number' ? caretPos : nextText.length;
+    const nextText = String(value || "");
+    const nextCaret = typeof caretPos === "number" ? caretPos : nextText.length;
 
     if (!nextText.trim()) {
       prevTextRef.current = nextText;
       setDebouncedState((prev) =>
-        prev.text === nextText && prev.caret === 0 ? prev : { text: nextText, caret: 0 }
+        prev.text === nextText && prev.caret === 0
+          ? prev
+          : { text: nextText, caret: 0 },
       );
       if (!isControlledIgnored) {
         setInternalIgnored((prev) => (prev.size === 0 ? prev : new Set()));
@@ -106,7 +119,7 @@ export function SpellcheckAssistant({
       setDebouncedState((prev) =>
         prev.text === nextText && prev.caret === nextCaret
           ? prev
-          : { text: nextText, caret: nextCaret }
+          : { text: nextText, caret: nextCaret },
       );
       return undefined;
     }
@@ -126,7 +139,13 @@ export function SpellcheckAssistant({
       return ignoredWords;
     }
     if (Array.isArray(ignoredWords)) {
-      return new Set(ignoredWords.map((item) => String(item || '').trim().toUpperCase()));
+      return new Set(
+        ignoredWords.map((item) =>
+          String(item || "")
+            .trim()
+            .toUpperCase(),
+        ),
+      );
     }
     return internalIgnored;
   }, [ignoredWords, internalIgnored]);
@@ -134,24 +153,29 @@ export function SpellcheckAssistant({
   const analysis = useMemo(() => {
     if (!enabled || !dbConnected || !debouncedState.text.trim()) {
       return {
-        activeCtx: { word: '', upperWord: '', start: 0, end: 0, caretPos: 0 },
+        activeCtx: { word: "", upperWord: "", start: 0, end: 0, caretPos: 0 },
         completionSuggestions: [],
         issues: [],
-        previewSegments: []
+        previewSegments: [],
       };
     }
 
-    const activeCtx = getActiveWordContextAtCursor(debouncedState.text, debouncedState.caret);
+    const activeCtx = getActiveWordContextAtCursor(
+      debouncedState.text,
+      debouncedState.caret,
+    );
     const completionSuggestions =
       isFocused && activeCtx.upperWord.length >= 2
         ? suggestSpellCompletions(activeCtx.upperWord, completionLimit)
         : [];
 
     const allIssues = analyzeSpellText(debouncedState.text, {
-      preserveOriginalCase: false
+      preserveOriginalCase: false,
     });
     const isCaretAtWordEnd =
-      isFocused && activeCtx.caretPos === activeCtx.end && activeCtx.upperWord.length >= 2;
+      isFocused &&
+      activeCtx.caretPos === activeCtx.end &&
+      activeCtx.upperWord.length >= 2;
 
     const filteredIssues = allIssues.filter((item) => {
       if (ignoredSet.has(item.word)) {
@@ -177,7 +201,7 @@ export function SpellcheckAssistant({
       activeCtx,
       completionSuggestions,
       issues: filteredIssues,
-      previewSegments
+      previewSegments,
     };
   }, [
     enabled,
@@ -187,11 +211,11 @@ export function SpellcheckAssistant({
     isFocused,
     completionLimit,
     ignoredSet,
-    dictVersion
+    dictVersion,
   ]);
 
   const handleApply = (startIdx, endIdx, replacementWord, appendSpace) => {
-    if (typeof onApplyReplacement !== 'function') {
+    if (typeof onApplyReplacement !== "function") {
       return;
     }
     const baseText = debouncedState.text;
@@ -200,7 +224,7 @@ export function SpellcheckAssistant({
       startIdx,
       endIdx,
       replacementWord,
-      appendSpace
+      appendSpace,
     );
     prevTextRef.current = updatedText;
     setDebouncedState({ text: updatedText, caret: nextCaret });
@@ -208,11 +232,13 @@ export function SpellcheckAssistant({
   };
 
   const handleIgnore = (word) => {
-    const cleanWord = String(word || '').trim().toUpperCase();
+    const cleanWord = String(word || "")
+      .trim()
+      .toUpperCase();
     if (!cleanWord) {
       return;
     }
-    if (typeof onIgnoreWord === 'function') {
+    if (typeof onIgnoreWord === "function") {
       onIgnoreWord(cleanWord);
     }
     if (!isControlledIgnored) {
@@ -235,19 +261,18 @@ export function SpellcheckAssistant({
   return (
     <div
       aria-live="polite"
-      className={`${hasContent ? 'mt-2.5 space-y-2.5' : ''} ${className}`}
+      className={`${hasContent ? "mt-2.5 space-y-2.5" : ""} ${className}`}
     >
       {hasContent && hasCompletions && (
-        <section className="p-3 bg-teal-50/90 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/80 rounded-xl shadow-xs space-y-2">
+        <section className="p-3 bg-info-soft border border-info/30 rounded-xl shadow-xs space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-teal-800 dark:text-teal-200 min-w-0">
-              <Zap
-                className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0"
-                aria-hidden="true"
-              />
-              <span className="truncate">Cadangan Perkataan (Klik untuk Isi Pantas)</span>
+            <div className="flex items-center gap-1.5 text-xs font-bold text-info-ink min-w-0">
+              <Zap className="w-4 h-4 text-info shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                Cadangan Perkataan (Klik untuk Isi Pantas)
+              </span>
             </div>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-100 dark:bg-teal-900/70 text-teal-800 dark:text-teal-200 border border-teal-200 dark:border-teal-700 whitespace-nowrap tabular-nums">
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-melaka-yellow text-melaka-blue border border-[#E5BC0E] whitespace-nowrap tabular-nums">
               {analysis.activeCtx.upperWord}
             </span>
           </div>
@@ -264,10 +289,10 @@ export function SpellcheckAssistant({
                     analysis.activeCtx.start,
                     analysis.activeCtx.end,
                     word,
-                    true
+                    true,
                   )
                 }
-                className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-teal-700 text-teal-800 hover:text-white dark:bg-slate-900 dark:text-teal-300 dark:hover:bg-teal-700 dark:hover:text-white border border-teal-300 dark:border-teal-700 shadow-xs transition-colors duration-150 cursor-pointer"
+                className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-surface-elevated hover:bg-accent-primary text-info-ink hover:text-white dark:hover:text-[#0B1730] border border-info/35 shadow-xs motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
               >
                 {word}
               </button>
@@ -277,32 +302,32 @@ export function SpellcheckAssistant({
       )}
 
       {hasContent && hasIssues && (
-        <section className="p-3 bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/70 rounded-xl shadow-xs space-y-2.5">
+        <section className="p-3 bg-warning-soft border border-warning/40 border-l-4 border-l-accent-secondary rounded-xl shadow-xs space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200 min-w-0">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-warning-ink min-w-0">
               <AlertTriangle
-                className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0"
+                className="w-4 h-4 text-warning shrink-0"
                 aria-hidden="true"
               />
               <span className="break-words">{headerLabel}</span>
             </div>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-red-100 dark:bg-red-950/80 text-red-800 dark:text-red-300 border border-red-200 dark:border-red-800 whitespace-nowrap tabular-nums">
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-critical-soft text-critical-ink border border-critical/30 whitespace-nowrap tabular-nums">
               {analysis.issues.length} perkataan disyaki
             </span>
           </div>
 
-          <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-amber-200/80 dark:border-amber-800/60 leading-relaxed break-words uppercase">
+          <div className="text-xs font-semibold text-ink bg-surface-elevated p-2.5 rounded-lg border border-warning/35 leading-relaxed break-words uppercase">
             {analysis.previewSegments.map((seg) =>
               seg.isIssue ? (
                 <span
                   key={seg.key}
-                  className="inline-block bg-red-100 dark:bg-red-950/70 text-red-800 dark:text-red-200 font-extrabold px-1 py-0.5 rounded border border-red-300 dark:border-red-800 underline decoration-wavy decoration-red-500 mx-0.5"
+                  className="inline-block bg-critical-soft text-critical-ink font-extrabold px-1 py-0.5 rounded border border-critical/35 underline decoration-wavy decoration-critical mx-0.5"
                 >
                   {seg.text}
                 </span>
               ) : (
                 <span key={seg.key}>{seg.text}</span>
-              )
+              ),
             )}
           </div>
 
@@ -310,15 +335,16 @@ export function SpellcheckAssistant({
             {analysis.issues.map((issue, idx) => (
               <div
                 key={`${issue.word}-${issue.start}-${idx}`}
-                className="flex flex-wrap items-center gap-1.5 bg-white/90 dark:bg-slate-900/80 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700"
+                className="flex flex-wrap items-center gap-1.5 bg-surface-elevated px-2.5 py-2 rounded-lg border border-border-subtle"
               >
-                <span className="text-xs font-extrabold text-red-700 dark:text-red-300 mr-1">
+                <span className="text-xs font-extrabold text-critical-ink mr-1">
                   {issue.word} ({issue.lang}):
                 </span>
 
-                {Array.isArray(issue.suggestions) && issue.suggestions.length > 0 ? (
+                {Array.isArray(issue.suggestions) &&
+                issue.suggestions.length > 0 ? (
                   issue.suggestions.map((sug) => {
-                    const isHigh = sug.confidence === 'HIGH';
+                    const isHigh = sug.confidence === "HIGH";
                     return (
                       <button
                         key={`${issue.start}-${sug.word}`}
@@ -330,8 +356,8 @@ export function SpellcheckAssistant({
                         }
                         className={
                           isHigh
-                            ? 'min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-100 hover:bg-emerald-200 text-emerald-900 dark:bg-emerald-950/70 dark:hover:bg-emerald-900/80 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 transition-colors duration-150 cursor-pointer'
-                            : 'min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/70 dark:text-teal-200 border border-teal-200 dark:border-teal-700 transition-colors duration-150 cursor-pointer'
+                            ? "min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-success-soft hover:bg-emerald-200 text-success-ink dark:hover:bg-[#134E41] border border-success/35 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
+                            : "min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold bg-info-soft hover:bg-[#D5E1F7] text-info-ink dark:hover:bg-[#1B3A78] border border-info/30 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
                         }
                       >
                         {sug.word}
@@ -339,7 +365,7 @@ export function SpellcheckAssistant({
                     );
                   })
                 ) : (
-                  <span className="text-[11px] italic text-slate-500 dark:text-slate-400 mr-1">
+                  <span className="text-[11px] italic text-ink-muted mr-1">
                     Tiada cadangan automatik
                   </span>
                 )}
@@ -349,7 +375,7 @@ export function SpellcheckAssistant({
                   title={`Abaikan "${issue.word}" untuk borang semasa`}
                   onMouseDown={preventInputBlur}
                   onClick={() => handleIgnore(issue.word)}
-                  className="ml-auto min-h-[44px] px-3 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 transition-colors cursor-pointer"
+                  className="ml-auto min-h-[44px] px-3 py-1.5 rounded-lg text-[11px] font-bold bg-surface hover:bg-accent-primary-soft text-ink border border-border-strong motion-safe:transition-colors motion-safe:duration-150 cursor-pointer"
                 >
                   Abaikan
                 </button>

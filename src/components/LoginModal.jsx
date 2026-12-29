@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
@@ -13,36 +13,36 @@ import {
   Mail,
   RefreshCw,
   ShieldCheck,
-  UserCheck
-} from 'lucide-react';
-import { DialogModal } from './DialogModal.jsx';
-import { loginStaff } from '../lib/auth.js';
+  UserCheck,
+} from "lucide-react";
+import { DialogModal } from "./DialogModal.jsx";
+import { loginStaff } from "../lib/auth.js";
 import {
   removeTurnstileWidget,
   renderTurnstileWidget,
-  resetTurnstileWidget
-} from '../lib/turnstile.js';
+  resetTurnstileWidget,
+} from "../lib/turnstile.js";
 import {
   confirmPasswordReset,
   isValidEmailAddress,
   isValidHexToken,
   isValidLoginPasswordBytes,
   isValidPasswordBytes,
-  requestPasswordReset
-} from '../lib/user-auth.js';
+  requestPasswordReset,
+} from "../lib/user-auth.js";
 
 function readDomTheme() {
   if (
-    typeof document !== 'undefined' &&
-    document.documentElement.classList.contains('dark')
+    typeof document !== "undefined" &&
+    document.documentElement.classList.contains("dark")
   ) {
-    return 'dark';
+    return "dark";
   }
-  return 'light';
+  return "light";
 }
 
 function getUtf8ByteCount(value) {
-  if (typeof value !== 'string' || !value) {
+  if (typeof value !== "string" || !value) {
     return 0;
   }
   return new TextEncoder().encode(value).length;
@@ -50,35 +50,37 @@ function getUtf8ByteCount(value) {
 
 const VIEW_META = Object.freeze({
   login: Object.freeze({
-    title: 'Log Masuk Memo@AG',
-    subtitle: 'Akses berbeza bagi staf operasi dan pentadbir utama.'
+    title: "Log Masuk Memo@AG",
+    subtitle: "Akses berbeza bagi staf operasi dan pentadbir utama.",
   }),
   forgot: Object.freeze({
-    title: 'Lupa Kata Laluan',
-    subtitle: 'Tetapan semula melalui e-mel untuk akaun staf bukan SUPER ADMIN.'
+    title: "Lupa Kata Laluan",
+    subtitle:
+      "Tetapan semula melalui e-mel untuk akaun staf bukan SUPER ADMIN.",
   }),
   reset: Object.freeze({
-    title: 'Tetapkan Kata Laluan Baharu',
-    subtitle: 'Pautan sekali guna disahkan; sesi lama akan ditamatkan selepas simpan.'
-  })
+    title: "Tetapkan Kata Laluan Baharu",
+    subtitle:
+      "Pautan sekali guna disahkan; sesi lama akan ditamatkan selepas simpan.",
+  }),
 });
 
 const SECURITY_POINTS = Object.freeze([
   {
-    code: '01',
-    label: 'Dwi-Auth',
-    text: 'Cookie sesi HttpOnly bagi staf; allowlist rasmi bagi SUPER ADMIN.'
+    code: "01",
+    label: "Dwi-Auth",
+    text: "Cookie sesi HttpOnly bagi staf; allowlist rasmi bagi SUPER ADMIN.",
   },
   {
-    code: '02',
-    label: 'Turnstile',
-    text: 'Pengesahan cabaran Cloudflare di pelayan bagi setiap log masuk.'
+    code: "02",
+    label: "Turnstile",
+    text: "Pengesahan cabaran Cloudflare di pelayan bagi setiap log masuk.",
   },
   {
-    code: '03',
-    label: 'Audit',
-    text: 'Semua operasi tulis staf dan e-mel diproksikan secara selamat.'
-  }
+    code: "03",
+    label: "Audit",
+    text: "Semua operasi tulis staf dan e-mel diproksikan secara selamat.",
+  },
 ]);
 
 export function LoginModal({
@@ -86,12 +88,12 @@ export function LoginModal({
   onClose,
   onSuccess,
   dbConnected = true,
-  infoMessage = '',
-  initialResetToken = '',
-  onResetComplete = null
+  infoMessage = "",
+  initialResetToken = "",
+  onResetComplete = null,
 }) {
   const reactId = useId();
-  const baseId = reactId.replace(/:/g, '');
+  const baseId = reactId.replace(/:/g, "");
   const emailInputId = `${baseId}-email`;
   const passwordInputId = `${baseId}-password`;
   const newPasswordInputId = `${baseId}-new-password`;
@@ -105,40 +107,43 @@ export function LoginModal({
   const widgetIdRef = useRef(null);
   const mountedRef = useRef(true);
   const wasOpenRef = useRef(false);
-  const prevResetTokenRef = useRef('');
+  const prevResetTokenRef = useRef("");
 
-  const [view, setView] = useState('login');
-  const [loginMode, setLoginMode] = useState('staff');
-  const [activeResetToken, setActiveResetToken] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const [view, setView] = useState("login");
+  const [loginMode, setLoginMode] = useState("staff");
+  const [activeResetToken, setActiveResetToken] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
-  const [successMessage, setSuccessMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [logoError, setLogoError] = useState(false);
 
-  const [turnstileToken, setTurnstileToken] = useState('');
-  const [turnstileStatus, setTurnstileStatus] = useState('idle');
-  const [turnstileError, setTurnstileError] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileStatus, setTurnstileStatus] = useState("idle");
+  const [turnstileError, setTurnstileError] = useState("");
   const [turnstileReloadKey, setTurnstileReloadKey] = useState(0);
 
   const needsTurnstile = Boolean(
-    open && dbConnected && (view === 'login' || view === 'forgot')
+    open && dbConnected && (view === "login" || view === "forgot"),
   );
 
   const consumeTurnstileForRetry = useCallback(() => {
-    setTurnstileToken('');
-    setTurnstileError('');
-    if (widgetIdRef.current !== null && resetTurnstileWidget(widgetIdRef.current)) {
-      setTurnstileStatus('loading');
+    setTurnstileToken("");
+    setTurnstileError("");
+    if (
+      widgetIdRef.current !== null &&
+      resetTurnstileWidget(widgetIdRef.current)
+    ) {
+      setTurnstileStatus("loading");
       return;
     }
-    setTurnstileStatus('loading');
+    setTurnstileStatus("loading");
     setTurnstileReloadKey((prev) => prev + 1);
   }, []);
 
@@ -156,18 +161,18 @@ export function LoginModal({
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false;
-      prevResetTokenRef.current = '';
-      setPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
+      prevResetTokenRef.current = "";
+      setPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
       setShowPassword(false);
       setShowNewPassword(false);
       setShowConfirmPassword(false);
-      setErrorMessage('');
-      setSuccessMessage('');
-      setTurnstileToken('');
-      setTurnstileError('');
-      setTurnstileStatus('idle');
+      setErrorMessage("");
+      setSuccessMessage("");
+      setTurnstileToken("");
+      setTurnstileError("");
+      setTurnstileStatus("idle");
       return undefined;
     }
 
@@ -183,25 +188,25 @@ export function LoginModal({
       return undefined;
     }
 
-    setEmail('');
-    setPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
+    setEmail("");
+    setPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
     setShowPassword(false);
     setShowNewPassword(false);
     setShowConfirmPassword(false);
-    setErrorMessage('');
-    setSuccessMessage('');
-    setTurnstileToken('');
-    setTurnstileError('');
+    setErrorMessage("");
+    setSuccessMessage("");
+    setTurnstileToken("");
+    setTurnstileError("");
 
     if (hasValidPropToken) {
-      setView('reset');
+      setView("reset");
       setActiveResetToken(initialResetToken.trim());
     } else {
-      setView('login');
-      setLoginMode('staff');
-      setActiveResetToken('');
+      setView("login");
+      setLoginMode("staff");
+      setActiveResetToken("");
     }
 
     const frameId = window.requestAnimationFrame(() => {
@@ -223,9 +228,9 @@ export function LoginModal({
         removeTurnstileWidget(widgetIdRef.current);
         widgetIdRef.current = null;
       }
-      setTurnstileToken('');
-      setTurnstileError('');
-      setTurnstileStatus('idle');
+      setTurnstileToken("");
+      setTurnstileError("");
+      setTurnstileStatus("idle");
       return undefined;
     }
 
@@ -235,15 +240,15 @@ export function LoginModal({
     }
 
     let cancelled = false;
-    setTurnstileToken('');
-    setTurnstileError('');
-    setTurnstileStatus('loading');
+    setTurnstileToken("");
+    setTurnstileError("");
+    setTurnstileStatus("loading");
 
-    const turnstileAction = view === 'forgot' ? 'forgot_password' : 'login';
+    const turnstileAction = view === "forgot" ? "forgot_password" : "login";
 
     renderTurnstileWidget(container, {
       theme: readDomTheme(),
-      size: 'flexible',
+      size: "flexible",
       action: turnstileAction,
       shouldCancel: () => cancelled || !mountedRef.current,
       onToken: (token) => {
@@ -251,39 +256,39 @@ export function LoginModal({
           return;
         }
         setTurnstileToken(token);
-        setTurnstileError('');
-        setTurnstileStatus('ready');
+        setTurnstileError("");
+        setTurnstileStatus("ready");
       },
       onExpired: () => {
         if (cancelled || !mountedRef.current) {
           return;
         }
-        setTurnstileToken('');
-        setTurnstileStatus('expired');
+        setTurnstileToken("");
+        setTurnstileStatus("expired");
         setTurnstileError(
-          'Pengesahan keselamatan tamat tempoh. Sila sahkan semula.'
+          "Pengesahan keselamatan tamat tempoh. Sila sahkan semula.",
         );
       },
       onError: () => {
         if (cancelled || !mountedRef.current) {
           return;
         }
-        setTurnstileToken('');
-        setTurnstileStatus('error');
+        setTurnstileToken("");
+        setTurnstileStatus("error");
         setTurnstileError(
-          'Pengesahan keselamatan gagal dimuatkan. Sila cuba muat semula.'
+          "Pengesahan keselamatan gagal dimuatkan. Sila cuba muat semula.",
         );
       },
       onTimeout: () => {
         if (cancelled || !mountedRef.current) {
           return;
         }
-        setTurnstileToken('');
-        setTurnstileStatus('expired');
+        setTurnstileToken("");
+        setTurnstileStatus("expired");
         setTurnstileError(
-          'Pengesahan keselamatan tamat masa. Sila sahkan semula.'
+          "Pengesahan keselamatan tamat masa. Sila sahkan semula.",
         );
-      }
+      },
     })
       .then((widgetId) => {
         if (cancelled || !mountedRef.current) {
@@ -298,10 +303,10 @@ export function LoginModal({
         if (cancelled || !mountedRef.current) {
           return;
         }
-        setTurnstileToken('');
-        setTurnstileStatus('error');
+        setTurnstileToken("");
+        setTurnstileStatus("error");
         setTurnstileError(
-          err?.message || 'Widget Cloudflare Turnstile gagal dimuatkan.'
+          err?.message || "Widget Cloudflare Turnstile gagal dimuatkan.",
         );
       });
 
@@ -318,17 +323,17 @@ export function LoginModal({
     if (isSubmitting) {
       return;
     }
-    setPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
+    setPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
     setShowPassword(false);
     setShowNewPassword(false);
     setShowConfirmPassword(false);
-    setErrorMessage('');
-    setSuccessMessage('');
-    setTurnstileToken('');
-    setTurnstileError('');
-    if (typeof onClose === 'function') {
+    setErrorMessage("");
+    setSuccessMessage("");
+    setTurnstileToken("");
+    setTurnstileError("");
+    if (typeof onClose === "function") {
       onClose();
     }
   };
@@ -338,11 +343,15 @@ export function LoginModal({
       return;
     }
     setLoginMode(nextMode);
-    setPassword('');
+    setPassword("");
     setShowPassword(false);
-    setErrorMessage('');
-    setSuccessMessage('');
-    if (turnstileToken || turnstileStatus === 'expired' || turnstileStatus === 'error') {
+    setErrorMessage("");
+    setSuccessMessage("");
+    if (
+      turnstileToken ||
+      turnstileStatus === "expired" ||
+      turnstileStatus === "error"
+    ) {
       consumeTurnstileForRetry();
     }
   };
@@ -352,18 +361,18 @@ export function LoginModal({
       return;
     }
     setView(nextView);
-    setPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
+    setPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
     setShowPassword(false);
     setShowNewPassword(false);
     setShowConfirmPassword(false);
-    setErrorMessage('');
-    setSuccessMessage('');
-    setTurnstileToken('');
-    setTurnstileError('');
+    setErrorMessage("");
+    setSuccessMessage("");
+    setTurnstileToken("");
+    setTurnstileError("");
     window.requestAnimationFrame(() => {
-      if (nextView === 'reset') {
+      if (nextView === "reset") {
         newPasswordInputRef.current?.focus();
       } else {
         emailInputRef.current?.focus();
@@ -375,9 +384,9 @@ export function LoginModal({
     if (isSubmitting) {
       return;
     }
-    setTurnstileToken('');
-    setTurnstileError('');
-    setTurnstileStatus('loading');
+    setTurnstileToken("");
+    setTurnstileError("");
+    setTurnstileStatus("loading");
     setTurnstileReloadKey((prev) => prev + 1);
   };
 
@@ -389,30 +398,30 @@ export function LoginModal({
 
     if (!dbConnected) {
       setErrorMessage(
-        'Sistem sedang tergendala. Urusan pengesahan tidak berfungsi selagi tiada sambungan langsung pada pangkalan data.'
+        "Sistem sedang tergendala. Urusan pengesahan tidak berfungsi selagi tiada sambungan langsung pada pangkalan data.",
       );
       return;
     }
 
-    if (view === 'reset') {
+    if (view === "reset") {
       if (!isValidHexToken(activeResetToken)) {
-        setErrorMessage('Pautan tetapan semula tidak sah atau telah luput.');
+        setErrorMessage("Pautan tetapan semula tidak sah atau telah luput.");
         return;
       }
       if (!isValidPasswordBytes(newPassword)) {
         setErrorMessage(
-          'Kata laluan baharu mesti di antara 8 hingga 72 bait UTF-8.'
+          "Kata laluan baharu mesti di antara 8 hingga 72 bait UTF-8.",
         );
         newPasswordInputRef.current?.focus();
         return;
       }
       if (newPassword !== confirmPassword) {
-        setErrorMessage('Pengesahan kata laluan baharu tidak sepadan.');
+        setErrorMessage("Pengesahan kata laluan baharu tidak sepadan.");
         return;
       }
 
-      setErrorMessage('');
-      setSuccessMessage('');
+      setErrorMessage("");
+      setSuccessMessage("");
       setIsSubmitting(true);
 
       try {
@@ -422,22 +431,22 @@ export function LoginModal({
         }
         if (!res.ok) {
           setErrorMessage(
-            res.message || 'Pautan tetapan semula tidak sah atau telah luput.'
+            res.message || "Pautan tetapan semula tidak sah atau telah luput.",
           );
           return;
         }
-        setNewPassword('');
-        setConfirmPassword('');
+        setNewPassword("");
+        setConfirmPassword("");
         setShowNewPassword(false);
         setShowConfirmPassword(false);
-        setActiveResetToken('');
+        setActiveResetToken("");
         setSuccessMessage(
           res.message ||
-            'Kata laluan berjaya dikemaskini. Semua sesi lama telah ditamatkan.'
+            "Kata laluan berjaya dikemaskini. Semua sesi lama telah ditamatkan.",
         );
-        setView('login');
-        setLoginMode('staff');
-        if (typeof onResetComplete === 'function') {
+        setView("login");
+        setLoginMode("staff");
+        if (typeof onResetComplete === "function") {
           onResetComplete(res.message);
         }
         window.requestAnimationFrame(() => {
@@ -447,7 +456,7 @@ export function LoginModal({
         if (!mountedRef.current) {
           return;
         }
-        setErrorMessage(err?.message || 'Gagal mengemaskini kata laluan.');
+        setErrorMessage(err?.message || "Gagal mengemaskini kata laluan.");
       } finally {
         if (mountedRef.current) {
           setIsSubmitting(false);
@@ -458,21 +467,21 @@ export function LoginModal({
 
     const cleanEmail = email.trim().toLowerCase();
     if (!isValidEmailAddress(cleanEmail)) {
-      setErrorMessage('Sila masukkan alamat emel yang sah.');
+      setErrorMessage("Sila masukkan alamat emel yang sah.");
       emailInputRef.current?.focus();
       return;
     }
 
-    if (view === 'forgot') {
+    if (view === "forgot") {
       if (!turnstileToken) {
         setErrorMessage(
-          'Sila lengkapkan pengesahan keselamatan Cloudflare Turnstile.'
+          "Sila lengkapkan pengesahan keselamatan Cloudflare Turnstile.",
         );
         return;
       }
 
-      setErrorMessage('');
-      setSuccessMessage('');
+      setErrorMessage("");
+      setSuccessMessage("");
       setIsSubmitting(true);
 
       try {
@@ -483,13 +492,13 @@ export function LoginModal({
         consumeTurnstileForRetry();
         if (!res.ok) {
           setErrorMessage(
-            res.message || 'Gagal menghantar permintaan tetapan semula.'
+            res.message || "Gagal menghantar permintaan tetapan semula.",
           );
           return;
         }
         setSuccessMessage(
           res.message ||
-            'Jika emel ini berdaftar dan aktif, pautan tetapan semula telah dihantar.'
+            "Jika emel ini berdaftar dan aktif, pautan tetapan semula telah dihantar.",
         );
       } catch (err) {
         if (!mountedRef.current) {
@@ -497,7 +506,7 @@ export function LoginModal({
         }
         consumeTurnstileForRetry();
         setErrorMessage(
-          err?.message || 'Gagal menghantar permintaan tetapan semula.'
+          err?.message || "Gagal menghantar permintaan tetapan semula.",
         );
       } finally {
         if (mountedRef.current) {
@@ -508,41 +517,41 @@ export function LoginModal({
     }
 
     if (!password) {
-      setErrorMessage('Sila masukkan kata laluan anda.');
+      setErrorMessage("Sila masukkan kata laluan anda.");
       return;
     }
 
     if (!isValidLoginPasswordBytes(password)) {
-      setErrorMessage('Emel atau kata laluan tidak sah.');
+      setErrorMessage("Emel atau kata laluan tidak sah.");
       return;
     }
 
     if (!turnstileToken) {
       setErrorMessage(
-        'Sila lengkapkan pengesahan keselamatan Cloudflare Turnstile.'
+        "Sila lengkapkan pengesahan keselamatan Cloudflare Turnstile.",
       );
       return;
     }
 
-    setErrorMessage('');
-    setSuccessMessage('');
+    setErrorMessage("");
+    setSuccessMessage("");
     setIsSubmitting(true);
 
     try {
       const session = await loginStaff(cleanEmail, password, {
         turnstileToken,
-        loginMode
+        loginMode,
       });
       if (!mountedRef.current) {
         return;
       }
-      setPassword('');
+      setPassword("");
       setShowPassword(false);
-      setTurnstileToken('');
-      if (typeof onSuccess === 'function') {
+      setTurnstileToken("");
+      if (typeof onSuccess === "function") {
         onSuccess(session);
       }
-      if (typeof onClose === 'function') {
+      if (typeof onClose === "function") {
         onClose();
       }
     } catch (err) {
@@ -550,7 +559,7 @@ export function LoginModal({
         return;
       }
       consumeTurnstileForRetry();
-      setErrorMessage(err?.message || 'Emel atau kata laluan tidak sah.');
+      setErrorMessage(err?.message || "Emel atau kata laluan tidak sah.");
     } finally {
       if (mountedRef.current) {
         setIsSubmitting(false);
@@ -574,19 +583,19 @@ export function LoginModal({
       bodyClassName="p-0"
     >
       <div className="grid grid-cols-1 md:grid-cols-12">
-        <aside className="md:col-span-5 bg-slate-50 dark:bg-slate-950 border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800 p-5 sm:p-6 flex flex-col justify-between gap-5">
+        <aside className="md:col-span-5 bg-gradient-to-br from-hero-start via-hero-mid to-hero-end text-white border-b md:border-b-0 md:border-r border-melaka-blue/40 dark:border-border-subtle p-5 sm:p-6 flex flex-col justify-between gap-5">
           <div className="space-y-4">
             <div className="flex items-center gap-3">
               {logoError ? (
                 <span
                   role="img"
                   aria-label="Logo PPD Alor Gajah"
-                  className="w-11 h-11 rounded-xl bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 text-teal-700 dark:text-teal-400 flex items-center justify-center text-xs font-extrabold shrink-0"
+                  className="w-11 h-11 rounded-xl bg-melaka-yellow border border-dashed border-[#E5BC0E] text-melaka-blue flex items-center justify-center text-xs font-extrabold shrink-0"
                 >
                   AG
                 </span>
               ) : (
-                <span className="w-11 h-11 rounded-xl bg-white dark:bg-slate-100 border border-slate-200 dark:border-slate-700 shadow-xs flex items-center justify-center p-1 shrink-0">
+                <span className="w-11 h-11 rounded-xl bg-white border border-white/25 shadow-xs flex items-center justify-center p-1 shrink-0">
                   <img
                     src="/assets/icoppdag.png"
                     alt="Logo PPD Alor Gajah"
@@ -596,20 +605,20 @@ export function LoginModal({
                 </span>
               )}
               <div className="min-w-0">
-                <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight leading-tight">
+                <p className="font-display text-sm font-extrabold text-white tracking-tight leading-tight">
                   Memo@AG
                 </p>
-                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                <p className="text-[11px] font-mono text-[#DBE6FA]">
                   memo.tech4ag.my
                 </p>
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-melaka-yellow">
                 Portal Operasi Rasmi
               </p>
-              <p className="text-base font-extrabold text-slate-900 dark:text-slate-100 leading-snug tracking-tight">
+              <p className="font-display text-base font-extrabold text-white leading-snug tracking-tight">
                 Pengurusan &amp; edaran memo rentas sektor PPD Alor Gajah.
               </p>
             </div>
@@ -618,16 +627,16 @@ export function LoginModal({
               {SECURITY_POINTS.map((item) => (
                 <li
                   key={item.code}
-                  className="flex items-start gap-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 shadow-xs"
+                  className="flex items-start gap-2.5 rounded-xl bg-white/10 border border-white/15 p-3 shadow-xs"
                 >
-                  <span className="font-mono text-[10px] font-bold text-teal-700 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/60 border border-teal-200/80 dark:border-teal-800/80 rounded-md px-1.5 py-0.5 tabular-nums shrink-0">
+                  <span className="font-mono text-[10px] font-extrabold text-melaka-blue bg-melaka-yellow rounded-md px-1.5 py-0.5 tabular-nums shrink-0">
                     {item.code}
                   </span>
                   <div className="min-w-0">
-                    <p className="text-[11px] font-bold text-slate-800 dark:text-slate-100 leading-tight">
+                    <p className="text-[11px] font-bold text-white leading-tight">
                       {item.label}
                     </p>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug mt-0.5">
+                    <p className="text-[11px] text-[#E5ECFA] leading-snug mt-0.5">
                       {item.text}
                     </p>
                   </div>
@@ -636,60 +645,66 @@ export function LoginModal({
             </ul>
           </div>
 
-          <div className="hidden md:flex items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="hidden md:flex items-center justify-between gap-2 pt-3 border-t border-white/15 text-[11px] text-[#DBE6FA]">
             <span className="inline-flex items-center gap-1.5 font-semibold">
               <ShieldCheck
-                className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0"
+                className="w-3.5 h-3.5 text-melaka-yellow shrink-0"
                 aria-hidden="true"
               />
               <span>Sesi Dilindungi</span>
             </span>
-            <span className="font-mono tabular-nums">v2.0</span>
+            <span className="font-mono tabular-nums text-white/90">v2.0</span>
           </div>
         </aside>
 
-        <div className="md:col-span-7 bg-white dark:bg-slate-900 p-5 sm:p-6">
+        <div className="md:col-span-7 bg-surface-elevated p-5 sm:p-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            {view === 'login' && (
+            {view === "login" && (
               <div className="space-y-2">
                 <div
                   role="group"
                   aria-label="Pilih mod log masuk"
-                  className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                  className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-surface border border-border-subtle"
                 >
                   <button
                     type="button"
                     disabled={isSubmitting}
-                    aria-pressed={loginMode === 'staff'}
-                    onClick={() => handleSwitchMode('staff')}
+                    aria-pressed={loginMode === "staff"}
+                    onClick={() => handleSwitchMode("staff")}
                     className={`min-h-[44px] px-3 py-2 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-50 ${
-                      loginMode === 'staff'
-                        ? 'bg-teal-700 text-white shadow-xs dark:bg-teal-400 dark:text-slate-950'
-                        : 'text-slate-700 hover:bg-white/70 dark:text-slate-300 dark:hover:bg-slate-700/70'
+                      loginMode === "staff"
+                        ? "bg-accent-primary text-white dark:text-[#0B1730] shadow-xs"
+                        : "text-ink-muted hover:bg-surface-elevated hover:text-ink"
                     }`}
                   >
-                    <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <UserCheck
+                      className="w-3.5 h-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
                     <span>Staf</span>
                   </button>
                   <button
                     type="button"
                     disabled={isSubmitting}
-                    aria-pressed={loginMode === 'super_admin'}
-                    onClick={() => handleSwitchMode('super_admin')}
+                    aria-pressed={loginMode === "super_admin"}
+                    onClick={() => handleSwitchMode("super_admin")}
                     className={`min-h-[44px] px-3 py-2 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-50 ${
-                      loginMode === 'super_admin'
-                        ? 'bg-teal-700 text-white shadow-xs dark:bg-teal-400 dark:text-slate-950'
-                        : 'text-slate-700 hover:bg-white/70 dark:text-slate-300 dark:hover:bg-slate-700/70'
+                      loginMode === "super_admin"
+                        ? "bg-accent-primary text-white dark:text-[#0B1730] shadow-xs"
+                        : "text-ink-muted hover:bg-surface-elevated hover:text-ink"
                     }`}
                   >
-                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <ShieldCheck
+                      className="w-3.5 h-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
                     <span>Super Admin</span>
                   </button>
                 </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                  {loginMode === 'staff'
-                    ? 'Untuk ADMIN, PERAKAM, TPPD, KETUA SEKTOR & KETUA UNIT.'
-                    : 'Eksklusif bagi akaun allowlist SUPER ADMIN berdaftar.'}
+                <p className="text-[11px] text-ink-muted leading-snug">
+                  {loginMode === "staff"
+                    ? "Untuk ADMIN, PERAKAM, TPPD, KETUA SEKTOR & KETUA UNIT."
+                    : "Eksklusif bagi akaun allowlist SUPER ADMIN berdaftar."}
                 </p>
               </div>
             )}
@@ -699,10 +714,10 @@ export function LoginModal({
                 id={statusBoxId}
                 role="status"
                 aria-live="polite"
-                className="flex items-start gap-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3 leading-relaxed"
+                className="flex items-start gap-2.5 text-xs font-semibold text-success-ink bg-success-soft border border-success/30 rounded-xl p-3 leading-relaxed"
               >
                 <CheckCircle2
-                  className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                  className="w-4 h-4 text-success shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
                 <span>{successMessage}</span>
@@ -713,10 +728,10 @@ export function LoginModal({
               <div
                 role="status"
                 aria-live="polite"
-                className="flex items-start gap-2.5 text-xs font-semibold text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 rounded-xl p-3 leading-relaxed"
+                className="flex items-start gap-2.5 text-xs font-semibold text-info-ink bg-info-soft border border-info/30 rounded-xl p-3 leading-relaxed"
               >
                 <Info
-                  className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0 mt-0.5"
+                  className="w-4 h-4 text-info shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
                 <span>{infoMessage}</span>
@@ -728,23 +743,23 @@ export function LoginModal({
                 id={errorBoxId}
                 role="alert"
                 aria-live="assertive"
-                className="flex items-start gap-2.5 text-xs font-bold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 rounded-xl p-3 leading-relaxed"
+                className="flex items-start gap-2.5 text-xs font-bold text-critical-ink bg-critical-soft border border-critical/30 rounded-xl p-3 leading-relaxed"
               >
                 <AlertCircle
-                  className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5"
+                  className="w-4 h-4 text-critical shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
                 <span>{errorMessage}</span>
               </div>
             )}
 
-            {(view === 'login' || view === 'forgot') && (
+            {(view === "login" || view === "forgot") && (
               <div>
                 <label
                   htmlFor={emailInputId}
-                  className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+                  className="block text-xs font-bold text-ink uppercase tracking-wider mb-1.5"
                 >
-                  Alamat Emel <span className="text-red-500">*</span>
+                  Alamat Emel <span className="text-critical">*</span>
                 </label>
                 <input
                   ref={emailInputRef}
@@ -754,7 +769,7 @@ export function LoginModal({
                   onChange={(event) => {
                     setEmail(event.target.value);
                     if (errorMessage) {
-                      setErrorMessage('');
+                      setErrorMessage("");
                     }
                   }}
                   autoComplete="email"
@@ -763,26 +778,26 @@ export function LoginModal({
                   aria-invalid={Boolean(errorMessage) || undefined}
                   aria-describedby={errorMessage ? errorBoxId : undefined}
                   placeholder="contoh@moe.gov.my"
-                  className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 bg-surface border border-border-strong rounded-lg text-sm text-ink placeholder:text-ink-muted/75 focus:bg-surface-elevated focus:outline-none focus:ring-2 focus:ring-accent-primary disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
                 />
               </div>
             )}
 
-            {view === 'login' && (
+            {view === "login" && (
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <label
                     htmlFor={passwordInputId}
-                    className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider"
+                    className="block text-xs font-bold text-ink uppercase tracking-wider"
                   >
-                    Kata Laluan <span className="text-red-500">*</span>
+                    Kata Laluan <span className="text-critical">*</span>
                   </label>
-                  {loginMode === 'staff' && (
+                  {loginMode === "staff" && (
                     <button
                       type="button"
                       disabled={isSubmitting}
-                      onClick={() => handleSwitchView('forgot')}
-                      className="text-xs font-bold text-teal-700 hover:text-teal-800 dark:text-teal-400 dark:hover:text-teal-300 hover:underline cursor-pointer disabled:opacity-50"
+                      onClick={() => handleSwitchView("forgot")}
+                      className="text-xs font-bold text-accent-primary hover:text-accent-primary-hover hover:underline cursor-pointer disabled:opacity-50"
                     >
                       Lupa kata laluan?
                     </button>
@@ -791,12 +806,12 @@ export function LoginModal({
                 <div className="relative">
                   <input
                     id={passwordInputId}
-                    type={showPassword ? 'text' : 'password'}
+                    type={showPassword ? "text" : "password"}
                     value={password}
                     onChange={(event) => {
                       setPassword(event.target.value);
                       if (errorMessage) {
-                        setErrorMessage('');
+                        setErrorMessage("");
                       }
                     }}
                     autoComplete="current-password"
@@ -805,17 +820,19 @@ export function LoginModal({
                     aria-invalid={Boolean(errorMessage) || undefined}
                     aria-describedby={errorMessage ? errorBoxId : undefined}
                     placeholder="Masukkan kata laluan"
-                    className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
+                    className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 bg-surface border border-border-strong rounded-lg text-sm text-ink placeholder:text-ink-muted/75 focus:bg-surface-elevated focus:outline-none focus:ring-2 focus:ring-accent-primary disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
                     disabled={isSubmitting}
                     aria-label={
-                      showPassword ? 'Sembunyikan kata laluan' : 'Tunjuk kata laluan'
+                      showPassword
+                        ? "Sembunyikan kata laluan"
+                        : "Tunjuk kata laluan"
                     }
                     aria-pressed={showPassword}
-                    className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:text-teal-700 dark:text-slate-400 dark:hover:text-teal-400 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-ink-muted hover:text-accent-primary motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     {showPassword ? (
                       <EyeOff className="w-4 h-4" aria-hidden="true" />
@@ -827,29 +844,30 @@ export function LoginModal({
               </div>
             )}
 
-            {view === 'forgot' && (
-              <p className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl p-3 leading-relaxed">
-                Pautan tetapan semula sekali guna (sah selama 20 minit) akan dihantar ke
-                emel rasmi jika akaun staf berdaftar dan aktif. Fungsi ini tidak
-                dibenarkan bagi akaun SUPER ADMIN.
+            {view === "forgot" && (
+              <p className="text-xs text-ink-muted bg-surface border border-border-subtle rounded-xl p-3 leading-relaxed">
+                Pautan tetapan semula sekali guna (sah selama 20 minit) akan
+                dihantar ke emel rasmi jika akaun staf berdaftar dan aktif.
+                Fungsi ini tidak dibenarkan bagi akaun SUPER ADMIN.
               </p>
             )}
 
-            {view === 'reset' && (
+            {view === "reset" && (
               <div className="space-y-4">
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <label
                       htmlFor={newPasswordInputId}
-                      className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider"
+                      className="block text-xs font-bold text-ink uppercase tracking-wider"
                     >
-                      Kata Laluan Baharu <span className="text-red-500">*</span>
+                      Kata Laluan Baharu{" "}
+                      <span className="text-critical">*</span>
                     </label>
                     <span
                       className={`font-mono text-[11px] font-semibold tabular-nums ${
                         newPasswordByteCount >= 8 && newPasswordByteCount <= 72
-                          ? 'text-teal-700 dark:text-teal-400'
-                          : 'text-slate-500 dark:text-slate-400'
+                          ? "text-accent-primary"
+                          : "text-ink-muted"
                       }`}
                     >
                       {newPasswordByteCount}/72 bait
@@ -859,12 +877,12 @@ export function LoginModal({
                     <input
                       ref={newPasswordInputRef}
                       id={newPasswordInputId}
-                      type={showNewPassword ? 'text' : 'password'}
+                      type={showNewPassword ? "text" : "password"}
                       value={newPassword}
                       onChange={(event) => {
                         setNewPassword(event.target.value);
                         if (errorMessage) {
-                          setErrorMessage('');
+                          setErrorMessage("");
                         }
                       }}
                       autoComplete="new-password"
@@ -873,7 +891,7 @@ export function LoginModal({
                       aria-invalid={Boolean(errorMessage) || undefined}
                       aria-describedby={errorMessage ? errorBoxId : undefined}
                       placeholder="Minimum 8 hingga 72 bait UTF-8"
-                      className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
+                      className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 bg-surface border border-border-strong rounded-lg text-sm text-ink placeholder:text-ink-muted/75 focus:bg-surface-elevated focus:outline-none focus:ring-2 focus:ring-accent-primary disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
                     />
                     <button
                       type="button"
@@ -881,11 +899,11 @@ export function LoginModal({
                       disabled={isSubmitting}
                       aria-label={
                         showNewPassword
-                          ? 'Sembunyikan kata laluan baharu'
-                          : 'Tunjuk kata laluan baharu'
+                          ? "Sembunyikan kata laluan baharu"
+                          : "Tunjuk kata laluan baharu"
                       }
                       aria-pressed={showNewPassword}
-                      className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:text-teal-700 dark:text-slate-400 dark:hover:text-teal-400 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-ink-muted hover:text-accent-primary motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       {showNewPassword ? (
                         <EyeOff className="w-4 h-4" aria-hidden="true" />
@@ -899,19 +917,19 @@ export function LoginModal({
                 <div>
                   <label
                     htmlFor={confirmPasswordInputId}
-                    className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5"
+                    className="block text-xs font-bold text-ink uppercase tracking-wider mb-1.5"
                   >
-                    Sahkan Kata Laluan <span className="text-red-500">*</span>
+                    Sahkan Kata Laluan <span className="text-critical">*</span>
                   </label>
                   <div className="relative">
                     <input
                       id={confirmPasswordInputId}
-                      type={showConfirmPassword ? 'text' : 'password'}
+                      type={showConfirmPassword ? "text" : "password"}
                       value={confirmPassword}
                       onChange={(event) => {
                         setConfirmPassword(event.target.value);
                         if (errorMessage) {
-                          setErrorMessage('');
+                          setErrorMessage("");
                         }
                       }}
                       autoComplete="new-password"
@@ -920,7 +938,7 @@ export function LoginModal({
                       aria-invalid={Boolean(errorMessage) || undefined}
                       aria-describedby={errorMessage ? errorBoxId : undefined}
                       placeholder="Ulang kata laluan baharu"
-                      className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 dark:focus:ring-teal-400 disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
+                      className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 bg-surface border border-border-strong rounded-lg text-sm text-ink placeholder:text-ink-muted/75 focus:bg-surface-elevated focus:outline-none focus:ring-2 focus:ring-accent-primary disabled:opacity-60 disabled:cursor-not-allowed motion-safe:transition-colors motion-safe:duration-150"
                     />
                     <button
                       type="button"
@@ -928,11 +946,11 @@ export function LoginModal({
                       disabled={isSubmitting}
                       aria-label={
                         showConfirmPassword
-                          ? 'Sembunyikan pengesahan kata laluan'
-                          : 'Tunjuk pengesahan kata laluan'
+                          ? "Sembunyikan pengesahan kata laluan"
+                          : "Tunjuk pengesahan kata laluan"
                       }
                       aria-pressed={showConfirmPassword}
-                      className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:text-teal-700 dark:text-slate-400 dark:hover:text-teal-400 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-ink-muted hover:text-accent-primary motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       {showConfirmPassword ? (
                         <EyeOff className="w-4 h-4" aria-hidden="true" />
@@ -945,32 +963,42 @@ export function LoginModal({
               </div>
             )}
 
-            {(view === 'login' || view === 'forgot') && (
+            {(view === "login" || view === "forgot") && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                    <Lock className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                    <Lock
+                      className="w-3.5 h-3.5 text-info shrink-0"
+                      aria-hidden="true"
+                    />
                     <span>Pengesahan Keselamatan</span>
                   </span>
-                  {(turnstileStatus === 'error' || turnstileStatus === 'expired') && (
+                  {(turnstileStatus === "error" ||
+                    turnstileStatus === "expired") && (
                     <button
                       type="button"
                       disabled={isSubmitting}
                       onClick={handleRetryTurnstile}
-                      className="min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      className="min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold bg-surface hover:bg-accent-primary-soft text-ink border border-border-strong inline-flex items-center gap-1 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-50"
                     >
-                      <RefreshCw className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <RefreshCw
+                        className="w-3 h-3 shrink-0"
+                        aria-hidden="true"
+                      />
                       <span>Muat Semula</span>
                     </button>
                   )}
                 </div>
 
-                <div className="min-h-[68px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-2 flex items-center justify-center overflow-hidden">
-                  <div ref={turnstileContainerRef} className="w-full min-h-[65px]" />
+                <div className="min-h-[68px] rounded-xl border border-border-subtle bg-surface p-2 flex items-center justify-center overflow-hidden">
+                  <div
+                    ref={turnstileContainerRef}
+                    className="w-full min-h-[65px]"
+                  />
                 </div>
 
-                {turnstileStatus === 'loading' && (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                {turnstileStatus === "loading" && (
+                  <p className="text-[11px] text-ink-muted inline-flex items-center gap-1.5">
                     <Loader2
                       className="w-3 h-3 animate-spin motion-reduce:animate-none shrink-0"
                       aria-hidden="true"
@@ -982,7 +1010,7 @@ export function LoginModal({
                 {turnstileError && (
                   <p
                     role="alert"
-                    className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 leading-snug"
+                    className="text-[11px] font-semibold text-warning-ink leading-snug"
                   >
                     {turnstileError}
                   </p>
@@ -991,21 +1019,21 @@ export function LoginModal({
             )}
 
             <div className="pt-2 flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2.5">
-              {view === 'login' ? (
+              {view === "login" ? (
                 <button
                   type="button"
                   onClick={handleClose}
                   disabled={isSubmitting}
-                  className="sm:flex-1 min-h-[44px] px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 font-bold text-sm rounded-xl border border-slate-200 dark:border-slate-700 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="sm:flex-1 min-h-[44px] px-4 py-2.5 bg-surface hover:bg-accent-primary-soft text-ink font-bold text-sm rounded-xl border border-border-strong motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Batal
                 </button>
               ) : (
                 <button
                   type="button"
-                  onClick={() => handleSwitchView('login')}
+                  onClick={() => handleSwitchView("login")}
                   disabled={isSubmitting}
-                  className="sm:flex-1 min-h-[44px] px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 font-bold text-sm rounded-xl border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center gap-1.5 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="sm:flex-1 min-h-[44px] px-4 py-2.5 bg-surface hover:bg-accent-primary-soft text-ink font-bold text-sm rounded-xl border border-border-strong inline-flex items-center justify-center gap-1.5 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>Kembali Log Masuk</span>
@@ -1017,9 +1045,9 @@ export function LoginModal({
                 disabled={
                   isSubmitting ||
                   !dbConnected ||
-                  ((view === 'login' || view === 'forgot') && !turnstileToken)
+                  ((view === "login" || view === "forgot") && !turnstileToken)
                 }
-                className="sm:flex-1 min-h-[44px] px-4 py-2.5 bg-teal-700 hover:bg-teal-800 text-white dark:bg-teal-400 dark:hover:bg-teal-300 dark:text-slate-950 font-bold text-sm rounded-xl shadow-xs motion-safe:transition-colors motion-safe:duration-150 inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                className="sm:flex-1 min-h-[44px] px-4 py-2.5 bg-accent-primary hover:bg-accent-primary-hover text-white dark:text-[#0B1730] font-bold text-sm rounded-xl shadow-xs motion-safe:transition-colors motion-safe:duration-150 inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {isSubmitting ? (
                   <>
@@ -1029,12 +1057,12 @@ export function LoginModal({
                     />
                     <span>Memproses...</span>
                   </>
-                ) : view === 'forgot' ? (
+                ) : view === "forgot" ? (
                   <>
                     <Mail className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>Hantar Pautan</span>
                   </>
-                ) : view === 'reset' ? (
+                ) : view === "reset" ? (
                   <>
                     <KeyRound className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>Simpan Kata Laluan</span>

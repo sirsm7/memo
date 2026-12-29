@@ -1,73 +1,76 @@
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
-import { VitePWA } from 'vite-plugin-pwa';
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
-  base: '/',
+  base: "/",
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
-      injectRegister: 'script',
+      registerType: "autoUpdate",
+      injectRegister: "script",
       includeManifestIcons: false,
       manifest: {
-        name: 'Memo@AG | PPD Alor Gajah',
-        short_name: 'Memo@AG',
-        description: 'Platform pengurusan memo dan surat rasmi rentas sektor PPD Alor Gajah.',
-        lang: 'ms',
-        theme_color: '#0f766e',
-        background_color: '#f4f7f9',
-        display: 'standalone',
-        start_url: '/',
-        scope: '/',
+        name: "Memo@AG | PPD Alor Gajah",
+        short_name: "Memo@AG",
+        description:
+          "Platform pengurusan memo dan surat rasmi rentas sektor PPD Alor Gajah.",
+        lang: "ms",
+        theme_color: "#002B7F",
+        background_color: "#EEF2F8",
+        display: "standalone",
+        start_url: "/",
+        scope: "/",
         icons: [
           {
-            src: '/assets/icoppdag.png',
-            sizes: '450x350',
-            type: 'image/png',
-            purpose: 'any'
-          }
-        ]
+            src: "/assets/icoppdag.png",
+            sizes: "450x350",
+            type: "image/png",
+            purpose: "any",
+          },
+        ],
       },
       workbox: {
         cleanupOutdatedCaches: true,
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
-        navigateFallback: '/index.html',
+        globPatterns: ["**/*.{js,css,html,ico,png,svg,webp,woff2}"],
+        navigateFallback: "/index.html",
         navigateFallbackDenylist: [
           /^\/api\//,
           /^\/assets\//,
           /^\/sw\.js$/,
           /^\/registerSW\.js$/,
-          /^\/manifest\.webmanifest$/
+          /^\/manifest\.webmanifest$/,
         ],
         runtimeCaching: [
           {
-            urlPattern: ({ url }) => url.origin === self.location.origin && url.pathname.startsWith('/api/'),
-            handler: 'NetworkOnly'
+            urlPattern: ({ url }) =>
+              url.origin === self.location.origin &&
+              url.pathname.startsWith("/api/"),
+            handler: "NetworkOnly",
           },
           {
             urlPattern: /^https:\/\/seber\.tech4ag\.my\//,
-            handler: 'NetworkOnly'
+            handler: "NetworkOnly",
           },
           {
             urlPattern: /^https:\/\/challenges\.cloudflare\.com\//,
-            handler: 'NetworkOnly'
-          }
-        ]
-      }
-    })
+            handler: "NetworkOnly",
+          },
+        ],
+      },
+    }),
   ],
   build: {
     sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks: {
-          supabase: ['@supabase/supabase-js'],
-          icons: ['lucide-react']
-        }
-      }
-    }
-  }
+          supabase: ["@supabase/supabase-js"],
+          icons: ["lucide-react"],
+        },
+      },
+    },
+  },
 });

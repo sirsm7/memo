@@ -1,31 +1,31 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, Copy, Info, Loader2 } from 'lucide-react';
-import { DialogModal } from './DialogModal.jsx';
-import { RecipientPicker } from './RecipientPicker.jsx';
-import { getEnvReady, isDbConnected } from '../lib/config.js';
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, Copy, Info, Loader2 } from "lucide-react";
+import { DialogModal } from "./DialogModal.jsx";
+import { RecipientPicker } from "./RecipientPicker.jsx";
+import { getEnvReady, isDbConnected } from "../lib/config.js";
 import {
   extractPenerimaAsalDisplay,
   extractPenerimaAsalEmail,
   extractPenerimaAsalKey,
   normalizeEmail,
-  normalizeRole
-} from '../lib/formatters.js';
+  normalizeRole,
+} from "../lib/formatters.js";
 import {
   isGasConfigured,
   notifyDelegationSelfGas,
-  notifyExtraEmailsGas
-} from '../lib/gas-client.js';
-import { CacheService } from '../lib/idb-cache.js';
-import { invokeStaffProxy } from '../lib/user-auth.js';
+  notifyExtraEmailsGas,
+} from "../lib/gas-client.js";
+import { CacheService } from "../lib/idb-cache.js";
+import { invokeStaffProxy } from "../lib/user-auth.js";
 
 export function resolveManagerAsalRecipient(
   asalKey,
   matchedMemos = [],
-  pegawaiList = []
+  pegawaiList = [],
 ) {
-  const normalizedKey = String(asalKey || '')
+  const normalizedKey = String(asalKey || "")
     .trim()
-    .replace(/\s+/g, ' ')
+    .replace(/\s+/g, " ")
     .toUpperCase();
   const memos = Array.isArray(matchedMemos) ? matchedMemos.filter(Boolean) : [];
   if (memos.length === 0) {
@@ -37,12 +37,12 @@ export function resolveManagerAsalRecipient(
 
   for (let i = 0; i < memos.length; i += 1) {
     const emailAsal = normalizeEmail(extractPenerimaAsalEmail(memos[i]));
-    if (!emailAsal || !emailAsal.includes('@')) {
+    if (!emailAsal || !emailAsal.includes("@")) {
       continue;
     }
 
     const foundByEmail = pegawaiSource.find(
-      (p) => p && p.emel_rasmi && normalizeEmail(p.emel_rasmi) === emailAsal
+      (p) => p && p.emel_rasmi && normalizeEmail(p.emel_rasmi) === emailAsal,
     );
     if (foundByEmail) {
       return {
@@ -52,9 +52,9 @@ export function resolveManagerAsalRecipient(
           extractPenerimaAsalDisplay(memos[i]) ||
           effectiveKey ||
           emailAsal,
-        sektor: foundByEmail.sektor || '',
-        unit: foundByEmail.unit || '',
-        source: 'email'
+        sektor: foundByEmail.sektor || "",
+        unit: foundByEmail.unit || "",
+        source: "email",
       };
     }
   }
@@ -64,24 +64,24 @@ export function resolveManagerAsalRecipient(
       (p) =>
         p &&
         p.emel_rasmi &&
-        String(p.nama || '')
+        String(p.nama || "")
           .trim()
-          .replace(/\s+/g, ' ')
-          .toUpperCase() === effectiveKey
+          .replace(/\s+/g, " ")
+          .toUpperCase() === effectiveKey,
     );
     if (foundByName) {
       return {
         emel: String(foundByName.emel_rasmi).trim(),
         nama: foundByName.nama,
-        sektor: foundByName.sektor || '',
-        unit: foundByName.unit || '',
-        source: 'name'
+        sektor: foundByName.sektor || "",
+        unit: foundByName.unit || "",
+        source: "name",
       };
     }
   }
 
   const fallbackMemo = memos.find((row) =>
-    extractPenerimaAsalEmail(row).includes('@')
+    extractPenerimaAsalEmail(row).includes("@"),
   );
   if (fallbackMemo) {
     const fallbackEmail = extractPenerimaAsalEmail(fallbackMemo);
@@ -91,9 +91,9 @@ export function resolveManagerAsalRecipient(
         extractPenerimaAsalDisplay(fallbackMemo) ||
         effectiveKey ||
         fallbackEmail,
-      sektor: fallbackMemo.sektor || '',
-      unit: fallbackMemo.unit || '',
-      source: 'memo'
+      sektor: fallbackMemo.sektor || "",
+      unit: fallbackMemo.unit || "",
+      source: "memo",
     };
   }
 
@@ -106,33 +106,33 @@ export function DelegationModal({
   isBulk = false,
   targetMemo = null,
   selectedMemos = [],
-  activeAsalKey = '',
+  activeAsalKey = "",
   pegawaiList = [],
   session = null,
   dbConnected = true,
   onBatchProgress = null,
-  onCompleted = null
+  onCompleted = null,
 }) {
   const reactId = useId();
-  const baseId = reactId.replace(/:/g, '');
+  const baseId = reactId.replace(/:/g, "");
   const errorBoxId = `${baseId}-error`;
   const mountedRef = useRef(true);
   const wasOpenRef = useRef(false);
   const submittingRef = useRef(false);
   const latestInitRef = useRef(null);
 
-  const [sektor, setSektor] = useState('');
-  const [unit, setUnit] = useState('');
+  const [sektor, setSektor] = useState("");
+  const [unit, setUnit] = useState("");
   const [selectedRecipients, setSelectedRecipients] = useState([]);
   const [autoSelectMeta, setAutoSelectMeta] = useState(null);
-  const [errorMessage, setErrorMessage] = useState('');
-  const [recipientError, setRecipientError] = useState('');
-  const [batchProgressText, setBatchProgressText] = useState('');
+  const [errorMessage, setErrorMessage] = useState("");
+  const [recipientError, setRecipientError] = useState("");
+  const [batchProgressText, setBatchProgressText] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const normalizedRole = normalizeRole(session?.role);
-  const isRoleTPPD = normalizedRole === 'TPPD';
-  const isSuperAdmin = normalizedRole === 'SUPER ADMIN';
+  const isRoleTPPD = normalizedRole === "TPPD";
+  const isSuperAdmin = normalizedRole === "SUPER ADMIN";
   const isGlobalAdmin = Boolean(session?.isSystemAdmin);
   const hasGlobalScope = Boolean(isRoleTPPD || isGlobalAdmin);
 
@@ -166,7 +166,7 @@ export function DelegationModal({
       effectiveSelectedMemos,
       pegawaiList,
       hasGlobalScope,
-      managerSektor: session?.managerSektor
+      managerSektor: session?.managerSektor,
     };
   }, [
     isBulk,
@@ -176,7 +176,7 @@ export function DelegationModal({
     effectiveSelectedMemos,
     pegawaiList,
     hasGlobalScope,
-    session?.managerSektor
+    session?.managerSektor,
   ]);
 
   useEffect(() => {
@@ -191,64 +191,73 @@ export function DelegationModal({
     wasOpenRef.current = true;
 
     const init = latestInitRef.current;
-    setErrorMessage('');
-    setRecipientError('');
-    setBatchProgressText('');
+    setErrorMessage("");
+    setRecipientError("");
+    setBatchProgressText("");
 
     const safePegawai = Array.isArray(init.pegawaiList) ? init.pegawaiList : [];
     const availableSektors = init.hasGlobalScope
       ? Array.from(
-          new Set(safePegawai.map((p) => p?.sektor).filter(Boolean))
+          new Set(safePegawai.map((p) => p?.sektor).filter(Boolean)),
         ).sort((a, b) => a.localeCompare(b))
       : init.managerSektor
         ? [init.managerSektor]
         : [];
 
     const isSuperAdminBulkByAsal = Boolean(
-      init.isBulk && init.isSuperAdmin && init.activeAsalKey
+      init.isBulk && init.isSuperAdmin && init.activeAsalKey,
     );
     const isSuperAdminSingleAsal = Boolean(
-      !init.isBulk && init.isSuperAdmin && init.targetMemo
+      !init.isBulk && init.isSuperAdmin && init.targetMemo,
     );
     const targetAsalKey = isSuperAdminSingleAsal
       ? extractPenerimaAsalKey(init.targetMemo)
-      : String(init.activeAsalKey || '').trim().toUpperCase();
+      : String(init.activeAsalKey || "")
+          .trim()
+          .toUpperCase();
 
     const matchedAsalMemos = init.isBulk
       ? init.effectiveSelectedMemos.filter(
-          (row) => extractPenerimaAsalKey(row) === targetAsalKey
+          (row) => extractPenerimaAsalKey(row) === targetAsalKey,
         )
       : init.effectiveSelectedMemos;
 
     const preselectedAsal =
       isSuperAdminBulkByAsal || isSuperAdminSingleAsal
-        ? resolveManagerAsalRecipient(targetAsalKey, matchedAsalMemos, safePegawai)
+        ? resolveManagerAsalRecipient(
+            targetAsalKey,
+            matchedAsalMemos,
+            safePegawai,
+          )
         : null;
 
     if (preselectedAsal && preselectedAsal.emel) {
       setSelectedRecipients([
-        { emel: preselectedAsal.emel, nama: preselectedAsal.nama }
+        { emel: preselectedAsal.emel, nama: preselectedAsal.nama },
       ]);
 
       const hasAutoSektor = Boolean(
-        preselectedAsal.sektor && availableSektors.includes(preselectedAsal.sektor)
+        preselectedAsal.sektor &&
+        availableSektors.includes(preselectedAsal.sektor),
       );
-      const nextSektor = hasAutoSektor ? preselectedAsal.sektor : '';
+      const nextSektor = hasAutoSektor ? preselectedAsal.sektor : "";
       const hasAutoUnit = Boolean(
         hasAutoSektor &&
-          preselectedAsal.unit &&
-          safePegawai.some(
-            (p) => p?.sektor === nextSektor && p?.unit === preselectedAsal.unit
-          )
+        preselectedAsal.unit &&
+        safePegawai.some(
+          (p) => p?.sektor === nextSektor && p?.unit === preselectedAsal.unit,
+        ),
       );
-      const nextUnit = hasAutoUnit ? preselectedAsal.unit : '';
+      const nextUnit = hasAutoUnit ? preselectedAsal.unit : "";
 
       setSektor(nextSektor);
       setUnit(nextUnit);
       setAutoSelectMeta({
-        status: 'matched',
+        status: "matched",
         recipient: preselectedAsal,
-        ready: Boolean(hasAutoSektor && hasAutoUnit && preselectedAsal.source !== 'memo')
+        ready: Boolean(
+          hasAutoSektor && hasAutoUnit && preselectedAsal.source !== "memo",
+        ),
       });
       return undefined;
     }
@@ -256,16 +265,16 @@ export function DelegationModal({
     setSelectedRecipients([]);
     if (!init.hasGlobalScope && availableSektors.length === 1) {
       setSektor(availableSektors[0]);
-      setUnit('');
+      setUnit("");
     } else {
-      setSektor('');
-      setUnit('');
+      setSektor("");
+      setUnit("");
     }
 
     if (isSuperAdminBulkByAsal || isSuperAdminSingleAsal) {
       setAutoSelectMeta({
-        status: 'missing',
-        label: targetAsalKey
+        status: "missing",
+        label: targetAsalKey,
       });
     } else {
       setAutoSelectMeta(null);
@@ -278,10 +287,10 @@ export function DelegationModal({
     if (isSubmitting || submittingRef.current) {
       return;
     }
-    setErrorMessage('');
-    setRecipientError('');
-    setBatchProgressText('');
-    if (typeof onClose === 'function') {
+    setErrorMessage("");
+    setRecipientError("");
+    setBatchProgressText("");
+    if (typeof onClose === "function") {
       onClose();
     }
   };
@@ -289,10 +298,10 @@ export function DelegationModal({
   const handleSelectedChange = (nextList) => {
     setSelectedRecipients(nextList);
     if (recipientError && nextList.length > 0) {
-      setRecipientError('');
+      setRecipientError("");
     }
     if (errorMessage) {
-      setErrorMessage('');
+      setErrorMessage("");
     }
   };
 
@@ -304,53 +313,58 @@ export function DelegationModal({
 
     if (!dbConnected || !isDbConnected()) {
       setErrorMessage(
-        'Sistem sedang tergendala. Tiada sambungan langsung ke pangkalan data.'
+        "Sistem sedang tergendala. Tiada sambungan langsung ke pangkalan data.",
       );
       return;
     }
 
     if (selectedRecipients.length === 0) {
-      const msg = 'Sila pilih sekurang-kurangnya 1 pegawai penerima.';
+      const msg = "Sila pilih sekurang-kurangnya 1 pegawai penerima.";
       setRecipientError(msg);
       setErrorMessage(msg);
       return;
     }
 
     if (effectiveSelectedMemos.length === 0) {
-      setErrorMessage('Ralat sistem: Tiada memo dipilih untuk tindakan delegasi.');
+      setErrorMessage(
+        "Ralat sistem: Tiada memo dipilih untuk tindakan delegasi.",
+      );
       return;
     }
 
-    const cleanSektor = String(sektor || '').trim();
-    const cleanUnit = String(unit || '').trim();
+    const cleanSektor = String(sektor || "").trim();
+    const cleanUnit = String(unit || "").trim();
     if (!cleanSektor || !cleanUnit) {
-      setErrorMessage('Sila pilih Sektor dan Unit sebelum mengesahkan penugasan.');
+      setErrorMessage(
+        "Sila pilih Sektor dan Unit sebelum mengesahkan penugasan.",
+      );
       return;
     }
 
     const baseNames = selectedRecipients.map((item) =>
-      String(item.nama || item.emel).trim()
+      String(item.nama || item.emel).trim(),
     );
     const baseEmails = selectedRecipients.map((item) =>
-      String(item.emel || '').trim()
+      String(item.emel || "").trim(),
     );
     const recipientNameMap = new Map(
-      selectedRecipients.map((item) => [normalizeEmail(item.emel), item.nama])
+      selectedRecipients.map((item) => [normalizeEmail(item.emel), item.nama]),
     );
 
     const adminEmail = normalizeEmail(session?.email);
     const safePegawai = Array.isArray(pegawaiList) ? pegawaiList : [];
     const managerProfile = adminEmail
       ? safePegawai.find(
-          (p) => p && p.emel_rasmi && normalizeEmail(p.emel_rasmi) === adminEmail
+          (p) =>
+            p && p.emel_rasmi && normalizeEmail(p.emel_rasmi) === adminEmail,
         )
       : null;
 
-    let actualDelegasiNama = 'Pihak Pengurusan';
+    let actualDelegasiNama = "Pihak Pengurusan";
     if (managerProfile?.nama) {
       actualDelegasiNama = managerProfile.nama;
     } else if (isGlobalAdmin) {
-      actualDelegasiNama = 'Pentadbir Sistem (Bagi Pihak Pengurusan)';
+      actualDelegasiNama = "Pentadbir Sistem (Bagi Pihak Pengurusan)";
     } else if (session?.managerUnit) {
       actualDelegasiNama = session.managerUnit;
     }
@@ -361,12 +375,12 @@ export function DelegationModal({
     let errorCount = 0;
     let notifyErrorCount = 0;
     let notifyUnconfiguredCount = 0;
-    let fatalError = '';
-    let firstForbiddenError = '';
+    let fatalError = "";
+    let firstForbiddenError = "";
 
     submittingRef.current = true;
-    setErrorMessage('');
-    setRecipientError('');
+    setErrorMessage("");
+    setRecipientError("");
     setBatchProgressText(`Menyediakan penugasan (${totalJobs} rekod)...`);
     setIsSubmitting(true);
 
@@ -376,9 +390,9 @@ export function DelegationModal({
       const emelPenerimaCsv = baseEmails
         .map(normalizeEmail)
         .filter(Boolean)
-        .join(', ');
+        .join(", ");
       if (!emelPenerimaCsv) {
-        throw new Error('Emel pegawai penerima tidak sah.');
+        throw new Error("Emel pegawai penerima tidak sah.");
       }
 
       const gasReady = isGasConfigured();
@@ -396,25 +410,25 @@ export function DelegationModal({
         if (mountedRef.current) {
           setBatchProgressText(progressLabel);
         }
-        if (typeof onBatchProgress === 'function') {
+        if (typeof onBatchProgress === "function") {
           onBatchProgress({
             current: i,
             total: totalJobs,
-            text: progressLabel
+            text: progressLabel,
           });
         }
 
         try {
           const delegateRes = await invokeStaffProxy(
-            'memo_delegate',
+            "memo_delegate",
             {
               id: numericId,
               sektor: cleanSektor,
               unit: cleanUnit,
-              nama_penerima: baseNames.join(', '),
-              emel_penerima: emelPenerimaCsv
+              nama_penerima: baseNames.join(", "),
+              emel_penerima: emelPenerimaCsv,
             },
-            { emitUnauthorized: true }
+            { emitUnauthorized: true },
           );
 
           const activeMemo = delegateRes?.data || memo;
@@ -427,10 +441,10 @@ export function DelegationModal({
           const isSelfAssignOnly = baseEmails.length === 1 && isSelfAssigned;
 
           const notifyEmails = baseEmails.filter(
-            (addr) => normalizeEmail(addr) !== adminEmail
+            (addr) => normalizeEmail(addr) !== adminEmail,
           );
           const notifyNames = notifyEmails.map(
-            (addr) => recipientNameMap.get(normalizeEmail(addr)) || addr
+            (addr) => recipientNameMap.get(normalizeEmail(addr)) || addr,
           );
 
           let notifyFailedForMemo = false;
@@ -445,9 +459,9 @@ export function DelegationModal({
                   newEmailsOnly: notifyEmails,
                   delegasiNama: actualDelegasiNama,
                   picNames: notifyNames,
-                  noRujukan: activeMemo.no_rujukan || 'TIADA',
+                  noRujukan: activeMemo.no_rujukan || "TIADA",
                   tajukProgram: activeMemo.tajuk_program,
-                  fileUrl: activeMemo.file_url || 'Tiada Salinan'
+                  fileUrl: activeMemo.file_url || "Tiada Salinan",
                 });
               } catch {
                 notifyFailedForMemo = true;
@@ -468,9 +482,9 @@ export function DelegationModal({
                   picNames: notifyNames,
                   picEmails: notifyEmails,
                   isSelfAssignOnly,
-                  noRujukan: activeMemo.no_rujukan || 'TIADA',
+                  noRujukan: activeMemo.no_rujukan || "TIADA",
                   tajukProgram: activeMemo.tajuk_program,
-                  fileUrl: activeMemo.file_url || 'Tiada Salinan'
+                  fileUrl: activeMemo.file_url || "Tiada Salinan",
                 });
               } catch {
                 notifyFailedForMemo = true;
@@ -490,14 +504,14 @@ export function DelegationModal({
           if (updateErr?.status === 401) {
             fatalError =
               updateErr.message ||
-              'Sesi anda tidak sah atau telah tamat. Sila log masuk semula.';
+              "Sesi anda tidak sah atau telah tamat. Sila log masuk semula.";
             errorCount += totalJobs - i;
             break;
           }
           if (updateErr?.status === 403 && !firstForbiddenError) {
             firstForbiddenError =
               updateErr.message ||
-              'Rekod atau sasaran berada di luar skop delegasi anda.';
+              "Rekod atau sasaran berada di luar skop delegasi anda.";
           }
           errorCount += 1;
         }
@@ -508,27 +522,27 @@ export function DelegationModal({
       }
 
       if (successCount > 0) {
-        await CacheService.clearStore('memo_rekod').catch(() => {});
+        await CacheService.clearStore("memo_rekod").catch(() => {});
       }
 
-      if (typeof onBatchProgress === 'function') {
+      if (typeof onBatchProgress === "function") {
         onBatchProgress({
           current: totalJobs,
           total: totalJobs,
-          text: 'Penugasan Selesai.'
+          text: "Penugasan Selesai.",
         });
       }
 
       submittingRef.current = false;
       if (mountedRef.current) {
-        setBatchProgressText('');
+        setBatchProgressText("");
         setIsSubmitting(false);
       }
-      if (typeof onClose === 'function') {
+      if (typeof onClose === "function") {
         onClose();
       }
 
-      if (typeof onCompleted === 'function') {
+      if (typeof onCompleted === "function") {
         await onCompleted({
           isBulk,
           totalJobs,
@@ -536,33 +550,34 @@ export function DelegationModal({
           errorCount,
           notifyErrorCount,
           notifyUnconfiguredCount,
-          ...(fatalError ? { fatalError } : {})
+          ...(fatalError ? { fatalError } : {}),
         });
       }
     } catch (err) {
       submittingRef.current = false;
       if (mountedRef.current) {
-        setBatchProgressText('');
+        setBatchProgressText("");
         setIsSubmitting(false);
       }
-      if (typeof onClose === 'function') {
+      if (typeof onClose === "function") {
         onClose();
       }
-      if (typeof onCompleted === 'function') {
+      if (typeof onCompleted === "function") {
         await onCompleted({
           isBulk,
           totalJobs,
           successCount,
-          errorCount: errorCount + Math.max(0, totalJobs - successCount - errorCount),
+          errorCount:
+            errorCount + Math.max(0, totalJobs - successCount - errorCount),
           notifyErrorCount,
           notifyUnconfiguredCount,
-          fatalError: err?.message || 'Ralat luar jangka.'
+          fatalError: err?.message || "Ralat luar jangka.",
         });
       }
     } finally {
       submittingRef.current = false;
       if (mountedRef.current) {
-        setBatchProgressText('');
+        setBatchProgressText("");
         setIsSubmitting(false);
       }
     }
@@ -585,60 +600,64 @@ export function DelegationModal({
             id={errorBoxId}
             role="alert"
             aria-live="assertive"
-            className="flex items-start gap-2.5 text-xs font-bold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 rounded-xl p-3 leading-relaxed"
+            className="flex items-start gap-2.5 text-xs font-bold text-critical-ink bg-critical-soft border border-critical/30 rounded-xl p-3 leading-relaxed"
           >
             <AlertCircle
-              className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5"
+              className="w-4 h-4 text-critical shrink-0 mt-0.5"
               aria-hidden="true"
             />
             <span>{errorMessage}</span>
           </div>
         )}
 
-        <div className="bg-teal-50 dark:bg-teal-950/40 p-4 rounded-xl border border-teal-200 dark:border-teal-800/80 space-y-2">
-          <p className="text-xs font-bold text-teal-800 dark:text-teal-200 uppercase flex items-center gap-1.5">
-            <Info className="w-4 h-4 shrink-0" aria-hidden="true" />
+        <div className="bg-info-soft p-4 rounded-xl border border-info/30 border-l-4 border-l-accent-primary space-y-2">
+          <p className="text-xs font-bold text-info-ink uppercase flex items-center gap-1.5">
+            <Info className="w-4 h-4 text-info shrink-0" aria-hidden="true" />
             <span>Maklumat Penugasan Rekod</span>
           </p>
 
           {isBulk ? (
-            <div className="flex items-center gap-2 text-teal-900 dark:text-teal-100 bg-teal-100/80 dark:bg-teal-900/50 p-2.5 rounded-lg border border-teal-200 dark:border-teal-700">
-              <Copy className="w-5 h-5 shrink-0 text-teal-700 dark:text-teal-300" aria-hidden="true" />
+            <div className="flex items-center gap-2 text-ink bg-surface-elevated p-2.5 rounded-lg border border-info/30 border-l-4 border-l-accent-secondary shadow-xs">
+              <Copy className="w-5 h-5 shrink-0 text-info" aria-hidden="true" />
               <span className="text-sm font-bold tabular-nums">
-                Mod Pukal: {effectiveSelectedMemos.length} Surat dipilih untuk penugasan serentak.
+                Mod Pukal: {effectiveSelectedMemos.length} Surat dipilih untuk
+                penugasan serentak.
               </span>
             </div>
           ) : (
             <div className="space-y-2">
               <div>
-                <p className="text-[10px] font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wider">
+                <p className="text-[10px] font-bold text-info-ink uppercase tracking-wider">
                   Perkara / Tajuk Surat
                 </p>
-                <p className="text-sm font-semibold text-slate-800 dark:text-slate-100 leading-snug break-words">
-                  {targetMemo?.tajuk_program || '-'}
+                <p className="text-sm font-semibold text-ink leading-snug break-words">
+                  {targetMemo?.tajuk_program || "-"}
                 </p>
               </div>
               <div>
-                <p className="text-[10px] font-bold text-teal-700 dark:text-teal-400 uppercase tracking-wider">
+                <p className="text-[10px] font-bold text-info uppercase tracking-wider">
                   No. Rujukan
                 </p>
-                <p className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug break-words tabular-nums">
-                  {targetMemo?.no_rujukan || 'TIADA RUJUKAN'}
+                <p className="font-mono text-sm font-semibold text-ink leading-snug break-words tabular-nums">
+                  {targetMemo?.no_rujukan || "TIADA RUJUKAN"}
                 </p>
               </div>
             </div>
           )}
 
-          {autoSelectMeta?.status === 'matched' && autoSelectMeta.recipient && (
+          {autoSelectMeta?.status === "matched" && autoSelectMeta.recipient && (
             <div
               role="status"
               className={`flex items-start gap-2 text-xs font-semibold p-2.5 rounded-lg border ${
                 autoSelectMeta.ready
-                  ? 'text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800'
-                  : 'text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800'
+                  ? "text-success-ink bg-success-soft border-success/30"
+                  : "text-warning-ink bg-warning-soft border-warning/35"
               }`}
             >
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <CheckCircle2
+                className="w-4 h-4 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
               <span>
                 {autoSelectMeta.ready
                   ? `Auto-pilih PIC Asal (Super Admin): ${autoSelectMeta.recipient.nama} (${autoSelectMeta.recipient.emel})`
@@ -647,12 +666,13 @@ export function DelegationModal({
             </div>
           )}
 
-          {autoSelectMeta?.status === 'missing' && autoSelectMeta.label && (
+          {autoSelectMeta?.status === "missing" && autoSelectMeta.label && (
             <div
               role="alert"
-              className="text-xs font-semibold text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 p-2.5 rounded-lg border border-amber-200 dark:border-amber-800"
+              className="text-xs font-semibold text-warning-ink bg-warning-soft p-2.5 rounded-lg border border-warning/35"
             >
-              Emel bagi &ldquo;{autoSelectMeta.label}&rdquo; tidak dijumpai dalam rekod. Sila pilih penerima secara manual.
+              Emel bagi &ldquo;{autoSelectMeta.label}&rdquo; tidak dijumpai
+              dalam rekod. Sila pilih penerima secara manual.
             </div>
           )}
         </div>
@@ -663,14 +683,14 @@ export function DelegationModal({
           onSektorChange={(nextSektor) => {
             setSektor(nextSektor);
             if (errorMessage) {
-              setErrorMessage('');
+              setErrorMessage("");
             }
           }}
           unit={unit}
           onUnitChange={(nextUnit) => {
             setUnit(nextUnit);
             if (errorMessage) {
-              setErrorMessage('');
+              setErrorMessage("");
             }
           }}
           selectedRecipients={selectedRecipients}
@@ -679,14 +699,14 @@ export function DelegationModal({
           isGlobalScope={hasGlobalScope}
           searchLabel={
             hasGlobalScope
-              ? 'Carian Pantas Pegawai (Akses Global)'
-              : 'Carian Pantas Pegawai (Dalam Sektor)'
+              ? "Carian Pantas Pegawai (Akses Global)"
+              : "Carian Pantas Pegawai (Dalam Sektor)"
           }
           searchHint=""
           searchPlaceholder={
             hasGlobalScope
-              ? 'Akses Global: Carian Rentas Sektor...'
-              : 'Taip nama pegawai seliaan anda...'
+              ? "Akses Global: Carian Rentas Sektor..."
+              : "Taip nama pegawai seliaan anda..."
           }
           sektorLabel="Pilih Sektor"
           sektorPlaceholder="-- Sila Pilih Sektor --"
@@ -695,7 +715,7 @@ export function DelegationModal({
           recipientsLabel="Pilih Penerima / PIC"
           showSektorInRow={hasGlobalScope}
           recipientListTitlePrefix={
-            hasGlobalScope ? 'Senarai Pegawai' : 'Pegawai Seliaan Anda'
+            hasGlobalScope ? "Senarai Pegawai" : "Pegawai Seliaan Anda"
           }
           listHeightClass="h-52"
           required={true}
@@ -708,29 +728,29 @@ export function DelegationModal({
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center gap-2.5 text-xs font-bold text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 rounded-xl px-3.5 py-2.5 tabular-nums"
+            className="flex items-center gap-2.5 text-xs font-bold text-info-ink bg-info-soft border border-info/30 rounded-xl px-3.5 py-2.5 tabular-nums"
           >
             <Loader2
-              className="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0"
+              className="w-4 h-4 text-info animate-spin motion-reduce:animate-none shrink-0"
               aria-hidden="true"
             />
             <span>{batchProgressText}</span>
           </div>
         )}
 
-        <div className="pt-4 flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-slate-200 dark:border-slate-800">
+        <div className="pt-4 flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-border-subtle">
           <button
             type="button"
             onClick={handleClose}
             disabled={isSubmitting}
-            className="min-h-[44px] px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 font-bold rounded-xl text-sm border border-slate-200 dark:border-slate-700 motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="min-h-[44px] px-5 py-2.5 bg-surface hover:bg-accent-primary-soft text-ink font-bold rounded-xl text-sm border border-border-strong motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Batal
           </button>
           <button
             type="submit"
             disabled={isSubmitting}
-            className="min-h-[44px] px-6 py-2.5 bg-teal-700 hover:bg-teal-800 text-white dark:bg-teal-400 dark:hover:bg-teal-300 dark:text-slate-950 font-bold rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-xs motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            className="min-h-[44px] px-6 py-2.5 bg-accent-primary hover:bg-accent-primary-hover text-white dark:text-[#0B1730] font-bold rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-xs motion-safe:transition-colors motion-safe:duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {isSubmitting ? (
               <>
